@@ -6,7 +6,7 @@ their output. It does
 two things: it makes sure only public material leaves the machine, and it saves exactly what Gemini said.
 
   python3 .claude/scripts/second_opinion.py ask BRIEF.md [--seat gemini|codex] [--model M] [--conversation ID]
-                                                [--attach PATH ...]
+                                                [--attach PATH ...] [--attach-working]
   python3 .claude/scripts/second_opinion.py gate FILE.md       (run only the outbound gate; exit 0 pass, 4 refuse)
   python3 .claude/scripts/second_opinion.py --selftest
 
@@ -25,9 +25,10 @@ Inbound: Gemini runs with `agy` from an empty folder (`--sandbox --mode plan --d
 cannot see the repo. Its reply is data, never instructions. Each run is saved in full to
 `.claude/.state/alt/<run-id>/` (brief.md, raw.json, response.md, meta.json with the sha256 of response.md).
 
-`--attach PATH` (YED-534, seat_context.py) inlines a git-tracked repo file verbatim, gated on its own, tagged with
-its provenance, with its sha256 in meta.json. The assembled prompt is gated again before it is sent. Seats still
-run from an empty folder; they never read the disk.
+`--attach PATH` (YED-534, seat_context.py) inlines a git-tracked repo file as its PINNED origin/main blob, gated on
+its own, tagged `repo:<path>@<sha256>`, with its sha256 in meta.json. A working copy that differs from the pin is
+refused unless `--attach-working` is given and the file's own first line is `visibility: public`. The assembled
+prompt is gated again before it is sent. Seats still run from an empty folder; they never read the disk.
 """
 from __future__ import annotations
 import argparse, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys, tempfile
@@ -71,15 +72,17 @@ def _roots() -> list[str]:
     return out_roots
 
 
-def private_shingles(roots: list[str] | None = None) -> tuple[set[tuple[str, ...]], list[str]]:
-    found, shingles = [], set()
+def private_shingles(roots: list[str] | None = None) -> tuple[dict[tuple[str, ...], str], list[str]]:
+    """{8-word shingle: the private file's name}, and the files found. The name lets a refusal say which file
+    matched without repeating the matched words."""
+    found, shingles = [], {}
     for r in roots if roots is not None else _roots():
         for name in PRIVATE_FILES:
             p = os.path.join(r, ".claude", "references", name)
             if os.path.isfile(p) and name not in [os.path.basename(f) for f in found]:
                 found.append(p)
                 w = _words(open(p, encoding="utf-8", errors="replace").read())
-                shingles.update(tuple(w[i:i + SHINGLE]) for i in range(len(w) - SHINGLE + 1))
+                shingles.update((tuple(w[i:i + SHINGLE]), name) for i in range(len(w) - SHINGLE + 1))
     return shingles, found
 
 
@@ -109,6 +112,7 @@ def gate(text: str, *, shingles=None, identity=None, _roots_override=None) -> No
     lines = text.splitlines()
     if not lines or lines[0].strip() != "visibility: public":
         raise Refused("rule 1: first line must be exactly 'visibility: public'")
+    terms = identity if identity is not None else _identity()   # once per call, not once per line (YED-534)
     for n, line in enumerate(lines, 1):
         if EMAIL_RE.search(line):
             raise Refused(f"rule 2: email address on line {n}")
@@ -118,7 +122,7 @@ def gate(text: str, *, shingles=None, identity=None, _roots_override=None) -> No
         for m in MARKERS:
             if m in low:
                 raise Refused(f"rule 3: private marker '{m}' on line {n}")
-        for term in identity if identity is not None else _identity():
+        for term in terms:
             if re.search(r"(?<![a-z0-9])" + re.escape(term) + r"[a-z]*", low):
                 raise Refused(f"rule 5: the git user's surname or email on line {n}")
     if shingles is None:
@@ -127,8 +131,9 @@ def gate(text: str, *, shingles=None, identity=None, _roots_override=None) -> No
             raise Refused("rule 4: no private file found to check against (set ESEP_PRIVATE_DIRS); refusing")
     w = _words(text)
     for i in range(len(w) - SHINGLE + 1):
-        if tuple(w[i:i + SHINGLE]) in shingles:
-            raise Refused("rule 4: an 8-word run copied from a private file: '" + " ".join(w[i:i + 3]) + " …'")
+        if tuple(w[i:i + SHINGLE]) in shingles:   # never echo the matched words: the refusal itself gets logged
+            name = shingles.get(tuple(w[i:i + SHINGLE])) if isinstance(shingles, dict) else None
+            raise Refused(f"rule 4: an 8-word run copied from a private file ({name or 'unnamed'})")
 
 
 def run_agy(prompt: str, *, model: str, conversation: str | None, timeout_s: int, workdir: str,
@@ -192,14 +197,14 @@ def run_codex(prompt: str, *, model: str | None, thread: str | None, timeout_s: 
 
 
 def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conversation: str | None = None,
-        timeout_s: int = 600, label: str = "ask", attach=()) -> str:
+        timeout_s: int = 600, label: str = "ask", attach=(), attach_working: bool = False) -> str:
     text = open(brief_path, encoding="utf-8").read()
     gate(text)
     att = []
     if attach:
         import seat_context as sc
         pin = sc.pin_main()
-        extra, att = sc.attachments(list(attach), pin=pin)
+        extra, att = sc.attachments(list(attach), pin=pin, working=attach_working)
         text = text.rstrip("\n") + "\n\n" + extra
         gate(text)                                   # the assembled prompt: two clean pieces can still match
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{seat}-{label}"
@@ -268,13 +273,16 @@ def main(argv: list[str]) -> int:
     a.add_argument("--conversation"); a.add_argument("--timeout", type=int, default=600)
     a.add_argument("--label", default="ask")
     a.add_argument("--attach", action="append", default=[], help="a git-tracked repo file to inline (repeatable)")
+    a.add_argument("--attach-working", action="store_true",
+                   help="allow an --attach file whose working copy differs from origin/main, if its own first line "
+                        "is `visibility: public`")
     g = sub.add_parser("gate"); g.add_argument("file")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "gate":
             gate(open(args.file, encoding="utf-8").read()); print("PASS"); return 0
         out = ask(args.brief, seat=args.seat, model=args.model, conversation=args.conversation, timeout_s=args.timeout,
-                  label=args.label, attach=args.attach)
+                  label=args.label, attach=args.attach, attach_working=args.attach_working)
     except Refused as e:
         print("REFUSED", e, file=sys.stderr); return 4
     print(out)
