@@ -36,6 +36,9 @@ Body-edit rules (content_updates):
 - Bounded: each old_str is >= 20 chars or contains a ⟦marker⟧ (or the escaped legacy form \<!--).
 - A section start marker (⟦deep-read: ...⟧, ⟦research-brief⟧) in old_str or new_str must come with its end
   marker (⟦/deep-read⟧, ⟦/research-brief⟧).
+- Insert-before (YED-530): old_str exactly a bare section start marker, new_str = new text + that same marker, is
+  allowed; the inserted text's own sections must be closed. The inbox refresh uses it once per page to place its
+  ⟦since-research⟧ … ⟦/since-research⟧ box above ⟦research-brief⟧, then replaces that box on later runs.
 - Legacy pages carry the escaped Deep Read marker \<!-- deep\_read\_rendered: pending --> (JSON:
   "\\<!-- deep\\_read\\_rendered: pending -->") with no end marker: old_str must run from it through the next "## "
   heading, new_str must end on the same heading and write the new ⟦deep-read: ...⟧ … ⟦/deep-read⟧ pair.
@@ -73,7 +76,8 @@ DRAFTS_DS = "6c24c9f5-66c9-4eed-a61d-3f9b87c3f775"
 PII_PROPS = {"Email", "Phone", "Phone Number"}
 COPY_TYPE_PREFIX = "linkedin_"   # Content Drafts copy Alex reviews by inline comment (gotcha p)
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-SECTIONS = {"⟦deep-read:": "⟦/deep-read⟧", "⟦research-brief⟧": "⟦/research-brief⟧"}
+SECTIONS = {"⟦deep-read:": "⟦/deep-read⟧", "⟦research-brief⟧": "⟦/research-brief⟧",
+            "⟦since-research⟧": "⟦/since-research⟧"}   # YED-530: the inbox refresh box above the Scan head
 LEGACY_STARTS = {"\\<!-- deep\\_read\\_rendered:": ("⟦deep-read:", "⟦/deep-read⟧")}  # as Notion stores the old comment
 MARKER_RE = re.compile(r"⟦[^⟧\n]+⟧")
 RAW_COMMENT_RE = re.compile(r"(?<!\\)<!--")
@@ -238,6 +242,16 @@ def last_heading(s):
     return lines[-1] if lines and lines[-1].startswith("## ") else None
 
 
+def insert_before(old, new, start):
+    """YED-530: old_str is exactly one section START marker and new_str is new text followed by that same marker,
+    so the edit inserts above the section without touching it. The marker still appears once in new_str, at the end;
+    any section the inserted text opens is checked on its own (its start needs its end)."""
+    if start.endswith(":") or old != start or not new.endswith(start) or new.count(start) != 1:
+        return False
+    head = new[: -len(start)]
+    return all(e in head for s_, e in SECTIONS.items() if s_ in head)
+
+
 def anchor_problems(tag, j, old, new):
     out = []
     for name, text in (("old_str", old), ("new_str", new)):
@@ -248,6 +262,8 @@ def anchor_problems(tag, j, old, new):
         out.append(f"{tag} content_updates[{j}] old_str is a short anchor with no marker (needs >= {MIN_ANCHOR} chars "
                    "or a ⟦marker⟧)")
     for start, end in SECTIONS.items():
+        if insert_before(old, new, start):
+            continue
         if start in old and end not in old:
             out.append(f"{tag} content_updates[{j}] old_str has {start} without its end marker {end}")
         if start in new and end not in new:
@@ -534,6 +550,22 @@ def selftest():
            {"old_str": "⟦research-brief⟧ old body one two three ⟦/research-brief⟧",
             "new_str": "⟦research-brief⟧ new body one two three four"}])]),
            "new_str has ⟦research-brief⟧ without its end marker")))
+
+    box = "⟦since-research⟧\nInbox read through 2026-12-01 16:00 ET\n⟦/since-research⟧\n\n"
+    ck("anchor: inserting a closed section before a bare start marker is accepted (YED-530)",
+       not hits(pay([update_op(content_updates=[{"old_str": "⟦research-brief⟧", "new_str": box + "⟦research-brief⟧"}])]),
+                "content_updates"))
+    ck("anchor: insert-before whose inserted section is unclosed refused",
+       bool(hits(pay([update_op(content_updates=[{"old_str": "⟦research-brief⟧",
+                                                  "new_str": "⟦since-research⟧ open box " + "⟦research-brief⟧"}])]),
+                 "new_str has ⟦since-research⟧ without its end marker")))
+    ck("anchor: insert-before that drops the start marker refused",
+       bool(hits(pay([update_op(content_updates=[{"old_str": "⟦research-brief⟧", "new_str": box}])]),
+                 "old_str has ⟦research-brief⟧ without its end marker")))
+    ck("anchor: since-research replace needs both markers",
+       bool(hits(pay([update_op(content_updates=[{"old_str": "⟦since-research⟧ old box one two three",
+                                                  "new_str": box}])]),
+                 "old_str has ⟦since-research⟧ without its end marker")))
 
     # legacy Deep Read marker: old_str must run through the next ## heading and new_str must
     # end on the same heading with the fresh ⟦deep-read⟧ pair written

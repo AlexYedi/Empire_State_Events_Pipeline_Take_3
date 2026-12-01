@@ -46,6 +46,7 @@ sync_inputs() {
     -e "ssh -i $HOME/.ssh/esep_sync -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes" \
     "$LAPTOP:Event Content/" ":event-transcripts/" \
     ":.claude/.state/research/" ":.claude/.state/briefs/" ":.claude/.state/post-event/" \
+    ":.claude/.state/inbox/" ":.claude/.state/notion-manifests/" \
     "$INPUTS/"
   local rc=$?
   # 23/24 = partial transfer (e.g. one source dir doesn't exist on the laptop yet): keep what arrived, don't fail the job.
@@ -70,7 +71,7 @@ load_claude_token() {
   done < .env
   [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]] && echo "auth: long-lived token from .env" || echo "auth: no CLAUDE_CODE_OAUTH_TOKEN in .env; keychain login"
 }
-[[ "$JOB" == (smoke|sweep|brief) ]] && load_claude_token
+[[ "$JOB" == (smoke|sweep|brief|inbox) ]] && load_claude_token
 
 # YED-411 step 2: one-way sync of private inputs, laptop -> mini. The laptop is the source; nothing is ever deleted.
 # Lands in PRIVATE (outside every git work tree), then installs into the runner checkout only where git ignores the
@@ -177,6 +178,16 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     INPUTS_ROOT="$INPUTS" PY="$PY" zsh ops/mini-runner/theme-sweep.sh
     RC=$?
     ;;
+  inbox)
+    # YED-530 / ADR-17: event-day inbox refresh. launchd wakes it hourly 09:05-18:05; inbox_refresh.py `due` decides
+    # whether a checkpoint (11:00, start - 2h) is ready, so most wakes do nothing. Watch cards come from the laptop's
+    # .claude/.state/inbox via the read-only mirror; watermark and seen ids live in this checkout. The Gmail connector
+    # is turned on only for the reader and header runs inside inbox-refresh.sh (this script turns connectors off).
+    sync_inputs && echo "pre-inbox sync OK" || echo "WARN: pre-inbox sync failed; using last mirror"
+    INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" INBOX_MANIFEST_DIR="$INPUTS/.claude/.state/notion-manifests" \
+      PY="$PY" zsh ops/mini-runner/inbox-refresh.sh
+    RC=$?
+    ;;
   export)
     # YED-384 plan B3: incremental Notion export of brief bodies from the last run's cursor. Read-only against Notion
     # (notion_export.py only GETs); writes only the gitignored OUT folder and notion-export.watermark.json.
@@ -249,5 +260,5 @@ echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
 # and a login check after every model job. alert.py never changes the exit code.
 "$PY" ops/mini-runner/alert.py job "$JOB" "$RC" "$LOG"
 # brief runs no model, but it is the one job sure to run every Monday: a weekly early warning before sweeps start failing.
-[[ "$JOB" == (sweep|smoke|brief) ]] && "$PY" ops/mini-runner/alert.py login
+[[ "$JOB" == (sweep|smoke|brief|inbox) ]] && "$PY" ops/mini-runner/alert.py login
 exit $RC

@@ -1,0 +1,97 @@
+#!/bin/zsh
+# Event-day inbox refresh (YED-530, ADR-17). Called by run-job.sh `inbox` on the mini (hourly; `due` decides), or by
+# hand from any checkout:  zsh ops/mini-runner/inbox-refresh.sh <slug> [checkpoint]
+#
+# Isolation (tested 2026-12-01): every run takes --setting-sources project, so the allow rules in the user and local
+# settings files (which pre-approve Notion and Linear writes) never apply; --permission-mode dontAsk then denies any
+# tool not in that run's --allowedTools. --strict-mcp-config would also drop the claude.ai Gmail connector, so the
+# Gmail runs rely on the two flags above instead; the web and no-tool runs use it as well.
+# Every model step is its own headless run with the smallest tool set that does the job, and every output goes to a
+# file that .claude/scripts/inbox_refresh.py checks before the next step reads it:
+#   triage + read   inbox-reader      Gmail search/get_thread ONLY (no built-ins, no project MCP, no web)
+#   headers         haiku, no agent   Gmail get_message ONLY; code parses the RAW headers, the model's reply is ignored
+#   resolve         newsletter-resolver  WebSearch/WebFetch ONLY; sees title + publisher, never the email
+#   extract         sonnet, no tools  quotes the PAGE text code fetched; code checks each quote verbatim
+#   write           notion-writer     the validated payload only (the one sanctioned writer, invariant 5)
+# Email text is never echoed into this log; only counts are.
+set -u
+PY="${PY:-.venv/bin/python}"
+IR=".claude/scripts/inbox_refresh.py"
+BUDGET="${INBOX_BUDGET_USD:-3}"
+GMAIL_READ=(mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread)
+NO_GMAIL_WRITES=(mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update_draft mcp__claude_ai_Gmail__label_message
+  mcp__claude_ai_Gmail__label_thread mcp__claude_ai_Gmail__unlabel_message mcp__claude_ai_Gmail__unlabel_thread
+  mcp__claude_ai_Gmail__create_label mcp__claude_ai_Gmail__update_label mcp__claude_ai_Gmail__update_message_labels
+  mcp__claude_ai_Gmail__download_gmail_attachment mcp__claude_ai_Gmail__untrash_message mcp__claude_ai_Gmail__untrash_thread)
+
+run_one() {   # run_one <slug> <checkpoint>
+  local SLUG="$1" CP="$2" RUN T M RC
+  RUN=".claude/.state/inbox/$SLUG/$(date -u +%Y%m%dT%H%M%SZ)-$CP"
+  mkdir -p "$RUN"
+  echo "-- $SLUG · $CP -> $RUN"
+  "$PY" "$IR" plan --slug "$SLUG" --run "$RUN" --checkpoint "$CP" || return 5
+
+  # Gmail is a claude.ai connector; only the reader and header runs turn connectors on (run-job.sh turns them off).
+  gmail_run() {   # gmail_run <out.jsonl> <prompt file> <claude args...>
+    local out="$1" prompt="$2"; shift 2
+    ENABLE_CLAUDEAI_MCP_SERVERS=true MAX_MCP_OUTPUT_TOKENS=60000 claude -p "$@" --tools "" --setting-sources project \
+      --permission-mode dontAsk --no-session-persistence --disallowedTools "${NO_GMAIL_WRITES[@]}" \
+      --max-budget-usd "$BUDGET" --output-format stream-json --verbose -- "$(cat "$prompt")" > "$out" 2> "$out.stderr"
+  }
+  gmail_run "$RUN/triage.stream.jsonl" "$RUN/triage.prompt.txt" --agent inbox-reader --model sonnet \
+    --allowedTools "${GMAIL_READ[@]}" || echo "   triage exit $?"
+  T=($("$PY" "$IR" candidates --run "$RUN")) || return 6
+  for tid in $T; do
+    gmail_run "$RUN/read-$tid.stream.jsonl" "$RUN/read-$tid.prompt.txt" --agent inbox-reader --model sonnet \
+      --allowedTools "${GMAIL_READ[@]}" || echo "   read $tid exit $?"
+  done
+  M=($("$PY" "$IR" hits --run "$RUN")) || return 7
+  for mid in $M; do
+    # Session persistence stays ON here: a RAW message over the tool-output limit is saved to a file under the
+    # session, and the parser follows that path. The model sees at most a stub; its reply is never read.
+    ENABLE_CLAUDEAI_MCP_SERVERS=true claude -p --model haiku --tools "" --setting-sources project --permission-mode dontAsk \
+      --allowedTools mcp__claude_ai_Gmail__get_message --disallowedTools "${NO_GMAIL_WRITES[@]}" \
+      --max-budget-usd 1 --output-format stream-json --verbose -- "$(cat "$RUN/headers-$mid.prompt.txt")" \
+      > "$RUN/headers-$mid.stream.jsonl" 2> "$RUN/headers-$mid.stderr" || echo "   headers $mid exit $?"
+  done
+  "$PY" "$IR" gate --run "$RUN" || return 8
+  ENABLE_CLAUDEAI_MCP_SERVERS=false claude -p --agent newsletter-resolver --model sonnet --tools WebSearch,WebFetch \
+    --strict-mcp-config --setting-sources project --permission-mode dontAsk --allowedTools WebSearch WebFetch \
+    --no-session-persistence \
+    --max-budget-usd "$BUDGET" --output-format stream-json --verbose -- "$(cat "$RUN/resolve.prompt.txt")" \
+    > "$RUN/resolve.stream.jsonl" 2> "$RUN/resolve.stderr" || echo "   resolver exit $?"
+  "$PY" "$IR" verify --run "$RUN"; RC=$?
+  if [[ $RC -eq 0 ]]; then
+    ENABLE_CLAUDEAI_MCP_SERVERS=false claude -p --model sonnet --tools "" --strict-mcp-config --setting-sources project \
+      --permission-mode dontAsk \
+      --no-session-persistence --max-budget-usd 1 --output-format stream-json --verbose \
+      -- "$(cat "$RUN/extract.prompt.txt")" > "$RUN/extract.stream.jsonl" 2> "$RUN/extract.stderr" || echo "   extract exit $?"
+  fi
+  local MAN="${INBOX_MANIFEST_DIR:-.claude/.state/notion-manifests}/$SLUG.json" WROTE=""
+  "$PY" "$IR" box --run "$RUN" --manifest "$MAN"; RC=$?
+  if [[ $RC -eq 0 && -f "$RUN/payload.json" && "${INBOX_WRITE:-1}" == "1" ]]; then
+    if "$PY" .claude/scripts/notion_payload.py "$RUN/payload.json"; then
+      claude -p --agent notion-writer --setting-sources project --permission-mode dontAsk --no-session-persistence \
+        --max-budget-usd 2 \
+        --allowedTools mcp__notion__notion-fetch mcp__notion__notion-search mcp__notion__notion-update-page Read Write \
+        --output-format json -- "Execute the payload at $RUN/payload.json exactly as specified; return your table." \
+        > "$RUN/write.json" 2> "$RUN/write.stderr" && WROTE=1 || echo "   notion-writer exit $?"
+      [[ -n "$WROTE" ]] && "$PY" .claude/scripts/notion_readback.py "$RUN/payload.json" > "$RUN/readback.txt" 2>&1 \
+        && echo "   readback: $(tail -1 "$RUN/readback.txt")"
+    else
+      echo "   payload INVALID; nothing written"
+    fi
+  fi
+  "$PY" "$IR" finish --run "$RUN"
+}
+
+if [[ $# -ge 1 ]]; then
+  run_one "$1" "${2:-manual}"
+  exit $?
+fi
+FAILS=0
+"$PY" "$IR" due | while IFS=$'\t' read -r SLUG CP; do
+  run_one "$SLUG" "$CP" || FAILS=$((FAILS+1))
+done
+echo "INBOX: done, $FAILS failed"
+[[ $FAILS -eq 0 ]]
