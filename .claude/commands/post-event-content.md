@@ -447,10 +447,14 @@ Public posts. Commands: `.claude/references/three-model-review.md` § In the pip
    verbatim), and run `review.py draft --label <event-slug>-post`. Each
    seat's variant ships verbatim after Claude's, as **Variant — Gemini** and **Variant — Codex**, with its angle line
    and its list of claims it could not tie to the material.
-2. **Their review.** Write Claude's own read (`--prelim`), then `review.py run --checkpoint content-draft` on every
-   post variant, under shuffled neutral labels. Dispose of every finding before Step 5.
-3. Step 4.5 checks the seat variants like any other; the digest goes at the top of the draft page under
-   `## Three-model review`.
+2. **Their review, in the background (Alex, 1 Dec).** Write Claude's own read (`--prelim`), then start `review.py run
+   --checkpoint content-draft` on every post variant, under shuffled neutral labels, in the background, and go on to
+   Step 4.5 and Step 5 without waiting. Alex's review in Notion is the gate either way.
+3. Step 4.5 checks the seat variants like any other. Step 5 writes each draft with a callout at the top of the body:
+   `⟦three-model-review⟧ Three-model review running (run <folder>); findings land here. ⟦/three-model-review⟧`.
+   When the run lands, dispose of every finding, then update the page through the same writer, replacing that
+   marker block with the digest under `## Three-model review`; adopted fixes to Claude's variants go in the same
+   update.
 
 ## Step 4.5 — Output check (quote + source), before anything reaches Notion — YED-259
 

@@ -563,11 +563,16 @@ spec rule: `.claude/references/three-model-review.md` § In the pipeline.
    They ship as **Variant E — Gemini** and **Variant F — Codex**, after A–D, verbatim, with the seat's angle line and
    its list of claims it could not tie to the material. Claude does not edit them; source fixes go in the check
    callout. A seat that fails leaves its slot out and the summary says so.
-2. **Their review.** Write Claude's own read of all the variants (`--prelim`), then run `review.py run --checkpoint
-   content-draft` on A–F together, under shuffled neutral labels (V1…V6). Dispose of every finding. Adopted fixes change Claude's variants; a finding on a
-   seat variant goes in that variant's callout for Alex.
-3. **Into Notion.** The digest goes at the top of the draft page body under `## Three-model review`, with the run
-   folder name. The output-evaluator source check covers E and F like any variant.
+2. **Their review, in the background (Alex, 1 Dec).** Write Claude's own read of all the variants (`--prelim`), then
+   start `review.py run --checkpoint content-draft` on A–F together, under shuffled neutral labels (V1…V6), in the
+   background, and go on to Step 6 without waiting. Alex's review in Notion is the gate either way.
+3. **Into Notion, then the update.** Step 6 writes the draft with a callout at the top of the body:
+   `⟦three-model-review⟧ Three-model review running (run <folder>); findings land here. ⟦/three-model-review⟧`.
+   When the run lands, dispose of every finding, then update the page through the same writer, replacing that
+   marker block with the digest under `## Three-model review` and the run folder name. Adopted fixes change Claude's
+   variants in the same update; a finding on a seat variant goes in that variant's callout for Alex. A seat that
+   timed out is named in the digest and can be re-run on its own as a later update. The output-evaluator source
+   check covers E and F like any variant and still runs before the write.
 
 Connection notes and prepared questions stay with Claude: they are messages to and about real people.
 

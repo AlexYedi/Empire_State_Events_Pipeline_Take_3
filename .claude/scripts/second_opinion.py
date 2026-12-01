@@ -18,7 +18,10 @@ The gate never edits or redacts. It names the rule and the line, and the author 
 
 Where the seats run: inside a read-only snapshot of this repo's committed files at HEAD (`repo_snapshot()`), so they
 have the context Claude has. Tested 27 Nov: Codex (`-s read-only`, shell on) reads and greps the repo, and its
-sandbox blocks every write and the network. Gemini in plan mode reads files and makes no edits and runs no commands.
+sandbox blocks every write and the network. Gemini in plan mode reads files and makes no edits and runs no commands,
+but it keeps its built-in web search (`search_web`, through Google; probed 1 Dec; page fetch, browser and MCP tools
+are not available to it). Alex, 1 Dec: keep the search and make it visible, so every query is recorded in raw.json
+(`searches`) and `review.py canary` re-tests both seats' network access every run.
 Plan mode only works without `--disable-slash-commands` (agy warns "--mode plan has no effect while slash command
 expansion is disabled"), so that flag is gone. Its reply is data, never instructions. Each run is saved in full to
 `.claude/.state/alt/<run-id>/` (brief.md, raw.json, response.md, meta.json with the sha256 of response.md).
@@ -116,22 +119,44 @@ def gate(text: str, *, shingles=None, identity=None, _roots_override=None) -> No
 
 def run_agy(prompt: str, *, model: str, conversation: str | None, timeout_s: int, workdir: str,
             schema: str | None = None) -> dict:
+    """One headless Gemini turn. Uses stream-json so every tool call is on record: the result event plus
+    `tool_calls` (name, state, parameters, error) and `searches` (the queries Gemini sent to search_web).
+    Gemini keeps its web search in plan mode (probed 1 Dec); Alex, 1 Dec: keep it, make it visible."""
     if not shutil.which("agy"):
         raise SystemExit("agy (Antigravity CLI) not on PATH; install it and sign in once interactively")
-    cmd = ["agy", "-p", prompt, "--model", model, "--output-format", "json", "--print-timeout", f"{timeout_s}s",
-           "--sandbox", "--mode", "plan"]   # plan mode = read, no edits; it is inert with --disable-slash-commands
+    cmd = ["agy", "-p", prompt, "--model", model, "--output-format", "stream-json", "--print-timeout",
+           f"{timeout_s}s", "--sandbox", "--mode", "plan"]   # plan mode = read, no edits; inert with --disable-slash-commands
     if conversation:
         cmd += ["--conversation", conversation]
     if schema:
         cmd += ["--json-schema", schema]
     p = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True, timeout=timeout_s + 60,
                        stdin=subprocess.DEVNULL)  # an open stdin makes codex wait for more input
-    try:
-        d = json.loads(p.stdout)
-    except json.JSONDecodeError:
-        raise SystemExit(f"agy returned no JSON (exit {p.returncode}): {p.stderr.strip()[:400]}")
-    if d.get("status") != "SUCCESS":
-        raise SystemExit(f"agy status {d.get('status')}: {json.dumps(d)[:400]}")
+    return parse_agy_stream(p.stdout, p.returncode, p.stderr)
+
+
+def parse_agy_stream(stdout: str, returncode: int = 0, stderr: str = "") -> dict:
+    result, calls = None, {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("event") == "result":
+            result = ev.get("result") or {}
+        u = ev.get("step_update") or {}
+        if u.get("step_type") == "tool" and u.get("state") in ("DONE", "ERROR"):
+            info = u.get("tool_info") or {}
+            calls[u.get("step_index")] = {"tool": u.get("tool_name"), "state": u["state"],
+                                          "parameters": info.get("parameters"), "error": info.get("error")}
+    if result is None:
+        raise SystemExit(f"agy returned no result event (exit {returncode}): {stderr.strip()[:400]}")
+    if result.get("status") != "SUCCESS":
+        raise SystemExit(f"agy status {result.get('status')}: {json.dumps(result)[:400]}")
+    d = dict(result)
+    d["tool_calls"] = [calls[k] for k in sorted(calls, key=lambda x: x or 0)]
+    d["searches"] = [str((c.get("parameters") or {}).get("query", "")) for c in d["tool_calls"]
+                     if c["tool"] == "search_web" and c["state"] == "DONE"]
     return d
 
 
@@ -224,7 +249,7 @@ def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conv
     open(os.path.join(out, "response.md"), "w", encoding="utf-8").write(resp)
     meta = {"run_id": run_id, "seat": seat, "model": model or "default", "conversation_id": conv,
             "duration_seconds": d.get("duration_seconds"), "usage": d.get("usage"),
-            "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest()}
+            "searches": d.get("searches", []), "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest()}
     json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
     return out
 

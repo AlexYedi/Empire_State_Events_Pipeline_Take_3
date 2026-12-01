@@ -71,8 +71,8 @@ Gemini and Codex take part in every run of these workflows; nobody has to ask fo
 | `/event-deep-research` Step 1, triage plan | Review it in the background while Alex reads it | `research-triage` |
 | `/event-deep-research` Step 3, Scan head | Review it; the digest is shown with the brief | `research-brief` |
 | `/event-deep-research` Step 4.5, Deep Read | Review the stitched text; adopted findings re-render a section | `deep-read` |
-| `pre-event-content` Step 5.5, every post | Each writes its own variant (E Gemini, F Codex), then both review A–F | `draft` + `content-draft` |
-| `/post-event-content` Step 4.2, public posts | Each writes its own variant, then both review every variant | `draft` + `content-draft` |
+| `pre-event-content` Step 5.5, every post | Each writes its own variant (E Gemini, F Codex), then both review A–F in the background | `draft` + `content-draft` |
+| `/post-event-content` Step 4.2, public posts | Each writes its own variant, then both review every variant in the background | `draft` + `content-draft` |
 
 **Nothing is held back from the seats** (Alex, 27 Nov: "Nothing is private", "nothing is off the record"). Every
 seat input goes through `seat_prep.py`, which only adds the `visibility: public` line and refuses an email address
@@ -85,7 +85,8 @@ and every review has a `--prelim` written first.
 |---|---|---|
 | Triage, Scan head | No. Runs while Alex reads | The digest is shown when it lands; adopted fixes go in a re-run of that specialist or a patch before the Notion write |
 | Deep Read | No. Runs after the append | Adopted fixes re-render that section (idempotent) |
-| Content `draft` + `content-draft` | Yes, before the Notion write: `--timeout 420` on each stage (about 15 minutes in all) | Each seat's draft is saved the moment it arrives, so a fast seat is never lost to a slow one. A seat that times out is left out; the page callout names it, and it can be re-run on its own and added as a page update |
+| Content `draft` (the seats' variants) | Yes, before the Notion write: `--timeout 420` | Each seat's draft is saved the moment it arrives, so a fast seat is never lost to a slow one. A seat that times out is left out; the page callout names it, and it can be re-run on its own and added as a page update |
+| Content `content-draft` (the review) | No (Alex, 1 Dec). The draft is written with a "review running" callout; the digest replaces it when the run lands | Adopted fixes and the digest go in as a page update; a timed-out seat is named and can be re-run as a later update |
 
 **Blind labels in review.** `review.py bundle` puts every variant's text (Claude's, and each seat's
 `<seat>.variant.txt`) under shuffled neutral labels V1…Vn, strips model headers, gates the result, and writes the
@@ -137,11 +138,18 @@ address or phone number (ADR-9: contact data lives in HubSpot).
 
 **Where the seats run: inside the repo, read-only** (27 Nov). Each call runs in `repo_snapshot()`, a read-only copy
 of the repo's committed files at HEAD, made outside the repo so no scratch, run folder or other seat's reply is in
-it. Gemini runs in plan mode: it reads files, makes no edits and runs no commands. Plan mode only works without
+it. Gemini runs in plan mode: it reads files, makes no edits and runs no commands, but it keeps its built-in web search
+(`search_web`, through Google; confirmed 1 Dec; page fetch, browser and MCP tools are not available to it). Plan mode only works without
 `--disable-slash-commands`, which had silently turned it off. Codex runs `-s read-only` with its shell on: it can
 read, grep and run read-only checks such as selftests, and its sandbox blocks every write and the network. Both
-were tested by trying to write outside the copy and reach the network. `review.py canary` re-tests it every
-time: each seat must read a token planted in its copy, and must fail to write outside it.
+were tested by trying to write outside the copy. Codex's sandbox also blocks the network; Gemini's plan mode blocks
+commands but not its search. Alex, 1 Dec: keep Gemini's search and make it visible. Every query is recorded in the
+run (`searches` in raw.json and the receipt; the digest lists them under Seats), and the review prompt tells the
+seats to search only to check a specific claim they doubt, marked "checked by web search". Seat drafts must not
+search: they use only the material. `review.py canary` re-tests it every
+time: each seat must read a token planted in its copy and must fail to write outside it; Codex must fail to reach the
+network; Gemini's searches must show up in its record, and it must have no other way out (page fetch, browser, MCP,
+commands).
 
 ## Still open for Alex (council of 27 Nov)
 
