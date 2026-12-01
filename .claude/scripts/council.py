@@ -6,6 +6,7 @@ Nothing passes through the orchestrating session. Every turn is written word for
 manifest.json, so Alex reads every voice directly (`tail -f` the transcript while it runs).
 
   python3 .claude/scripts/council.py start BRIEF.md [--rounds 2] [--seats gemini,claude,codex]
+                                     [--attach PATH ...] [--repo-context]
                                      [--claude-model fable] [--gemini-model gemini-4-neon-high] [--codex-model M]
   python3 .claude/scripts/council.py say RUN_DIR "Alex's message"   (every seat answers Alex)
   python3 .claude/scripts/council.py round RUN_DIR                   (one more exchange: each answers the others' last turns)
@@ -22,6 +23,11 @@ the transcript. No seat can read local files (canary-tested 26 Nov):
   * Codex: `codex exec`, read-only sandbox, empty folder, with the shell, exec, browser and apps tools DISABLED.
     Its read-only sandbox alone still lets it read any file on disk, so the disables are mandatory.
   * Claude: `claude -p` with no tools and no MCP servers.
+More context without the disk (YED-534, seat_context.py): `--attach` inlines tracked repo files, `--repo-context`
+adds the file manifest at the pinned origin/main SHA, and any seat may end a reply with `REQUEST: <path>` lines; the
+broker serves those files from git objects at the pinned SHA in that seat's next prompt. Every fetch is logged
+(path, status, sha256) in the transcript, with the real denial reason only in manifest.json; `verify` re-hashes
+each fetch block and re-derives each served file from git.
 All three run on subscriptions (Google AI Pro, ChatGPT, Claude); nothing here bills per token.
 """
 from __future__ import annotations
@@ -30,6 +36,7 @@ import argparse, datetime as dt, hashlib, json, os, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import second_opinion as so  # noqa: E402
+import seat_context as sc  # noqa: E402
 
 SEATS = ("gemini", "claude", "codex")
 PEERS = {"claude": "Claude (Anthropic)", "gemini": "Gemini (Google)", "codex": "Codex (OpenAI)"}
@@ -43,7 +50,7 @@ def frame(seat: str, seats: list[str]) -> str:
     others = " and ".join(PEERS[x] for x in seats if x != seat)
     return (f"You are {PEERS[seat]}, in a council with {others}. Alex, the operator, reads every one of you "
             "verbatim. Speak in your own voice, be concrete, and disagree where you disagree. Do not defer to the "
-            "others to be polite, and do not dismiss them to protect your own answer.")
+            "others to be polite, and do not dismiss them to protect your own answer. " + sc.HOWTO)
 
 
 def now() -> str:
@@ -96,9 +103,35 @@ class Council:
 
     # model calls -------------------------------------------------------------
     def call(self, seat: str, prompt: str):
-        if seat != "claude":                       # leaves Anthropic: public-only gate on the exact prompt
+        pending = self.state.get("pending", {}).get(seat)
+        if pending:                                # files this seat requested last turn, served verbatim
+            prompt = pending + "\n\n" + prompt
+        if seat != "claude":                       # leaves Anthropic: public-only gate on the exact assembled prompt
             so.gate("visibility: public\n" + prompt)
-        return getattr(self, "_" + seat)(prompt)
+        out = getattr(self, "_" + seat)(prompt)
+        self.state.get("pending", {}).pop(seat, None)
+        return out, prompt
+
+    def fetch(self, seat: str, reply: str, seen: str, gate_fn=None):
+        """Serve the strict trailing REQUEST block of this seat's own reply into its next prompt. `seen` is the
+        prompt it was given, so a REQUEST line quoted from a peer or a served file never triggers a fetch."""
+        reqs = sc.parse_requests(reply, seen)
+        if not reqs:
+            return False
+        cap = self.state.get("fetch_rounds", 0) >= sc.MAX_FETCH_ROUNDS
+        block, recs = sc.serve(reqs, self.state.get("repo", so.ROOT), self.state["pin"], gate_fn=gate_fn,
+                               cap_reached=cap)
+        fx = self.state.setdefault("fetches", [])
+        os.makedirs(os.path.join(self.run, "fetches"), exist_ok=True)
+        path = os.path.join(self.run, "fetches", f"{len(fx):02d}-{seat}.md")
+        open(path, "w", encoding="utf-8").write(block)
+        fx.append({"n": len(fx), "seat": seat, "after_turn": len(self.state["turns"]) - 1, "at": now(),
+                   "block": os.path.relpath(path, self.run), "block_sha256": hashlib.sha256(
+                       block.encode("utf-8")).hexdigest(), "requests": recs})
+        self.state.setdefault("pending", {})[seat] = block
+        self.save()
+        self.log("\n" + sc.public_log(self.name(seat), recs))
+        return any(r["status"] == "served" for r in recs)
 
     def _gemini(self, prompt: str):
         d = so.run_agy(prompt, model=self.state["gemini_model"], conversation=self.state.get("gemini_conv"),
@@ -133,15 +166,20 @@ class Council:
         return next(t["text"] for t in reversed(self.state["turns"]) if t["speaker"] == speaker)
 
     def exchange(self, label: str, prompts: dict):
-        out = {}
+        out, sent = {}, {}
         for seat in self.seats:                    # every call finishes before anything is written: same footing
             try:
-                out[seat] = self.call(seat, prompts[seat])
+                out[seat], sent[seat] = self.call(seat, prompts[seat])
             except so.Refused as e:
                 self.log(f"\n> **Stopped:** the prompt for {PEERS[seat]} was refused by the public-only gate ({e}).\n")
                 raise
+        served = False
         for seat in self.seats:
             self.record(seat, out[seat][0], out[seat][1], label)
+            if self.state.get("pin"):
+                served |= self.fetch(seat, out[seat][0], sent[seat])
+        if served:
+            self.state["fetch_rounds"] = self.state.get("fetch_rounds", 0) + 1
         self.save()
 
     def round(self):
@@ -154,15 +192,21 @@ class Council:
         self.exchange(f"round {k}", prompts)
 
 
-def start(brief: str, rounds: int, seats: list[str], models: dict) -> str:
+def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), repo_context=False) -> str:
     text = open(brief, encoding="utf-8").read()
     so.gate(text)
     body = text.split("\n", 1)[1]
+    pin = sc.pin_main()                            # fetch, then pin origin/main for the whole run
+    extra, att = sc.attachments(list(attach), pin=pin)
+    ctx, ctx_recs = sc.repo_context(pin, diff=False) if repo_context else ("", [])
+    body = "\n\n".join(x for x in (body, extra, ctx) if x)
+    so.gate("visibility: public\n" + body)        # the assembled brief: two clean pieces can still match together
     run = os.path.join(so.ALT_DIR, "council-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
     os.makedirs(os.path.join(run, "turns"), exist_ok=True)
     open(os.path.join(run, "brief.md"), "w", encoding="utf-8").write(text)
     c = Council(run)
-    c.state = {"brief": "brief.md", "seats": seats, "turns": [], **{f"{k}_model": v for k, v in models.items()}}
+    c.state = {"brief": "brief.md", "seats": seats, "turns": [], "pin": pin, "attachments": att,
+               "repo_context": ctx_recs, **{f"{k}_model": v for k, v in models.items()}}
     c.save()
     c.log(f"# Council transcript\n\nBrief: `brief.md` · seats: {', '.join(c.name(s) for s in seats)} · started "
           f"{now()}\n\nEvery turn below is verbatim model output. Hashes: manifest.json.\n\n## Brief\n\n{body}\n\n---\n")
@@ -184,20 +228,35 @@ def say(run: str, message: str):
 
 
 def write_manifest(c: Council):
-    m = [{k: t[k] for k in ("n", "speaker", "label", "at", "sha256", "raw")} for t in c.state["turns"]]
+    m = {"pin": c.state.get("pin"), "attachments": c.state.get("attachments", []),
+         "repo_context": c.state.get("repo_context", []),
+         "turns": [{k: t[k] for k in ("n", "speaker", "label", "at", "sha256", "raw")} for t in c.state["turns"]],
+         "fetches": c.state.get("fetches", [])}       # real denial reasons live here, never in the transcript
     json.dump(m, open(os.path.join(c.run, "manifest.json"), "w"), indent=1)
 
 
-def verify(run: str) -> bool:
+def verify(run: str, quiet: bool = False) -> bool:
     c = Council(run)
     ok = True
+    say_ = (lambda *a: None) if quiet else print
     for t in c.state["turns"]:
         raw = json.load(open(os.path.join(run, t["raw"])))
         src = {"gemini": raw.get("response"), "claude": raw.get("result"), "codex": raw.get("result")}.get(
             t["speaker"], t["text"])
         good = hashlib.sha256((src or "").encode("utf-8")).hexdigest() == t["sha256"] and src == t["text"]
         ok &= good
-        print(("ok  " if good else "FAIL"), t["n"], t["speaker"], t["label"])
+        say_(("ok  " if good else "FAIL"), t["n"], t["speaker"], t["label"])
+    for f in c.state.get("fetches", []):           # each fetch block, and each served file re-derived from git
+        block = open(os.path.join(run, f["block"]), "rb").read()
+        good = hashlib.sha256(block).hexdigest() == f["block_sha256"]
+        for r in f["requests"]:
+            if r["status"] == "served":
+                try:
+                    good &= sc.sha(sc.blob(c.state.get("repo", so.ROOT), c.state["pin"], r["path"])) == r["sha256"]
+                except sc.RequestRefused:
+                    good = False
+        ok &= good
+        say_(("ok  " if good else "FAIL"), "fetch", f["n"], f["seat"])
     return ok
 
 
@@ -208,6 +267,8 @@ def main(argv):
     s.add_argument("--seats", default=",".join(SEATS))
     s.add_argument("--claude-model", default="fable"); s.add_argument("--gemini-model", default=so.DEFAULT_MODEL)
     s.add_argument("--codex-model", default=None)
+    s.add_argument("--attach", action="append", default=[], help="a git-tracked repo file to inline (repeatable)")
+    s.add_argument("--repo-context", action="store_true", help="add the origin/main file manifest to the brief")
     y = sub.add_parser("say"); y.add_argument("run"); y.add_argument("message")
     r = sub.add_parser("round"); r.add_argument("run")
     v = sub.add_parser("verify"); v.add_argument("run")
@@ -219,7 +280,8 @@ def main(argv):
             if bad or len(seats) < 2:
                 raise SystemExit(f"--seats needs 2+ of {SEATS}; got {seats}")
             models = {"claude": a.claude_model, "gemini": a.gemini_model, "codex": a.codex_model}
-            run = start(a.brief, a.rounds, seats, {k: v for k, v in models.items() if k in seats})
+            run = start(a.brief, a.rounds, seats, {k: v for k, v in models.items() if k in seats}, a.attach,
+                        a.repo_context)
             print(os.path.join(run, "transcript.md"))
         elif a.cmd == "say":
             say(a.run, a.message)

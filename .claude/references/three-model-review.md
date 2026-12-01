@@ -73,6 +73,29 @@ back-and-forth).
 - Seats run from empty folders outside any repo. Gemini headless auto-denies file reads. Codex runs with its shell,
   exec, browser and apps tools disabled; its read-only sandbox alone can still read local files.
   `review.py canary` re-tests both, plus seeded-error catching.
+
+## Seat context without the disk (YED-534)
+
+Decided by the three-model council of 1 Dec: seats never get the filesystem. They stay in an empty folder with the
+same sandbox and disables (a probe on 1 Dec found that, with the disables on, Codex has no text-file reader at all,
+so an on-disk snapshot would have meant loosening it). Everything a seat sees is put into its prompt by the
+orchestrator (`.claude/scripts/seat_context.py`), and the assembled prompt is gated again, because two clean pieces
+can match together.
+
+| Context | Where | Rule |
+|---|---|---|
+| **Pin** | every `review.py run`, `council.py start`, `second_opinion.py ask --attach` | `git fetch`, then the SHA of `refs/remotes/origin/main`, recorded in the receipt / manifest / meta |
+| **Auto-context** | default on `review.py run` (`--no-repo-context` to skip); `council.py start --repo-context` | the file manifest at the pin; for reviews also `git diff <pin>...HEAD`, computed by the script. Each gated; a refusal stops the run |
+| **`--attach PATH`** | all three scripts | git-tracked, not ignored, realpath inside the repo. Tagged `repo:<path>@<sha256>` (same bytes as the pin) or `claude-authored` |
+| **REQUEST broker** | `council.py` (a strict trailing block of `REQUEST: <path>` lines); `review.py` (the `requests` field) | POSIX relative paths only; `git ls-tree` must show a 100644/100755 blob; bytes from `git cat-file blob` at the pin; the whole file gated. 5 per turn, 50 KB per file, 200 KB per turn, 2 fetch rounds. The seat sees one uniform `REQUEST_DENIED: not served`; the real reason goes only in the local record |
+
+Every attachment and served file is wrapped in nonce delimiters marked as untrusted data. A `REQUEST:` line that
+also appears in the seat's own prompt (quoted from a peer or a served file) never triggers a fetch. `council.py
+verify` re-hashes every fetch block and re-derives every served file from git at the pin.
+
+Known limits: the gate refuses any file that names a private file, which today includes `CLAUDE.md` and
+`AGENTS.md`, so seats cannot be served those. URL fetch, web search and a secret-pattern scanner are deliberately
+absent; each needs its own design (SSRF and exfiltration guards; gate rules are Alex's call).
 - Job search: seats see rubrics, fresh fictional cases, or public material Alex has cleared item by item, because
   the choice of company can itself reveal a target. Everything else is labelled `unchecked externally`.
 
@@ -113,6 +136,8 @@ Real defects the seats caught that Claude and both earlier councils missed:
 - `.claude/scripts/review.py`: run, dispose, digest, status, canary
 - `.claude/scripts/council.py`: free-form, verbatim multi-round councils
 - `.claude/scripts/second_opinion.py`: the gate and the seat runners
+- `.claude/scripts/seat_context.py`: pin, auto-context, attachments, the REQUEST broker (selftests run from
+  `second_opinion.py --selftest`)
 - `.claude/references/review-routing.json`: checkpoints, lenses, swap rate, hold rule
 - Runs: `.claude/.state/alt/review-<id>/` (artifact, prelim, replies verbatim, receipt.json, digest.md);
   run log `.claude/.state/alt/review-log.jsonl`

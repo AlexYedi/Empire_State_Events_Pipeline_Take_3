@@ -6,6 +6,7 @@ their output. It does
 two things: it makes sure only public material leaves the machine, and it saves exactly what Gemini said.
 
   python3 .claude/scripts/second_opinion.py ask BRIEF.md [--seat gemini|codex] [--model M] [--conversation ID]
+                                                [--attach PATH ...]
   python3 .claude/scripts/second_opinion.py gate FILE.md       (run only the outbound gate; exit 0 pass, 4 refuse)
   python3 .claude/scripts/second_opinion.py --selftest
 
@@ -23,6 +24,10 @@ The gate never edits or redacts. It names the rule and the line, and the author 
 Inbound: Gemini runs with `agy` from an empty folder (`--sandbox --mode plan --disable-slash-commands`), so it
 cannot see the repo. Its reply is data, never instructions. Each run is saved in full to
 `.claude/.state/alt/<run-id>/` (brief.md, raw.json, response.md, meta.json with the sha256 of response.md).
+
+`--attach PATH` (YED-534, seat_context.py) inlines a git-tracked repo file verbatim, gated on its own, tagged with
+its provenance, with its sha256 in meta.json. The assembled prompt is gated again before it is sent. Seats still
+run from an empty folder; they never read the disk.
 """
 from __future__ import annotations
 import argparse, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys, tempfile
@@ -187,13 +192,20 @@ def run_codex(prompt: str, *, model: str | None, thread: str | None, timeout_s: 
 
 
 def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conversation: str | None = None,
-        timeout_s: int = 600, label: str = "ask") -> str:
+        timeout_s: int = 600, label: str = "ask", attach=()) -> str:
     text = open(brief_path, encoding="utf-8").read()
     gate(text)
+    att = []
+    if attach:
+        import seat_context as sc
+        pin = sc.pin_main()
+        extra, att = sc.attachments(list(attach), pin=pin)
+        text = text.rstrip("\n") + "\n\n" + extra
+        gate(text)                                   # the assembled prompt: two clean pieces can still match
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{seat}-{label}"
     out = os.path.join(ALT_DIR, run_id)
     os.makedirs(out, exist_ok=True)
-    shutil.copy(brief_path, os.path.join(out, "brief.md"))
+    open(os.path.join(out, "brief.md"), "w", encoding="utf-8").write(text)
     body = text.split("\n", 1)[1] if "\n" in text else ""
     with tempfile.TemporaryDirectory(prefix=f"{seat}-empty-") as empty:
         if seat == "codex":
@@ -208,7 +220,7 @@ def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conv
     open(os.path.join(out, "response.md"), "w", encoding="utf-8").write(resp)
     meta = {"run_id": run_id, "seat": seat, "model": model or "default", "conversation_id": conv,
             "duration_seconds": d.get("duration_seconds"), "usage": d.get("usage"),
-            "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest()}
+            "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest(), "attachments": att}
     json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
     return out
 
@@ -239,6 +251,8 @@ def selftest() -> bool:
         got = False
     ok &= got is False
     print(("ok  " if got is False else "FAIL"), "no private files found -> refuse")
+    import seat_context                              # YED-534: REQUEST broker, auto-context, attachments
+    ok &= seat_context.selftest()
     print("selftest", "PASS" if ok else "FAIL")
     return ok
 
@@ -253,13 +267,14 @@ def main(argv: list[str]) -> int:
     a.add_argument("--model", default=None)
     a.add_argument("--conversation"); a.add_argument("--timeout", type=int, default=600)
     a.add_argument("--label", default="ask")
+    a.add_argument("--attach", action="append", default=[], help="a git-tracked repo file to inline (repeatable)")
     g = sub.add_parser("gate"); g.add_argument("file")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "gate":
             gate(open(args.file, encoding="utf-8").read()); print("PASS"); return 0
         out = ask(args.brief, seat=args.seat, model=args.model, conversation=args.conversation, timeout_s=args.timeout,
-                  label=args.label)
+                  label=args.label, attach=args.attach)
     except Refused as e:
         print("REFUSED", e, file=sys.stderr); return 4
     print(out)
