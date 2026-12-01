@@ -517,10 +517,11 @@ def cmd_verify(a, fetch=None, public=None) -> int:
     dump(hits, os.path.join(a.run, "hits.json"))
     dump(verified, os.path.join(a.run, "pages.json"))
     lines = ["Work only from the page text in this message. Do not use any tools.",
-             "Each PAGE is a web page as code fetched it, with a TOPIC from a research brief. For each page, return one "
-             "row: quote = a span of 6 to 25 words copied EXACTLY from that page that states the page's main fact "
-             "about the TOPIC; claim = at most 20 words written FROM the quote, asserting only what it says. If no "
-             "span states a fact about the TOPIC, return {rid, none: true}.",
+             "Each PAGE is a web page as code fetched it, with a TOPIC from a research brief: a subject, or a claim the "
+             "brief marked as rumor. For each page, return one row: quote = the span of 6 to 25 words, copied EXACTLY "
+             "from that page, that bears most directly on the TOPIC, whether it confirms it, contradicts it or "
+             "reframes it; claim = at most 20 words written FROM the quote, asserting only what the quote says. "
+             "Return {rid, none: true} only if the page says nothing about the TOPIC at all.",
              'Return exactly one JSON object: {"rows": [{"rid", "claim", "quote"} | {"rid", "none": true}]}.', ""]
     for p in pages:
         lines += [f"===== PAGE [{p['rid']}] {p['url']}", verified[p["rid"]]["text"], "", f"TOPIC: {p['hint']}", ""]
@@ -549,6 +550,9 @@ def render_box(card, plan, hits, rows) -> str:
                  f"{h['what_changes']}")
         if row:
             L.append(f"  - Public, citable: \"{row['quote']}\" ({pub['url']})")
+        elif pub.get("url"):
+            L.append(f"  - Public page found ({pub['url']}), but no quote passed the verbatim check: private lead "
+                     "until research quotes it.")
         else:
             L.append(f"  - Private lead only (`email_signal`, never in public copy): {pub.get('reason') or h.get('gate_reason')}.")
     for r in hits.get("rumors", []):
