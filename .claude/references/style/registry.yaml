@@ -55,7 +55,7 @@ llm_tells:
   - "Explaining down to a reader who already knows the term (variants A and B)."
 
 rank_rubric:
-  - "Gate first: does any version break a tier 1 or tier 2 rule (an overstated claim, a dropped hedge, an unsourced number, an invented reaction, over the cap)? If yes, set blocking_flag for it, then rank all three anyway."
+  - "Gate first: does any version break a gate rule listed below, given its exception (an overstated claim, a dropped hedge, an unsourced number, an invented reaction, over the cap)? If yes, set blocking_flag for it, then rank all three anyway."
   - "Then compare, in this order: reader value (would the intended reader come away with something specific and usable?), recognizable Alex judgment (a call only he would make, earned by a receipt in the same post), and fit to the version's intended reader (shown above each version)."
   - "Taste rules (RANK-*) break near-ties: the tone pillars, the expert-pause test, the self-disclosure ramp."
   - "Quote the one sentence from your first pick that decided it, verbatim, in deciding_quote."

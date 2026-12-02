@@ -20,8 +20,13 @@ Operating model: .claude/references/three-model-review.md (from the council of 2
   review.py usage [--days 7]                 (tokens each seat used per call; no model calls)
   review.py edit DRAFTS.json --ledger LEDGER.json --sources SOURCES.md [--label SLUG] [--seats gemini,codex]
                                              (content loop §3: one edit call per seat, in parallel; spans validated)
-  review.py rank FINALS.json [--label SLUG] [--seats claude,gemini,codex]
-                                             (content loop §5: three fresh blind ballots, Borda 2/1/0)
+  review.py rank FINALS.json [--label SLUG] [--seats claude,gemini,codex] [--format F --channel C] [--edit EDIT_RUN]
+                                             (content loop §5: three fresh blind ballots, Borda 2/1/0; needs A, B
+                                             and C; fewer than 2 valid ballots = incomplete, exit 4; writes flags.json)
+  review.py flags RUN [--resolve ID --as verified|softened|cut --note TEXT [--finals F] [--drafts D --ledger L]]
+                                             (every blocking flag from the edit pass and the ballots; softened/cut
+                                             recheck the corrected finals with content_ledger)
+  review.py ready RUN --finals FINALS.json   (exit 0 only when ranked, every flag disposed, finals = text checked)
   review.py --selftest                       (selftest + edit, rank scoring, bundle and pr checks; stub seats)
 
 The rules the script enforces, so nobody has to remember them:
@@ -139,12 +144,12 @@ def schema_file() -> str:
     return p
 
 
-def parse_findings(text: str) -> dict:
-    try:
-        d = json.loads(text)
-    except json.JSONDecodeError:
-        m = re.search(r"\{.*\}", text, re.S)
-        d = json.loads(m.group(0)) if m else {"findings": [], "checked": ""}
+def parse_findings(text: str) -> dict | None:
+    """The findings JSON, or None when the reply is not it (no object, or no findings list). A reply that can't be
+    read is a failed seat, never "reviewed, 0 findings" (review X9)."""
+    d = _jload(text)
+    if not isinstance(d, dict) or not isinstance(d.get("findings"), list):
+        return None
     out = []
     for f in d.get("findings", [])[:8]:
         if f.get("severity") not in SEV_ORDER:
@@ -191,14 +196,16 @@ def invoke(seat: str, prompt: str, schema: str | None, timeout_s: int) -> dict:
                                workdir=empty, schema=schema)
                 raw, text = d, d.get("response", "")
             if not isinstance(text, str):
-                text = json.dumps(text)
+                text = json.dumps(text) if text is not None else ""
         except SystemExit as e:
             return {"state": "quota" if QUOTA_RE.search(str(e)) else "error", "error": str(e)[:400],
                     "seconds": round(time.time() - t0, 1)}
         except Exception as e:  # subprocess timeout and the like
             return {"state": "timed_out" if "Timeout" in type(e).__name__ else "error", "error": str(e)[:400],
                     "seconds": round(time.time() - t0, 1)}
-    return {"state": "ok", "reply": text, "reply_sha256": sha(text), "raw": raw, "seconds": round(time.time() - t0, 1),
+    # An empty reply (Gemini, 2 Dec: `"response": ""` after a denied run_command) is its own state, kept verbatim.
+    return {"state": "ok" if text.strip() else "empty", "reply": text, "reply_sha256": sha(text), "raw": raw,
+            "error": None if text.strip() else "the seat returned an empty reply", "seconds": round(time.time() - t0, 1),
             "tokens": tokens(raw), "searches": raw.get("searches", []) if isinstance(raw, dict) else [],
             "tool_calls": raw.get("tool_calls", []) if isinstance(raw, dict) else []}
 
@@ -207,7 +214,10 @@ def call_seat(seat: str, prompt: str, schema: str, timeout_s: int) -> dict:
     r = invoke(seat, prompt, schema, timeout_s)
     if r["state"] != "ok":
         return r
-    return {**r, "state": "reviewed", **parse_findings(r["reply"])}
+    f = parse_findings(r["reply"])
+    if f is None:
+        return {**r, "state": "failed", "error": "reply is not the findings JSON (kept verbatim in replies/)"}
+    return {**r, "state": "reviewed", **f}
 
 STAGES = {"blind": "Blind review: no other reviewer's work is shown to you.",
           "fetch": "Follow-up round: the repo files you asked for are below.",
@@ -270,6 +280,7 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
     att_text, att = sc.attachments(list(attach), pin=pin, working=attach_working)
     ctx_text, ctx = sc.repo_context(pin, diff=True) if repo_context else ("", {})
     context = "\n\n".join(x for x in (ctx_text, att_text) if x)
+    coverage = diff_coverage(pin, ctx, context) if repo_context else None
     rid = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + checkpoint + "-" + os.urandom(3).hex()
     rd = os.path.join(so.ALT_DIR, "review-" + rid)
     os.makedirs(rd); os.makedirs(os.path.join(rd, "replies"))
@@ -285,7 +296,7 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                "prelim_sha256": sha(prelim), "prelim_recorded_at": now(), "lens_swapped": swapped,
                "roles": roles, "seats": {}, "findings": [], "dispositions": {}, "started_at": now(),
                "prior_run": os.path.basename(prior) if prior else None, "pin": pin, "attachments": att,
-               "repo_context": ctx, "fetches": [], "outbound": []}
+               "repo_context": ctx, "diff_coverage": coverage, "fetches": [], "outbound": []}
     json.dump(receipt, open(os.path.join(rd, "receipt.json"), "w"), indent=1)   # prelim is on disk first
     schema = schema_file()
 
@@ -402,6 +413,39 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                        "blockers": sum(1 for f in receipt["findings"] if f["seat"] == s and f["severity"] == "BLOCKER")}
                    for s in seats}})
     return rd
+
+
+def diff_coverage(pin: str, ctx: dict, prompt_text: str, repo: str = so.ROOT) -> dict:
+    """Which changed files' diffs the seats actually get (review X8). Each file's own `git diff pin...HEAD` chunk is
+    looked for in the prompt text; a file the gate withheld is named as withheld, any other absent file as missing.
+    Paths only, never the withheld text."""
+    p = sc._git(repo, *DIFF_FLAGS, "--name-only", "-z", f"{pin}...HEAD")
+    files = [n.decode("utf-8", "replace") for n in p.stdout.split(b"\x00") if n] if p.returncode == 0 else []
+    held = {w["path"] for w in ctx.get("withheld", []) if w.get("path")}
+    whole = any(w["kind"] == "whole diff" for w in ctx.get("withheld", []))
+    covered, missing = [], []
+    for f in files:
+        if f in held:
+            continue
+        chunk = sc._git(repo, *DIFF_FLAGS, f"{pin}...HEAD", "--", f).stdout.decode("utf-8", "replace")
+        (covered if chunk and chunk in prompt_text else missing).append(f)
+    return {"files": len(files), "covered": covered, "withheld": sorted(held), "whole_diff_withheld": whole,
+            "missing": missing, "complete": not held and not missing and not whole}
+
+
+def coverage_line(cov: dict | None) -> str | None:
+    if not cov or not cov.get("files"):
+        return None
+    if cov["complete"]:
+        return f"Diff coverage: all {cov['files']} changed files are in the seats' prompt."
+    parts = [f"Diff coverage INCOMPLETE: {len(cov['covered'])} of {cov['files']} changed files are in the seats' prompt"]
+    if cov["withheld"]:
+        parts.append(f"withheld by the gate (not reviewed by any seat; review locally): {', '.join(cov['withheld'])}")
+    if cov["whole_diff_withheld"]:
+        parts.append("the assembled diff was withheld by the gate")
+    if cov["missing"]:
+        parts.append(f"missing for another reason: {', '.join(cov['missing'])}")
+    return "; ".join(parts) + "."
 
 
 def verify(rd: str, quiet: bool = False, gate_fn=None) -> bool:
@@ -529,6 +573,9 @@ def write_digest(rd: str):
     L.append(f"Artifact `{os.path.basename(r['artifact'])}` sha {r['artifact_sha256'][:12]} · {states}"
              f"{' · lenses swapped' if r['lens_swapped'] else ''}")
     L.append("Built by review.py from the seats' own headlines and severities. No verdict: Alex approves.\n")
+    cl_ = coverage_line(r.get("diff_coverage"))
+    if cl_:
+        L.append(f"**{cl_}**\n" if not r["diff_coverage"]["complete"] else cl_ + "\n")
     L.append("## Needs Alex")
     L += [f"- {h}" for h in rd_["needs_alex"]] or ["- Nothing."]
     L.append("\n## Dismissed by Claude")
@@ -1064,7 +1111,7 @@ def edit(drafts_path: str, ledger_path: str, sources_path: str, label: str = "po
             continue
         d = _jload(r["reply"])
         v = validate_edits(d, drafts, ledger, reg, fmt, channel)
-        state = "edited" if isinstance(d, dict) else "malformed"
+        state = "edited" if isinstance(d, dict) else "failed"
         receipt["seats"][s]["state"] = state
         out["seats"][s] = {"state": state, **v}
     receipt["finished_at"] = now()
@@ -1082,8 +1129,8 @@ def write_edits_md(rd: str, out: dict):
          "rejects each one (with a reason), then runs `content_ledger.py check`.\n"]
     for s, e in out["seats"].items():
         L.append(f"## {PEERS[s]}: {e['state']}")
-        if e["state"] not in ("edited", "malformed"):
-            L.append(f"- {e.get('error') or ''}\n"); continue
+        if e["state"] != "edited":
+            L.append(f"- {e.get('error') or 'reply is not a JSON object (kept verbatim in replies/)'}\n"); continue
         for x in e["edits"]:
             lc = "ledger ok" if x["ledger_check"]["ok"] else "LEDGER FAIL: " + "; ".join(
                 v["detail"] for v in x["ledger_check"]["violations"])
@@ -1214,14 +1261,16 @@ def tally(rd: str, finals: dict, judged: dict, failed: dict, label: str) -> dict
                                                       x["ballot"]["blocking_flag"]["variant"]),
               "issue": x["ballot"]["blocking_flag"]["issue"]}
              for j, x in judged.items() if x["ballot"]["blocking_flag"]]
-    s = score(ballots) if ballots else {"judges": 0, "points": {}, "order": sorted(finals, key=_fixed), "ties": [],
-                                         "result": "no_ballots"}
-    if s["result"] != "ranked":
+    if len(ballots) < 2:                              # review X7: one judge is not a ranking; no winner
+        s = {"judges": len(ballots), "points": {}, "order": [], "ties": [], "result": "incomplete"}
+    else:
+        s = score(ballots)
+    if s["result"] == "no_consensus":
         s["order"] = sorted(finals, key=_fixed)       # no consensus: fixed angle order
     marker = None
     if failed:
         marker = f"judges: {s['judges']} (" + "; ".join(f"{JUDGE_NAME[j]} {st}" for j, st in failed.items()) + ")"
-    lines = vote_lines(ballots, reasons, s) if ballots else {}
+    lines = vote_lines(ballots, reasons, s) if s["order"] and ballots else {}
     res = {"run": os.path.basename(rd), "label": label, **s, "judges_expected": len(judged) + len(failed),
            "marker": marker, "vote_lines": lines, "disagreement": disagreement(ballots) if ballots else [],
            "blocking_flags": flags, "failed": failed,
@@ -1234,6 +1283,10 @@ def tally(rd: str, finals: dict, judged: dict, failed: dict, label: str) -> dict
         L.append("## Blocking flags")
         L += [f"- {f['variant']} ({JUDGE_NAME[f['judge']]}): {f['issue']}" for f in flags]
         L.append("")
+    if s["result"] == "incomplete":
+        L.append(f"**INCOMPLETE: {s['judges']} valid ballot{'' if s['judges'] == 1 else 's'} (2 needed).** No order "
+                 "and no winner: nothing goes to the writer. Re-run rank.\n")
+        L += [f"- {v} · {len(finals.get(v, ''))} chars (not ranked)" for v in sorted(finals, key=_fixed)]
     if s["result"] == "no_consensus":
         L.append("**No consensus** (three-way tie); shown in fixed angle order A, B, C.\n")
     for t in s["ties"]:
@@ -1255,18 +1308,25 @@ def tally(rd: str, finals: dict, judged: dict, failed: dict, label: str) -> dict
     return res
 
 
-def rank(finals_path: str, label: str = "post", judges=JUDGES, timeout_s: int = 600) -> str:
-    finals = {k: v for k, v in cl.load_post(finals_path).items() if k != cl.SHARED}
-    if len(finals) < 2:
-        raise SystemExit("rank needs at least two finals")
+def rank(finals_path: str, label: str = "post", judges=JUDGES, timeout_s: int = 600, fmt: str = DEFAULT_FORMAT,
+         channel: str = DEFAULT_CHANNEL, edit_run: str | None = None) -> str:
+    """Judges see the full publishable text of each variant (the shared events block included) and the rubric for
+    this format and channel. Writes rank.json, rank.md, choice.json and flags.json (every blocking flag, from the
+    edit pass named by `edit_run` and from the ballots, each with disposition null)."""
+    post = cl.load_post(finals_path)
+    bad = cl.variant_set_error(post)
+    if bad:
+        raise SystemExit(f"rank: {bad}")
+    finals = cl.publishable(post)                     # review X6: what goes out is what is judged and counted
     rd = _run_dir("rank", label)
     shutil.copy(finals_path, os.path.join(rd, "finals.json"))
     receipt = {"run": os.path.basename(rd), "kind": "rank", "label": label, "started_at": now(),
                "finals_sha256": sha(open(finals_path, encoding="utf-8").read()), "pin": None, "attachments": [],
                "repo_context": {}, "fetches": [], "outbound": [], "seats": {}, "labels": {},
-               "claude_model": CLAUDE_MODEL}
+               "claude_model": CLAUDE_MODEL, "format": fmt, "channel": channel,
+               "edit_run": os.path.abspath(edit_run) if edit_run else None}
     reg, rsha = stc.load()
-    rubric = stc.rank_rubric(reg, rsha)
+    rubric = stc.rank_rubric(reg, rsha, fmt, channel)
     receipt["registry_sha"] = rsha
     prompts = {}
     for j in judges:                                  # each judge: its own fresh shuffle, no history
@@ -1285,18 +1345,104 @@ def rank(finals_path: str, label: str = "post", judges=JUDGES, timeout_s: int = 
             failed[j] = r["state"]; continue
         b, why = parse_ballot(r["reply"], sorted(receipt["labels"][j]))
         if b is None:
-            failed[j] = "malformed"
-            receipt["seats"][j].update(state="malformed", error=why)
+            failed[j] = "failed"
+            receipt["seats"][j].update(state="failed", error=why)
             continue
         receipt["seats"][j]["state"] = "ranked"
         judged[j] = {"ballot": b, "labels": receipt["labels"][j]}
     receipt["finished_at"] = now()
     json.dump(receipt, open(os.path.join(rd, "receipt.json"), "w"), ensure_ascii=False, indent=1)
     out = tally(rd, finals, judged, failed, label)
+    write_flags(rd, out, receipt, reg)
     log({"rank": receipt["run"], "judges": out["judges"], "result": out["result"], "order": out["order"],
          "seats": {j: {"state": e["state"], "seconds": e["seconds"], "tokens": e.get("tokens")}
                    for j, e in receipt["seats"].items()}})
     return rd
+
+
+# ---- flags: every blocking flag gets a recorded disposition before the Notion write (review X3) ----
+FLAG_DISPOSITIONS = ("verified", "softened", "cut")
+
+
+def edit_flag_blocks(reg: dict, rule: str, fmt: str, channel: str) -> bool:
+    """An edit-pass flag blocks when it cites a gate rule (style_compile.gate_rules), or when its citation can't be
+    resolved (an unknown ID, or a CONFLICT naming a gate rule or an unknown one): unsure is the cautious side."""
+    ids = re.findall(r"[A-Z]+-\d{2}", rule or "")
+    if not ids:
+        return True
+    gate = {r["id"] for r in stc.gate_rules(reg, fmt, channel)}
+    known = {r["id"] for r in reg["rules"]}
+    return any(i in gate or i not in known for i in ids)
+
+
+def write_flags(rd: str, res: dict, receipt: dict, reg: dict):
+    flags = []
+    er = receipt.get("edit_run")
+    if er:
+        eo = json.load(open(os.path.join(er, "edits.json"), encoding="utf-8"))
+        ercp = load(er)
+        for seat, e in eo["seats"].items():
+            for f in e.get("flags", []):
+                if isinstance(f, dict) and edit_flag_blocks(reg, str(f.get("rule", "")), ercp.get("format"),
+                                                            ercp.get("channel")):
+                    flags.append({"source": f"edit:{seat}", "variant": str(f.get("variant", "")),
+                                  "issue": str(f.get("issue", "")), "rule": str(f.get("rule", "")),
+                                  "span": str(f.get("span", ""))})
+    flags += [{"source": f"ballot:{f['judge']}", "variant": f["variant"], "issue": f["issue"], "rule": None,
+               "span": None} for f in res["blocking_flags"]]
+    for i, f in enumerate(flags, 1):
+        f.update(id=f"F{i}", disposition=None, note=None, at=None)
+    json.dump({"run": receipt["run"], "edit_run": er, "finals_sha256": receipt["finals_sha256"],
+               "result": res["result"], "flags": flags}, open(os.path.join(rd, "flags.json"), "w"),
+              ensure_ascii=False, indent=1)
+
+
+def resolve_flag(rd: str, fid: str, kind: str, note: str, finals: str | None = None, drafts: str | None = None,
+                 ledger: str | None = None) -> dict:
+    """Record a disposition. softened or cut changed the text, so the corrected finals must pass the hard check
+    (content_ledger) again, and their sha becomes the one `ready` expects."""
+    fp = os.path.join(rd, "flags.json")
+    d = json.load(open(fp, encoding="utf-8"))
+    f = next((x for x in d["flags"] if x["id"] == fid), None)
+    if f is None:
+        raise SystemExit(f"no flag {fid}; have {[x['id'] for x in d['flags']]}")
+    if kind not in FLAG_DISPOSITIONS:
+        raise SystemExit(f"--as must be one of {FLAG_DISPOSITIONS}")
+    if not (note or "").strip():
+        raise SystemExit("--note is required: what was checked, or what changed")
+    rec = {"disposition": kind, "note": note, "at": now()}
+    if kind in ("softened", "cut"):
+        if not finals:
+            raise SystemExit(f"{kind} changed the text: pass --finals with the corrected finals")
+        er = d.get("edit_run")
+        drafts = drafts or (os.path.join(er, "drafts.json") if er else None)
+        ledger = ledger or (os.path.join(er, "ledger.json") if er else None)
+        if not drafts or not ledger:
+            raise SystemExit("no edit run on record: pass --drafts and --ledger for the recheck")
+        rep_ = cl.check(cl.load_post(drafts), cl.load_post(finals), cl.load_ledger(ledger))
+        if not rep_["ok"]:
+            print(json.dumps(rep_, ensure_ascii=False, indent=1))
+            raise so.Refused(f"{fid}: the corrected finals fail content_ledger check; disposition not recorded")
+        rec["finals_sha256"] = d["finals_sha256"] = sha(open(finals, encoding="utf-8").read())
+    f.update(rec)
+    json.dump(d, open(fp, "w"), ensure_ascii=False, indent=1)
+    return f
+
+
+def ready(rd: str, finals: str) -> dict:
+    """Ready for the Notion write when the ranking is complete, every flag has a disposition, and the finals file is
+    the text last checked (the ranked text, or the correction recorded with a softened or cut flag)."""
+    d = json.load(open(os.path.join(rd, "flags.json"), encoding="utf-8"))
+    why = []
+    if d.get("result") == "incomplete":
+        why.append("ranking incomplete (fewer than 2 valid ballots): re-run rank")
+    und = [f["id"] for f in d["flags"] if not f.get("disposition")]
+    if und:
+        why.append(f"undisposed blocking flags: {', '.join(und)} (review.py flags RUN --resolve ID --as ...)")
+    if sha(open(finals, encoding="utf-8").read()) != d["finals_sha256"]:
+        why.append("the finals changed after the last check: record the correction with a softened or cut flag, "
+                   "or re-run content_ledger check and rank")
+    return {"ready": not why, "why": why, "flags": len(d["flags"])}
 
 
 # ---- selftests for the content loop and pr (stub seats; no model calls) ----
@@ -1369,19 +1515,24 @@ def loop_selftest(check) -> None:
              "rule": "VOX-16"}], "alt_first_line": [], "fact_requests": [], "flags": [{"variant": "A", "issue": "i",
                                                                                  "span": "", "rule": "FID-03"}]})}
     sent = {}
+    mode = {"rank_fail": {"codex"}, "flag": None, "empty": set()}   # which judges fail; which raise a flag
 
     def stub(seat, prompt, schema, timeout_s):
         sent[seat] = prompt
-        if "independent judges" in prompt:
+        if seat in mode["empty"]:                     # X9: Gemini's 2 Dec reply, `"response": ""`
+            text = ""
+        elif "independent judges" in prompt:
             labels = sorted(set(re.findall(r"^## (V\d)$", prompt, re.M)))
-            if seat == "codex":
+            if seat in mode["rank_fail"]:
                 return {"state": "quota", "error": "429 usage limit", "seconds": 0}
+            bf = {"variant": labels[0], "issue": "the 4 of 6 weeks figure has no stated source"} \
+                if mode["flag"] == seat else None
             text = json.dumps({"ranking": labels, "first_reason": "stub", "deciding_quote": "stub sentence",
-                               "blocking_flag": None})
+                               "blocking_flag": bf})
         else:
             text = replies[seat]
-        return {"state": "ok", "reply": text, "reply_sha256": sha(text), "raw": {"stub": True}, "seconds": 0,
-                "tokens": {}, "searches": [], "tool_calls": []}
+        return {"state": "ok" if text.strip() else "empty", "reply": text, "reply_sha256": sha(text),
+                "raw": {"stub": True}, "seconds": 0, "tokens": {}, "searches": [], "tool_calls": []}
     tmp = tempfile.mkdtemp(prefix="loop-selftest-")
     saved = (invoke, so.ALT_DIR, LOG)
     invoke, so.ALT_DIR, LOG = stub, tmp, os.path.join(tmp, "log.jsonl")
@@ -1427,8 +1578,110 @@ def loop_selftest(check) -> None:
         check("rank: each judge has its own label map", set(rec["labels"]) == set(JUDGES))
         check("rank: Codex quota -> judges: 2, marked", res["judges"] == 2 and res["marker"]
               and "Codex quota" in res["marker"] and os.path.exists(os.path.join(rr, "choice.json")))
+        # X6: the full publishable text, shared block included, judged and counted as content_ledger counts it
+        post = cl.load_post(os.path.join(FIXTURES, "finals.json"))
+        tail = post[cl.SHARED].splitlines()[-1]
+        secs = [re.split(r"^## V\d$", p, flags=re.M)[1:] for p in sent.values()]
+        check(f"X6 rank: the shared block's last line ('{tail[:30]}...') is under every variant in every prompt",
+              len(secs) == 3 and all(len(x) == 3 and all(tail in sec for sec in x) for x in secs))
+        led = cl.check(cl.load_post(os.path.join(FIXTURES, "drafts.json")), post,
+                       cl.load_ledger(os.path.join(FIXTURES, "ledger.json")))
+        md = open(os.path.join(rr, "rank.md"), encoding="utf-8").read()
+        shown = {v: int(n) for v, n in re.findall(r"\*\*([ABC])\*\* · (\d+) chars", md)}
+        check(f"X6 rank: rank.md counts = content_ledger counts {shown}",
+              shown and all(shown[v] == led["variants"][v]["chars"] for v in "ABC"))
+        # X5: rank passes the format and channel to the rubric
+        rr2 = rank(os.path.join(FIXTURES, "finals.json"), label="selftest", fmt="day-post", channel="linkedin")
+        check("X5 rank: the rubric is the day-post/linkedin slice, recorded in the receipt",
+              all("format=day-post · channel=linkedin" in p for p in sent.values())
+              and load(rr2)["format"] == "day-post")
+        # X7: exactly A, B and C; fewer than 2 valid ballots = incomplete, no winner, exit 4
+        for n, keys in (("two", "AB"), ("four", "ABCD")):
+            fp = os.path.join(tmp, f"{n}.json")
+            json.dump({"variants": {k: post.get(k, "Extra variant.") for k in keys}}, open(fp, "w"))
+            try:
+                rank(fp, label="selftest"); refused = False
+            except SystemExit:
+                refused = True
+            check(f"X7 rank: {n} variants are refused", refused)
+        mode["rank_fail"] = {"codex", "gemini"}
+        code = main(["rank", os.path.join(FIXTURES, "finals.json"), "--label", "selftest"])
+        one = json.load(open(os.path.join(rank(os.path.join(FIXTURES, "finals.json"), label="selftest"),
+                                          "rank.json")))
+        check("X7 rank: 1 valid ballot -> incomplete, no order, CLI exit 4",
+              code == 4 and one["result"] == "incomplete" and one["order"] == [] and one["judges"] == 1)
+        mode["rank_fail"] = set(JUDGES)
+        code = main(["rank", os.path.join(FIXTURES, "finals.json"), "--label", "selftest"])
+        check("X7 rank: 0 valid ballots -> incomplete, CLI exit 4", code == 4)
+        # X3: a flag first raised on a ballot holds the write until it has a disposition
+        mode.update(rank_fail={"codex"}, flag="gemini")
+        fin = os.path.join(FIXTURES, "finals.json")
+        rr3 = rank(fin, label="selftest", edit_run=rd)
+        fl = json.load(open(os.path.join(rr3, "flags.json")))
+        srcs = {f["source"]: f for f in fl["flags"]}
+        check("X3 flags.json: the ballot flag and the edit pass's gate-rule flag (FID-03), each undisposed; "
+              "the FMT-19 flag (not a gate rule) is not blocking",
+              set(srcs) == {"ballot:gemini", "edit:codex"} and all(f["disposition"] is None for f in fl["flags"]))
+        bid = srcs["ballot:gemini"]["id"]
+        st = ready(rr3, fin)
+        check("X3 ready: exit 4 while a ranking-only flag is undisposed",
+              not st["ready"] and main(["ready", rr3, "--finals", fin]) == 4)
+        resolve_flag(rr3, bid, "verified", "host pre-read p2 states it")
+        resolve_flag(rr3, srcs["edit:codex"]["id"], "verified", "checked")
+        check("X3 ready: exit 0 once every flag has a disposition", main(["ready", rr3, "--finals", fin]) == 0)
+        fx = json.load(open(fin))
+        badf = os.path.join(tmp, "soft-bad.json")
+        json.dump({**fx, "variants": {**fx["variants"], "A": fx["variants"]["A"].replace("tried to ship", "shipped")}},
+                  open(badf, "w"))
+        try:
+            resolve_flag(rr3, bid, "softened", "x", finals=badf); refused = False
+        except so.Refused:
+            refused = True
+        goodf = os.path.join(tmp, "soft-good.json")
+        json.dump({**fx, "variants": {**fx["variants"], "A": fx["variants"]["A"].replace(
+            "Time to build test sets should count as time to build the agent. ", "")}}, open(goodf, "w"))
+        resolve_flag(rr3, bid, "softened", "cut the unsourced line", finals=goodf)
+        check("X3 recheck: a correction that fails content_ledger is refused; one that passes is recorded, and "
+              "ready then accepts only the corrected text",
+              refused and ready(rr3, goodf)["ready"] and not ready(rr3, fin)["ready"])
+        # X9: an empty seat reply is `empty`, never "edited" or a ballot
+        mode.update(empty={"gemini"}, flag=None, rank_fail=set())
+        er = edit(os.path.join(FIXTURES, "drafts.json"), os.path.join(FIXTURES, "ledger.json"),
+                  os.path.join(FIXTURES, "sources.md"), label="selftest")
+        rr4 = rank(fin, label="selftest")
+        check("X9 edit and rank: an empty reply is state empty, kept verbatim, never edited or ranked",
+              load(er)["seats"]["gemini"]["state"] == "empty"
+              and json.load(open(os.path.join(er, "edits.json")))["seats"]["gemini"]["state"] == "empty"
+              and json.load(open(os.path.join(rr4, "rank.json")))["failed"].get("gemini") == "empty"
+              and os.path.exists(os.path.join(er, "replies", "gemini.txt")))
     finally:
         invoke, so.ALT_DIR, LOG = saved
+
+
+def x9_selftest(check) -> None:
+    """review X9: an empty or unreadable seat reply is a failed seat, never "reviewed, 0 findings"."""
+    global invoke, LOG
+    replies = {"gemini": "", "codex": "I could not finish the review."}
+
+    def stub(seat, prompt, schema, timeout_s):
+        t = replies[seat]
+        return {"state": "ok" if t.strip() else "empty", "reply": t, "reply_sha256": sha(t), "raw": {}, "seconds": 0}
+    tmp = tempfile.mkdtemp(prefix="x9-selftest-")
+    saved = (invoke, so.ALT_DIR, LOG)
+    invoke, so.ALT_DIR, LOG = stub, tmp, os.path.join(tmp, "log.jsonl")
+    try:
+        art = os.path.join(tmp, "a.md"); open(art, "w").write("visibility: public\n# A plan\nShip it.\n")
+        pre = os.path.join(tmp, "p.md"); open(pre, "w").write("Stub prelim.")
+        rd = run(art, "planning", pre, seats=["gemini", "codex"], swap=False, repo_context=False)
+    finally:
+        invoke, so.ALT_DIR, LOG = saved
+    r = load(rd)
+    dg = open(os.path.join(rd, "digest.md"), encoding="utf-8").read()
+    check("X9 run: an empty reply is state empty, an unparseable one failed; neither is 'reviewed, 0 findings'",
+          r["seats"]["gemini"]["state"] == "empty" and r["seats"]["codex"]["state"] == "failed"
+          and "reviewed, 0 findings" not in dg and "Checkpoint open" in dg)
+    check("X9 run: both replies are kept verbatim", os.path.exists(os.path.join(rd, "replies", "gemini-final.txt"))
+          and open(os.path.join(rd, "replies", "codex-final.txt")).read() == replies["codex"])
 
 
 def pr_selftest(check) -> None:
@@ -1463,11 +1716,23 @@ def pr_selftest(check) -> None:
     r = load(rd)
     blind_p = next(open(os.path.join(rd, "outbound", o["file"]), encoding="utf-8").read() for o in r["outbound"]
                    if o["stage"] == "blind")
-    withheld = {w.get("path") for w in r["repo_context"].get("withheld", [])}
-    sample = next((f for f in files if f not in withheld), None)
-    fresh = sc._git(so.ROOT, *DIFF_FLAGS, f"{pin}...HEAD", "--", sample).stdout.decode() if sample else ""
-    check("pr: the prompt carries the branch diff origin/main...HEAD, byte for byte",
-          f"diff origin/main {pin[:12]}...HEAD" in blind_p and bool(fresh) and fresh in blind_p)
+    withheld = {w.get("path") for w in r["repo_context"].get("withheld", []) if w.get("path")}
+    want = [f for f in files if f not in withheld]
+    absent = [f for f in want if sc._git(so.ROOT, *DIFF_FLAGS, f"{pin}...HEAD", "--", f).stdout.decode()
+              not in blind_p]
+    check(f"X8 pr: the prompt carries EVERY non-withheld file's diff byte for byte ({len(want) - len(absent)}/"
+          f"{len(want)}; withheld {sorted(withheld) or 'none'})",
+          f"diff origin/main {pin[:12]}...HEAD" in blind_p and want and not absent)
+    cov = r.get("diff_coverage") or {}
+    dg = open(os.path.join(rd, "digest.md"), encoding="utf-8").read()
+    check("X8 pr: receipt and digest name the withheld diff files explicitly",
+          cov.get("withheld") == sorted(withheld) and cov.get("covered") == want
+          and (cov.get("complete") or ("INCOMPLETE" in dg and all(w in dg for w in withheld))))
+    fake = {"withheld": [{"kind": "diff file", "path": files[0], "rule": "rule 2"}]}
+    fc = diff_coverage(pin, fake, "")
+    check("X8 pr: a withheld file and a missing file are both reported, never counted as covered",
+          fc["withheld"] == [files[0]] and set(fc["missing"]) == set(files[1:]) and not fc["complete"]
+          and "INCOMPLETE" in coverage_line(fc))
     recs = [q for f in r["fetches"] for q in f["requests"]]
     check("pr: a request for a changed file is denied, never served stale from origin/main",
           any(q["path"] == changed and q["status"] == "denied" and "stale" in q["reason"] for q in recs)
@@ -1517,6 +1782,13 @@ def main(argv):
     e.add_argument("--channel", default=DEFAULT_CHANNEL, choices=stc.CHANNELS)
     k = sub.add_parser("rank"); k.add_argument("finals"); k.add_argument("--label", default="post")
     k.add_argument("--seats", default=",".join(JUDGES)); k.add_argument("--timeout", type=int, default=600)
+    k.add_argument("--format", default=DEFAULT_FORMAT, choices=stc.FORMATS)
+    k.add_argument("--channel", default=DEFAULT_CHANNEL, choices=stc.CHANNELS)
+    k.add_argument("--edit", help="the edit run folder: its blocking flags go into flags.json")
+    fl = sub.add_parser("flags"); fl.add_argument("run"); fl.add_argument("--resolve")
+    fl.add_argument("--as", dest="as_", choices=FLAG_DISPOSITIONS); fl.add_argument("--note")
+    fl.add_argument("--finals"); fl.add_argument("--drafts"); fl.add_argument("--ledger")
+    rdy = sub.add_parser("ready"); rdy.add_argument("run"); rdy.add_argument("--finals", required=True)
     if argv[:1] == ["--selftest"]:
         argv = ["selftest"]
     a = ap.parse_args(argv)
@@ -1542,7 +1814,7 @@ def main(argv):
             def check(name, cond):
                 box["ok"] &= bool(cond)
                 print(("ok  " if cond else "FAIL"), name)
-            for t in (rank_selftest, loop_selftest, pr_selftest):
+            for t in (rank_selftest, loop_selftest, x9_selftest, pr_selftest):
                 t(check)
             ok &= box["ok"]
             print("selftest", "PASS" if ok else "FAIL"); return 0 if ok else 1
@@ -1559,8 +1831,20 @@ def main(argv):
             print(rd); print(os.path.join(rd, "edits.md"))
             return 0 if any(e["state"] == "edited" for e in load(rd)["seats"].values()) else 1
         elif a.cmd == "rank":
-            rd = rank(a.finals, a.label, tuple(a.seats.split(",")), a.timeout)
+            rd = rank(a.finals, a.label, tuple(a.seats.split(",")), a.timeout, a.format, a.channel, a.edit)
             print(rd); print(open(os.path.join(rd, "rank.md"), encoding="utf-8").read())
+            return 4 if json.load(open(os.path.join(rd, "rank.json")))["result"] == "incomplete" else 0
+        elif a.cmd == "flags":
+            if a.resolve:
+                if not a.as_:
+                    ap.error("--resolve needs --as verified|softened|cut")
+                print(json.dumps(resolve_flag(a.run, a.resolve, a.as_, a.note, a.finals, a.drafts, a.ledger),
+                                 ensure_ascii=False, indent=1))
+            else:
+                print(open(os.path.join(a.run, "flags.json"), encoding="utf-8").read())
+        elif a.cmd == "ready":
+            st = ready(a.run, a.finals); print(json.dumps(st, indent=1))
+            return 0 if st["ready"] else 4
         else:
             return 0 if canary(a.seats.split(",")) else 1
     except so.Refused as e:
