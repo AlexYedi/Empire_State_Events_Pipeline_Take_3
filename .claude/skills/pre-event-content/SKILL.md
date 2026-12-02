@@ -67,7 +67,7 @@ post, the per-event post, notes, or questions, run **Touch 2 of `steering-interv
 surfaced** and put them to Alex — e.g. *"the brief found a non-obvious angle on [X] that isn't in
 your usual framing — make it the hook, or keep the event-forward frame?"*, *"two speakers you'd tag
 have opposing takes on [Y] — which do you foreground?"*, *"which segment is this one for — the fork
-changes which variant carries the HM-activation angle?"* Grounded in a brief section, never generic
+changes how far each variant leans into its reader?"* Grounded in a brief section, never generic
 (prep-then-ask). **If the brief has no real fork, say so and proceed.** Keep the loop open; persist
 the forks + Alex's calls into the `## Author Steer` (Sharpen) block and honor them below. Skippable.
 
@@ -121,10 +121,10 @@ CTA:
 - **This week only.** Events outside the coming week (e.g., the following week) do NOT belong in this roundup — drop them or hold for the next one.
 - **Going and Pending events only.** Going events lead; every Pending event still gets at least one line (2026-11-09). An event Alex has dropped comes out. (This is exactly what the `steering-interview` Q3/Q4 captures before generation.)
 
-**Generate 3 variants** with different hooks/framing angles (different through-line framings — NOT different takes). Present as inline options. *(The roundup stays at 3: ruled 2026-09-11, "3 everywhere" 2026-09-19. Day posts moved to 4, A–D, on 2026-11-09 (Step 3). Connection notes stay at 2, A/B, because they are anchored to two signal types, not framings.)*
+**Generate 3 variants by reader** (Alex, 2026-12-02; `three-model-content-loop.md` §1): **A** for hiring managers and potential buyers (commercial judgment), **B** for sales and technical leaders in AI (practitioner depth), **C** speaks to the reader (plain language, every term explained). The roundup still sets the table in all three: the readers change the altitude, not the stance. *(Connection notes stay at 2, A/B, anchored to two signal types.)*
 
 ### Quality Checks
-- At least 2, no more than 3 data points per event synopsis
+- One clear point per synopsis, with enough support to deliver the research; every metric carries its baseline
 - **Each synopsis SETS THE TABLE — states the topic + state-of-union + a field tension, takes no side, and ends without an editorial kicker** (the highest-priority check for this format)
 - **Decentered self — the events/field are the subject, not Alex; no "I/me" that reads as a brag** (scan every first-person word and cut the ones that center Alex)
 - **Scope correct — only this week; Going events lead, every Pending event has at least one line**
@@ -180,24 +180,25 @@ CTA — "If you're deep into [topic], what are you most looking forward to learn
       or hearing about?"
 ```
 
-**Generate 4 variants, A–D** (Alex, 2026-11-09; replaces the 3-variant contract for day posts):
-- **Variant A: take 1.** One angle on the Going event's question, using a hook formula from message-architecture (question, contrarian or story).
-- **Variant B: take 2.** A genuinely different angle, not a reworded A.
-- **Variant C: stat 1.** Built on one stat or set of stats from the brief, which carries the hook and the insight.
-- **Variant D: stat 2.** Built on a different stat or set of stats from C.
+**Generate 3 variants by reader** (Alex, 2026-12-02; replaces A–D; `three-model-content-loop.md` §1):
+- **Variant A, for hiring managers and potential buyers.** Commercial judgment: what the Going event's question means for a company deciding to hire or buy. Business-level technical depth. This variant carries the hiring-manager angle.
+- **Variant B, for sales and technical leaders in AI.** Practitioner depth: the mechanism, the trade-offs, what they would do differently. Higher technical awareness.
+- **Variant C, speaks to the reader.** The person who missed the room: plain language, every term explained, the same evidence.
 
-**Voice v2 (2026-09-28) still applies.** At least one variant cold-opens with a joke or a confession in Alex's voice. If no steer or dictation supplied that line, write the rest and leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]` in place. Never invent a confession.
+Each opener is a pattern break: a take, a number with its baseline, or a specific question, using a hook formula from message-architecture. All three use the same evidence. If two variants make the same point once their opening lines are removed, redraft one.
 
-Every variant carries the same `Additional notable events today:` tail. Present them as inline options, and ship all four to Notion. Never pre-select.
+**Personality.** Never invent a joke, confession or reaction. If no steer or dictation supplied one, write the rest and leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]` in place.
+
+Every variant carries the same `Additional notable events today:` tail. Present them as inline options. Step 5.5 edits and ranks them, and all three ship to Notion. Never pre-select.
 
 **Walk-in line (under the variants):** one ≤25-word phone-clip script Alex can say on camera walking into the room — the question he's walking in with, in plain speech. Ships in the same Notion page body under the variants; it is a script, not a post.
 
 ### Quality Checks
 - **Sequencing gate passed:** research was complete for every Going and Pending event that day before drafting
 - **Day shape:** the Going event is the main post, and the Pending events sit under `Additional notable events today:`
-- **4 variants, A–D:** A and B are different takes; C and D are built on different stats
-- Exactly 2-3 data points from the research brief, with sources available if Alex wants to reference
-- **Learn-More Set: 3–5 curated resources → first comment/carousel** (mandatory every post; **≤1,250 chars per comment**, sources as a reply; separate from the in-body data points — see `content-style-guide.md` → The Learn-More Set)
+- **3 variants by reader:** A hiring managers and buyers, B sales and technical leaders, C the general reader; same evidence
+- One thesis with enough support to deliver the research; every metric carries its do-nothing baseline; sources stay in the Notion draft
+- **First comment (≤1,250 chars): the Hub long-read link plus a verified callback to a prior post.** The full 3–5 Learn-More set lives on the Hub. No second Sources comment. Scheduled posts ship with no comment (Alex, 2026-12-02)
 - One clear insight or question that passes the expert-pause test
 - No words/patterns from the anti-patterns file
 - 2-5 relevant hashtags
@@ -552,6 +553,16 @@ Include context notes: "Ask this if [X topic] comes up" or "Good follow-up if th
 
 ---
 
+## Step 5.5: Three-model edit and rank (YED-545)
+
+Applies to every post: the day post, The Upcoming Week and X drafts. Connection notes get the code checks plus one batched seat check a day ("which of these read as templated?"); prepared questions stay with Claude. Spec: `.claude/references/three-model-content-loop.md`. Commands: `three-model-review.md` § In the pipeline.
+
+1. **Claim ledger.** Write `ledger.json`: every firm- or person-level claim, quote, metric and hedge phrase in the three variants, each with its source (a brief section or URL). `python3 .claude/scripts/content_ledger.py extract --ledger ledger.json --drafts drafts.json` lists the candidates it missed.
+2. **Edit.** Run `python3 .claude/scripts/review.py edit drafts.json --ledger ledger.json --sources sources.md --label <event-slug>-day-post`. Gemini and Codex each return span edits citing a rule.
+3. **Integrate.** Apply, adjust or reject every edit, recording a reason for each rejection. Then run `content_ledger.py check drafts.json finals.json ledger.json`, which must exit 0. Resolve every blocking flag (verify, soften or cut) before ranking.
+4. **Rank.** Run `python3 .claude/scripts/review.py rank finals.json --label <event-slug>-day-post`. It gives three blind ballots, Borda scoring and a head-to-head tie-break. A three-way tie is "no consensus", shown in order A, B, C. A seat that failed is named and the result is marked as two judges.
+5. **Order for Notion.** Write the variants in rank order, using `rank.md`'s vote lines. The source check (`output-evaluator`) still runs on the finals before the write.
+
 ## Step 6: Write to Notion
 
 **Every post draft sets `Themes`** (the 1–3 picked in Step 1.3b, as a JSON array). Prepared questions and connection notes stay untagged.
@@ -615,7 +626,7 @@ Page body: the approved post variant + **the Step 3b carousel brief appended und
 "People": [relation to people mentioned]
 "Topics": [relation to topics covered]
 ```
-Page body: all four post variants (A–D, each with its `Additional notable events today:` tail) + the Step 3 walk-in line + **the Step 3b carousel brief appended under a `## Visual Brief — N-slide carousel` H2** (one 3-5 slide carousel using one of the four arcs from `visual-briefs.md`). Arc selection per Step 3b.2 — match the post's argument structure to the right arc (data-anchored → Arc 1; multi-speaker panel → Arc 4; change-over-time → Arc 3).
+Page body, in this order (`three-model-content-loop.md` §6): blocking flags (only if any) → the #1 variant with its reader, character count, vote line and a one-line reason it won → **the Step 3b carousel brief appended under a `## Visual Brief — N-slide carousel` H2** (one 3-5 slide carousel using one of the four arcs from `visual-briefs.md`). Arc selection per Step 3b.2 — match the post's argument structure to the right arc (data-anchored → Arc 1; multi-speaker panel → Arc 4; change-over-time → Arc 3). Then #2 and #3 in toggles (each with its `Additional notable events today:` tail), the Step 3 walk-in line, and a collapsed audit toggle (applied and rejected edits, the claim ledger, sources).
 
 **Speaker/Host Connection Request Notes (one page per person):**
 ```
@@ -684,7 +695,7 @@ Page body: the compiled question list from Step 5
 
 ### Generated
 - The Upcoming Week: [Yes/No] ([X] events covered) + carousel brief ([N] slides, Arc [name])
-- Pre-Event Day Post: 4 variants (A/B takes, C/D stats) + carousel brief ([N] slides, Arc [name]); Pending events listed: [count]
+- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + carousel brief ([N] slides, Arc [name]); Pending events listed: [count]
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled

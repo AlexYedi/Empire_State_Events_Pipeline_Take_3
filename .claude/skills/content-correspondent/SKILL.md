@@ -146,9 +146,14 @@ Hook examples that work:
 Use the "Yes, And" format — add a new dimension, counterpoint, or specific observation. Not "great event!" A comment that sounds like a person, not a marketing bot:
 > "The [specific point they made] is something I've been watching play out in [your specific context]. What I'd add from the enterprise/GTM side: [your observation]. Curious whether others in the room saw [specific dynamic] the same way."
 
-#### Variant C — the character variant (voice v2, 2026-09-28)
+#### The three variants: one per reader (Alex, 2026-12-02)
 
-Every post ships 3 variants. A and B carry the dispatch and the hiring-manager read; **C is the character variant**: the same facts, but a cold open with a joke or a confession, plus the Snack Index line when field color supplies it. Source the personality from `=== Field Color ===` (Alex's dictation, photos, clips — `/post-event-content` Step 4). If no dictation supplied a usable line, draft the rest and leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]`; never invent a confession or a joke about a named person. Attended-room recaps run under the **Room #N** series title.
+Every post ships 3 variants, each written for a different reader (`three-model-content-loop.md` §1). The readers differ mainly in technical awareness; every variant still works for a general reader.
+- **A, for hiring managers and potential buyers:** commercial judgment, meaning what the room means for a company deciding to hire or buy, at business-level technical depth. A carries the hiring-manager angle.
+- **B, for sales and technical leaders in AI:** practitioner depth, meaning the mechanism, the trade-offs and what they would do differently.
+- **C, speaks to the reader:** the person who missed the room, in plain language with every term explained.
+
+All three use the same evidence and, post-event, **one framework** across them (each stage filled from the speaker's slide plus the quote over it). Personality comes from `=== Field Color ===` (Alex's dictation, photos and clips; `/post-event-content` Step 4) and can go in any variant. If no dictation supplied a usable line, leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]`; never invent a confession, a reaction or a joke about a named person. Attended-room recaps run under the **Room #N** series title. Gemini and Codex edit the three and all three models rank them (`/post-event-content` Step 4.2).
 
 #### Special event format — Founder / Startup Showcase
 
@@ -291,7 +296,7 @@ Don't ask for more. Produce from what you have.
 - **Back-catalog query fails or returns nothing** → no callback; say which (failed vs. no hits).
 - **A Learn-More link or a Rule-12 claim can't be verified** → cut it and list it under the hand-off's
   unverified items; never ship a link you haven't confirmed.
-- **No Field Color for Variant C** → leave `[PERSONALITY LINE NEEDED: …]`; never invent Alex's line.
+- **No Field Color** → leave `[PERSONALITY LINE NEEDED: …]` in the variant where it belongs; never invent Alex's line.
 - **Notion write fails (parent thread)** → keep the drafts in chat, name the failed write, retry once.
 
 ---
@@ -299,7 +304,7 @@ Don't ask for more. Produce from what you have.
 ## Execution Infrastructure
 
 - **Supercut** → primary source. Pulled via `/post-event-content` Step 2A, conditioned in Step 3.5.
-- **Wispr Flow + phone photos/clips** → the `=== Field Color ===` input: the subway-home dictation of "things I didn't say out loud but want in the post" plus what the camera saw; feeds Variant C and the Snack Index
+- **Wispr Flow + phone photos/clips** → the `=== Field Color ===` input: the subway-home dictation of "things I didn't say out loud but want in the post" plus what the camera saw; the personality source for any variant, and the Snack Index
 - **Claude** → outreach and post drafts (this workflow)
 - **Notion** → all drafts land in Content Drafts DB (status: `needs_review`); Notion writes run in the parent thread (CLAUDE.md invariant 5)
 - **n8n** → not used (event pipeline is Claude-skill-first, not middleware)
