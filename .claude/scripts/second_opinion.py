@@ -180,6 +180,8 @@ def parse_agy_stream(stdout: str, returncode: int = 0, stderr: str = "") -> dict
                   for c in d["tool_calls"]]
     d["searches"] = [str((c.get("parameters") or {}).get("query", "")) for c in d["tool_calls"]
                      if c["tool"] == "search_web" and c["state"] == "DONE"]
+    # SUCCESS with an empty response (2 Dec, after a denied run_command) is not an answer: state `empty` (review X9)
+    d["state"] = "ok" if str(d.get("response") or "").strip() else "empty"
     return d
 
 
@@ -260,7 +262,8 @@ def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conv
     meta = {"run_id": run_id, "seat": seat, "model": model or "default", "conversation_id": conv,
             "duration_seconds": d.get("duration_seconds"), "usage": d.get("usage"),
             "searches": d.get("searches", []), "tool_calls": d.get("tool_calls", []),
-            "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest(), "attachments": att}
+            "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest(), "attachments": att,
+            "state": "ok" if resp.strip() else "empty"}
     json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
     return out
 
@@ -466,9 +469,14 @@ def selftest() -> bool:
         {"event": "result", "result": {"status": "SUCCESS", "response": "OK"}}))
     d = parse_agy_stream(stream)
     good = d["response"] == "OK" and d["searches"] == ["q1"] and [c["tool"] for c in d["tool_calls"]] == [
-        "search_web", "run_command"]
+        "search_web", "run_command"] and d["state"] == "ok"
     ok &= good
     print(("ok  " if good else "FAIL"), "agy stream-json: response, tool calls and searches recorded")
+    e = parse_agy_stream(stream.replace('"response": "OK"', '"response": ""'))
+    good = e["state"] == "empty" and e["tool_calls"][1]["error"] == "denied"
+    ok &= good
+    print(("ok  " if good else "FAIL"), "X9 agy: SUCCESS with an empty response after a denied run_command is "
+          "state empty, never an answer")
     parsed = _tool_names('```json\n{"tools": ["functions.exec", "read_file"]}\n```\n{"tools":["tools.apply_patch"]}')
     good = parsed == ["apply_patch", "exec", "read_file"]
     ok &= good
@@ -524,6 +532,8 @@ def main(argv: list[str]) -> int:
         print("REFUSED", e, file=sys.stderr); return 4
     print(out)
     print(os.path.join(out, "response.md"))
+    if json.load(open(os.path.join(out, "meta.json")))["state"] == "empty":
+        print("EMPTY: the seat returned no text (see raw.json tool_calls)", file=sys.stderr); return 3
     return 0
 
 

@@ -8,9 +8,15 @@ Spec: .claude/references/three-model-content-loop.md §2 and §4. Prompt instruc
         drafts (numbers, quoted strings, capitalised multi-word names, hedge phrases) and which the ledger misses.
   content_ledger.py extract --drafts DRAFTS.json
         Propose candidates only, as JSON, for Claude to source and turn into a ledger.
-  content_ledger.py check DRAFTS.json FINALS.json LEDGER.json [--edits EDITS.json] [--out REPORT.json]
+  content_ledger.py check DRAFTS.json FINALS.json LEDGER.json [--channel linkedin|x [--x-mode standalone|thread]]
+                          [--edits EDITS.json] [--out REPORT.json]
         Exit 0 pass, 4 fail. Prints a JSON report: violations per variant, and with --edits, each edit applied alone
         to its draft and checked on its own (the per-edit report).
+  content_ledger.py comment [--text COMMENT.txt] --scheduled yes|no [--verified-callback TEXT ...]
+        The first-comment handoff check (PLAT-03, FMT-18). Exit 4 when a scheduled post has a comment, the comment is
+        over 1,250 characters, it is not exactly one Hub link, or any sentence besides the link line is not a
+        callback passed as --verified-callback (confirmed against a published post). No verified callback: the
+        comment is the Hub link alone.
   content_ledger.py --selftest
 
 Post file (DRAFTS and FINALS): {"variants": {"A": "...", "B": "...", "C": "..."},
@@ -19,21 +25,41 @@ Ledger: {"items": [{"kind": "claim|quote|number|hedge", "text": "...", "source":
                     "claim": "the claim a hedge is attached to (hedges; optional)", "variant": "A (optional)"}]}
 
 The check, per variant (the shared block is checked as its own variant, "shared"):
-  1. hedge: every ledger hedge in a draft sentence is still in the final sentence that carries the same claim. A
-     claim cut whole (none of its anchor terms left in any final sentence) passes: a cut is not a hedge-to-fact edit.
+  0. variants: the finals are exactly A, B and C, each nonempty (PLAT-05), plus the optional shared block.
+  1. hedge: every ledger hedge in a draft sentence is still in EACH final sentence that carries the same claim, and in
+     the same clause as the claim's anchors (clauses split on ", but", "; ", " while ", " although ", " though "): a
+     hedge moved to another clause qualifies something else (round 2 X2). A hedge whose clause holds only some of
+     the anchors is ambiguous: a blocking review note (`blocking_notes`), which review.py ready turns into a flag
+     that needs a disposition. One hedged sentence does not clear a second that states the claim as fact (review
+     X1, 2 Dec). An unhedged sentence that matches the claim only partly is ambiguous: a review note, not a
+     failure, when another sentence keeps the hedge. A claim cut whole (none of its anchor terms left in any final
+     sentence) passes: a cut is not a hedge-to-fact edit.
   2. new_fact: no number, quoted string or capitalised word in a final that is absent from its own draft and from the
-     ledger (case-insensitive, whole word).
-  3. cap: each final plus the shared block (joined by a blank line) is at most 3,000 characters.
+     ledger (case-insensitive, whole word). Numbers keep their unit: 40, 40% and $40 are different numbers. A quoted
+     string must match a direct quote already in the draft or a ledger item of kind quote, exactly or as a
+     whole-word excerpt that drops no negation before it in the same clause (not, no, never, n't, an attached
+     un-/in- prefix): "available" is not an excerpt of "not available" or "unavailable" (round 2 X3). The same
+     words as unquoted prose don't count (review X2).
+  3. cap, by channel (round 2 X4). linkedin: each final plus the shared block (joined by a blank line) is at most
+     3,000 characters. x: --x-mode is required; a standalone final is one post of at most 280 characters; a thread
+     splits into posts on numbered markers ("1/" at a line start) or else on blank lines, each at most 280, and
+     output_checks.py's X checks run on the posts (the hook under 200 applies only to thread post 1).
 """
 from __future__ import annotations
-import argparse, json, re, sys
+import argparse, json, os, re, sys
 
 CAP = 3000
+X_CAP = 280
+CHANNELS = ("linkedin", "x")
+X_MODES = ("standalone", "thread")
+COMMENT_CAP = 1250
 KINDS = ("claim", "quote", "number", "hedge")
 ITEM_KEYS = {"kind", "text", "source", "claim", "variant", "note"}
 HEDGES = ("tried to", "a chance that", "might", "may", "could", "aims to", "plans to", "expects", "hopes to",
           "about", "roughly", "early")
 SHARED = "shared"
+REQUIRED = ("A", "B", "C")
+STRONG = 0.75            # share of a claim's anchor terms above which an unhedged match is a failure, not a note
 STOP = {"the", "and", "that", "this", "with", "from", "into", "what", "when", "will", "have", "been", "their",
         "there", "about", "which", "would", "could", "might", "they", "them", "than", "then", "also", "just",
         "a", "an", "i", "i'll", "i'm", "we", "our", "it", "its", "in", "on", "at", "of", "to", "so", "but", "if"}
@@ -104,7 +130,9 @@ def has_phrase(text: str, phrase: str) -> bool:
 
 
 def num_key(n: str) -> str:
-    return n.replace("$", "").replace(",", "").rstrip("%")
+    """The number with its unit kept: '$40', '40%' and '40' are three different keys (review X2)."""
+    core = n.replace("$", "").replace(",", "").rstrip("%")
+    return ("$" if n.startswith("$") else "") + core + ("%" if n.endswith("%") else "")
 
 
 def numbers(text: str) -> set[str]:
@@ -149,69 +177,246 @@ def anchors(text: str, hedge: str) -> list[str]:
     return sorted(a)
 
 
-def matches_claim(sentence: str, terms: list[str]) -> bool:
-    if not terms:
-        return False
+def claim_hits(sentence: str, terms: list[str]) -> int:
     s = norm(sentence)
     nums = numbers(sentence)
-    hit = sum(1 for t in terms if t in nums or re.search(r"(?<![\w])" + re.escape(t) + r"(?![\w])", s))
-    return hit >= max(1, (len(terms) + 1) // 2)
+    return sum(1 for t in terms if t in nums or re.search(r"(?<![\w])" + re.escape(t) + r"(?![\w])", s))
+
+
+QUALIFIERS = HEDGES + ("either", "or", "maybe", "perhaps", "possibly", "likely", "a sign")
+
+
+def standalone(sentence: str, hedge: str) -> bool:
+    """The sentence is the hedge and nothing else ("I don't know which yet.", "Maybe.")."""
+    rest = re.sub(r"(?<![\w])" + re.escape(norm(hedge)) + r"(?![\w])", " ", norm(sentence))
+    return has_phrase(sentence, hedge) and not re.findall(r"[a-z0-9]+", rest)
+
+
+def matches_claim(sentence: str, terms: list[str]) -> bool:
+    return bool(terms) and claim_hits(sentence, terms) >= max(1, (len(terms) + 1) // 2)
+
+
+CLAUSE_RE = re.compile(r",\s+but\s+|;\s+|\s+while\s+|,?\s+although\s+|,?\s+though\s+", re.I)
+
+
+def clauses(sentence: str) -> list[str]:
+    return [c for c in CLAUSE_RE.split(sentence) if c.strip()]
+
+
+def hedge_attachment(sentence: str, hedge: str, terms: list[str]) -> str:
+    """'attached' (the hedge shares a clause with the claim's anchors), 'ambiguous' (its clause holds some anchors,
+    fewer than a match), or 'detached' (no clause with the hedge holds any anchor, or no hedge at all). Round 2 X2:
+    "Quillmoor will ship a claims agent, but pricing might change." keeps 'might' and every anchor, in two clauses."""
+    hc = [c for c in clauses(sentence) if has_phrase(c, hedge)]
+    if any(matches_claim(c, terms) for c in hc):
+        return "attached"
+    if any(claim_hits(c, terms) for c in hc):
+        return "ambiguous"
+    return "detached"
+
+
+NEGATIONS = {"not", "no", "never", "nor", "cannot", "neither", "without"}
+
+
+def excerpt_of(q: str, known: str) -> bool:
+    """q equals a known quote, or is a whole-word excerpt of it that drops no negation: none of NEGATIONS (or a word
+    ending n't) between the start of q's clause and q, and no attached un-/in- prefix (round 2 X3)."""
+    q, k = norm(q), norm(known)
+    if not q:
+        return False
+    if q == k:
+        return True
+    for m in re.finditer(r"(?<![\w])" + re.escape(q) + r"(?![\w])", k):
+        before = k[:m.start()]
+        if re.search(r"(?:\b(?:un|in|non)-)$", before):
+            continue
+        clause = re.split(r"[.;:!?,—–]", before)[-1]
+        words = re.findall(r"[\w']+", clause)
+        if any(w in NEGATIONS or w.endswith("n't") for w in words):
+            continue
+        return True
+    return False
+
+
+NUMBERED_RE = re.compile(r"^\s*\d+/\s*", re.M)
+
+
+def x_posts(text: str, mode: str) -> list[str]:
+    """A standalone final is one post. A thread splits on numbered markers ("1/" at a line start) when it has them,
+    else on blank lines (round 2 X4)."""
+    if mode == "standalone":
+        return [text.strip()] if text.strip() else []
+    if NUMBERED_RE.search(text):
+        parts = NUMBERED_RE.split(text)
+        heads = NUMBERED_RE.findall(text)
+        lead = parts[0].strip()
+        posts = [(h.strip() + " " + p.strip()).strip() for h, p in zip(heads, parts[1:])]
+        return ([lead] if lead else []) + posts
+    return [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+
+
+def x_findings(name: str, text: str, mode: str) -> list[dict]:
+    """output_checks.py's X checks on one final variant (PLAT-04): post_length is the cap rule, the rest rule x."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import output_checks as oc
+    rep = oc.check_x_posts(x_posts(text, mode), mode)
+    out = []
+    for f in rep["findings"]:
+        if f["check"] == "post_length":
+            n = rep["posts"][f["post"] - 1]["chars"]
+            out.append({"rule": "cap", "variant": name, "post": f["post"], "chars": n,
+                        "detail": f"X post {f['post']}: {n} characters; cap {X_CAP}"})
+        else:
+            out.append({"rule": "x", "variant": name, "post": f.get("post"), "check": f["check"],
+                        "detail": f["detail"]})
+    return out
+
+
+def publishable(post: dict[str, str]) -> dict[str, str]:
+    """{variant: the text that would go out}: the variant, then the shared events block after a blank line. The one
+    definition of what PLAT-01 counts; review.py rank shows and counts exactly this (review X6)."""
+    shared = post.get(SHARED, "")
+    return {k: v + ("\n\n" + shared if shared else "") for k, v in post.items() if k != SHARED}
+
+
+def variant_set_error(post: dict[str, str]) -> str | None:
+    """None when the post has exactly A, B and C, each nonempty (PLAT-05; review X7)."""
+    names = sorted(k for k in post if k != SHARED)
+    empty = [k for k in REQUIRED if k in post and not post[k].strip()]
+    if names != list(REQUIRED) or empty:
+        return (f"a post ships exactly variants A, B and C, each nonempty; got {names}"
+                + (f" (empty: {empty})" if empty else ""))
+    return None
+
+
+def direct_quotes(text: str, ledger: dict) -> list[str]:
+    """Direct quotes a final may carry: quotes already in the draft, and ledger items of kind quote."""
+    out = [norm(q) for q in quotes(text)]
+    for it in ledger["items"]:
+        if it["kind"] == "quote":
+            out += [norm(q) for q in quotes(it["text"])] or [norm(it["text"].strip("\"“”' "))]
+    return out
 
 
 # --- the check ------------------------------------------------------------------------------------------------------
-def check_variant(name: str, draft: str, final: str, ledger: dict, shared_final: str = "") -> list[dict]:
-    v = []
+def check_variant(name: str, draft: str, final: str, ledger: dict, shared_final: str = "",
+                  notes: list | None = None, channel: str = "linkedin", x_mode: str | None = None,
+                  blocking: list | None = None) -> list[dict]:
+    v, notes = [], (notes if notes is not None else [])
+    blocking = blocking if blocking is not None else []
     items = [it for it in ledger["items"] if it.get("variant") in (None, "", name)]
     led_text = "\n".join(it["text"] + "\n" + it.get("claim", "") for it in ledger["items"])
     # 1. hedges stay attached to their claims
     final_sents = sentences(final)
+    draft_sents = sentences(draft)
     for it in (x for x in items if x["kind"] == "hedge"):
         h = it["text"]
-        for ds in (s for s in sentences(draft) if has_phrase(s, h)):
-            terms = anchors(it["claim"], h) if it.get("claim") else anchors(ds, h)
+        for i, ds in enumerate(draft_sents):
+            if not has_phrase(ds, h):
+                continue
+            if standalone(ds, h):                          # X10: "I don't know which yet." qualifies the sentence
+                if i == 0:                                 # before it; nothing before it, nothing to attach to
+                    continue
+                q = draft_sents[i - 1]
+                terms = anchors(q, h)
+                quals = [w for w in QUALIFIERS if has_phrase(q, w)]
+
+                def hedged(fs, _h=h):                      # carried when the hedge sentence follows it directly
+                    j = final_sents.index(fs)
+                    return j + 1 < len(final_sents) and standalone(final_sents[j + 1], _h) \
+                        and has_phrase(final_sents[j + 1], _h)
+            else:
+                terms = anchors(it["claim"], h) if it.get("claim") else anchors(ds, h)
+                quals = []
+
+                def hedged(fs, _h=h, _t=terms):          # round 2 X2: the hedge sits in the claim's own clause
+                    return hedge_attachment(fs, _h, _t) != "detached"
             carriers = [fs for fs in final_sents if matches_claim(fs, terms)]
-            if carriers and not any(has_phrase(fs, h) for fs in carriers):
+            if not standalone(ds, h):
+                for fs in carriers:
+                    if hedge_attachment(fs, h, terms) == "ambiguous":
+                        blocking.append({"rule": "hedge_attachment", "variant": name, "hedge": h,
+                                         "final_sentence": fs, "detail": f"'{h}' sits in a clause holding only part "
+                                         "of the claim it qualifies: check it still qualifies that claim"})
+            for fs in (x for x in carriers if quals and hedged(x)):
+                lost = [w for w in quals if not has_phrase(fs, w)]
+                if lost:                                   # the hedge stayed, the sentence it qualifies hardened
+                    v.append({"rule": "hedge", "variant": name, "hedge": h, "draft_sentence": q,
+                              "final_sentence": fs, "detail": f"the sentence '{h}' qualifies lost {lost}: it now "
+                              "states a stronger claim"})
+            bare = [fs for fs in carriers if not hedged(fs)]
+            if not bare:
+                continue
+            if len(bare) == len(carriers):                 # no sentence keeps the hedge: hedge-to-fact
+                bad = bare
+            else:                                          # one keeps it; each other carrier is judged on its own
+                bad = [fs for fs in bare if claim_hits(fs, terms) >= STRONG * len(terms)]
+                notes += [f"'{fs}' partly matches the hedged claim ('{h}') without the hedge; check it does not "
+                          "state that claim as fact" for fs in bare if fs not in bad]
+            for fs in bad:
                 v.append({"rule": "hedge", "variant": name, "hedge": h, "draft_sentence": ds,
-                          "final_sentence": carriers[0],
+                          "final_sentence": fs,
                           "detail": f"'{h}' was dropped from the claim it qualifies (hedge-to-fact)"})
     # 2. nothing new that is a fact-shaped token
     allowed_nums = numbers(draft) | numbers(led_text)
     for n in sorted(numbers(final) - allowed_nums):
         v.append({"rule": "new_fact", "variant": name, "kind": "number", "text": n,
                   "detail": f"number {n} is in neither the draft nor the ledger"})
-    nd, nl = norm(draft), norm(led_text)
+    known_q = direct_quotes(draft, ledger)
     for q in quotes(final):
-        if norm(q) not in nd and norm(q) not in nl:
+        if not any(excerpt_of(q, k) for k in known_q):
             v.append({"rule": "new_fact", "variant": name, "kind": "quote", "text": q,
-                      "detail": "quoted string is in neither the draft nor the ledger"})
+                      "detail": "quoted string matches no direct quote in the draft and no ledger quote item"})
     bad, _ = new_cap_words(final, draft + "\n" + led_text)
     for w in bad:
         v.append({"rule": "new_fact", "variant": name, "kind": "name", "text": w,
                   "detail": f"capitalised word '{w}' is in neither the draft nor the ledger"})
-    # 3. LinkedIn's cap, counting the shared block
+    # 3. the channel's cap: LinkedIn counts the shared block; X counts each post and runs the X checks
     if name != SHARED:
-        total = len(final) + (len("\n\n" + shared_final) if shared_final else 0)
-        if total > CAP:
-            v.append({"rule": "cap", "variant": name, "chars": total,
-                      "detail": f"{total} characters with the shared block; cap {CAP}"})
+        full = final + ("\n\n" + shared_final if shared_final else "")
+        if channel == "x":
+            v += x_findings(name, full, x_mode)
+        elif len(full) > CAP:
+            v.append({"rule": "cap", "variant": name, "chars": len(full),
+                      "detail": f"{len(full)} characters with the shared block; cap {CAP}"})
     return v
 
 
-def check(drafts: dict, finals: dict, ledger: dict) -> dict:
-    rep = {"ok": True, "cap": CAP, "variants": {}}
+def _channel(channel: str, x_mode: str | None) -> None:
+    if channel not in CHANNELS:
+        raise SystemExit(f"--channel must be one of {CHANNELS}")
+    if channel == "x" and x_mode not in X_MODES:
+        raise SystemExit(f"--channel x needs --x-mode {'|'.join(X_MODES)}")
+
+
+def check(drafts: dict, finals: dict, ledger: dict, channel: str = "linkedin", x_mode: str | None = None) -> dict:
+    _channel(channel, x_mode)
+    rep = {"ok": True, "channel": channel, "x_mode": x_mode if channel == "x" else None,
+           "cap": X_CAP if channel == "x" else CAP, "variants": {}}
+    bad = variant_set_error(finals)
+    if bad:
+        rep["ok"] = False
+        rep["error"] = "finals: " + bad
+        return rep
     if set(finals) - set(drafts):
         rep["ok"] = False
         rep["error"] = f"finals has variants with no draft: {sorted(set(finals) - set(drafts))}"
         return rep
     shared = finals.get(SHARED, "")
+    full = publishable(finals)
     for name, final in finals.items():
-        vs = check_variant(name, drafts[name], final, ledger, shared)
-        chars = len(final) + (len("\n\n" + shared) if shared and name != SHARED else 0)
+        hnotes, block = [], []
+        vs, pre = split_pre_existing(
+            check_variant(name, drafts[name], final, ledger, shared, hnotes, channel, x_mode, block),
+            check_variant(name, drafts[name], drafts[name], ledger, drafts.get(SHARED, ""), None, channel, x_mode))
+        chars = len(full.get(name, final))
         led = "\n".join(it["text"] + "\n" + it.get("claim", "") for it in ledger["items"])
         notes = new_cap_words(final, drafts[name] + "\n" + led)[1]
-        rep["variants"][name] = {"ok": not vs, "chars": chars, "violations": vs,
+        rep["variants"][name] = {"ok": not vs, "chars": chars, "violations": vs, "pre_existing": pre,
                                  "notes": [f"new sentence-opening word '{w}' (not a failure; check it is not a name)"
-                                           for w in notes]}
+                                           for w in notes] + hnotes, "blocking_notes": block}
         rep["ok"] &= not vs
     missing = sorted(set(drafts) - set(finals))
     if missing:
@@ -219,10 +424,35 @@ def check(drafts: dict, finals: dict, ledger: dict) -> dict:
     return rep
 
 
-def check_edits(drafts: dict, edits: list[dict], ledger: dict) -> list[dict]:
-    """Each edit applied alone to its own draft, then checked: Claude sees which edits the check would reject."""
+def _vkey(x: dict) -> tuple:
+    return (x["rule"], x.get("hedge"), x.get("final_sentence"), x.get("kind"), x.get("text"))
+
+
+def split_pre_existing(found: list[dict], baseline: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(introduced, pre_existing). X10: a hedge failure the draft already has (the draft checked against itself)
+    is reported once as pre_existing and never counted against an edit or the finals. The cap always counts."""
+    base = {}
+    for x in baseline:
+        if x["rule"] == "hedge":
+            base[_vkey(x)] = base.get(_vkey(x), 0) + 1
+    new, pre = [], []
+    for x in found:                                    # counted: a second copy of a draft failure is new
+        k = _vkey(x)
+        if base.get(k, 0) > 0:
+            base[k] -= 1; pre.append(x)
+        else:
+            new.append(x)
+    return new, pre
+
+
+def check_edits(drafts: dict, edits: list[dict], ledger: dict, channel: str = "linkedin",
+                x_mode: str | None = None) -> list[dict]:
+    """Each edit applied alone to its own draft, then checked: Claude sees which edits the check would reject.
+    Failures the draft already has are pre_existing, reported once and never attributed to an edit."""
+    _channel(channel, x_mode)
     out = []
     shared = drafts.get(SHARED, "")
+    baseline = {n: check_variant(n, t, t, ledger, shared, None, channel, x_mode) for n, t in drafts.items()}
     for i, e in enumerate(edits):
         name, span, rep = e.get("variant"), e.get("span", ""), e.get("replacement", "")
         if name not in drafts or not span or span not in drafts[name]:
@@ -230,11 +460,46 @@ def check_edits(drafts: dict, edits: list[dict], ledger: dict) -> list[dict]:
                         "named variant's draft; not applied"})
             continue
         new = drafts[name].replace(span, rep, 1)
-        vs = check_variant(name, drafts[name], new, ledger, new if name == SHARED else shared)
+        vs = check_variant(name, drafts[name], new, ledger, new if name == SHARED else shared, None, channel, x_mode)
+        draft_cap = [x for x in baseline[name] if x["rule"] == "cap"]
+        if draft_cap and len(new) <= len(drafts[name]):        # over the cap already; this edit didn't add to it
+            vs = [x for x in vs if x["rule"] != "cap"]
+        vs, _ = split_pre_existing(vs, baseline[name])
         notes = new_cap_words(new, drafts[name] + "\n" + "\n".join(
             it["text"] + "\n" + it.get("claim", "") for it in ledger["items"]))[1]
         out.append({"edit": i, "variant": name, "ok": not vs, "applied": True, "violations": vs, "notes": notes})
+    pre = {n: b for n, b in baseline.items() if [x for x in b if x["rule"] in ("hedge", "cap")]}
+    if pre and out:                                    # reported once, on the first record, never per edit
+        out[0]["pre_existing"] = pre
     return out
+
+
+# --- the first comment (PLAT-03, FMT-18; round 2 X7) ---------------------------------------------------------------
+URL_RE = re.compile(r"https?://\S+")
+
+
+def comment_check(text: str, scheduled: bool, verified: list[str] = ()) -> list[str]:
+    """Problems with a first comment, [] when it may ship. Scheduled posts ship with no comment. Otherwise the comment
+    is one Hub link (its line may carry a short lead-in) plus, only when Claude confirmed the prior post exists, a
+    callback passed in `verified`; every other sentence fails. At most 1,250 characters."""
+    text = (text or "").strip()
+    if scheduled:
+        return ["a scheduled post ships with no comment (PLAT-03): LinkedIn can't schedule one"] if text else []
+    errs = []
+    if len(text) > COMMENT_CAP:
+        errs.append(f"the comment is {len(text)} characters; cap {COMMENT_CAP} (PLAT-03)")
+    urls = URL_RE.findall(text)
+    if len(urls) != 1:
+        errs.append(f"the comment carries {len(urls)} links; it is exactly one, the Hub link (sources stay in the "
+                    "Notion draft, PLAT-03)")
+    ok_cb = [norm(v) for v in verified if v.strip()]
+    for s in sentences(text):
+        if URL_RE.search(s):
+            continue
+        if not any(norm(s) in v for v in ok_cb):
+            errs.append(f"'{s[:80]}' is not a verified callback: with no confirmed prior post the comment is the Hub "
+                        "link alone (FMT-18: no match, no callback)")
+    return errs
 
 
 # --- candidates -----------------------------------------------------------------------------------------------------
@@ -324,6 +589,76 @@ def selftest() -> bool:
          lambda f: f.update(A="Small teams win the agent race. Orbitline has a support team. Its engineers tried "
                                  "to ship a support agent in eight weeks."), True)
     case("new quote", lambda f: f.update(C=f["C"] + ' "Scope beats scale."'), False, "new_fact")
+    case("X1: a hedged sentence does not clear a second that states the claim as fact",
+         lambda f: f.update(A=f["A"] + " Orbitline shipped a support agent in eight weeks."), False, "hedge")
+    case("X2: an unquoted paraphrase that gains quotation marks",
+         lambda f: f.update(A=f["A"].replace("The lesson is scope, not model size.",
+                                             'The lesson is "scope, not model size."')), False, "new_fact")
+
+    def own(name, d, fin, led, want_ok, want_rule=None, want_note=False):
+        nonlocal ok
+        rep = check(d, fin, led)
+        rules = {v["rule"] for x in rep["variants"].values() for v in x["violations"]}
+        notes = [n for x in rep["variants"].values() for n in x["notes"]]
+        good = (rep["ok"] == want_ok and (want_rule is None or rules == {want_rule})
+                and (not want_note or any("partly matches" in n for n in notes)))
+        ok &= good
+        print(("ok  " if good else "FAIL"), f"{name}: {'PASS' if rep['ok'] else 'FAIL'} {sorted(rules)}"
+              f"{' ' + rep['error'] if rep.get('error') else ''}")
+    three = {"A": "Small teams win.", "B": "40 of 120 pilots stalled at the data step.", "C": "Scope first."}
+    led40 = {"items": [{"kind": "number", "text": "40 of 120 pilots stalled", "source": "brief §4"}]}
+    own("X2: '40 of 120' becomes '40% of 120' (units are kept)", three,
+        {**three, "B": "40% of 120 pilots stalled at the data step."}, led40, False, "new_fact")
+    own("X2: '$40' is not '40'", three, {**three, "B": "$40 of 120 pilots stalled at the data step."}, led40,
+        False, "new_fact")
+    qd = {**three, "A": 'Small teams win. Ferraine said "evals bought us fewer incidents" on stage.'}
+    own("X2: a trimmed direct quote from the draft still passes", qd,
+        {**qd, "A": 'Small teams win. Ferraine said "fewer incidents" on stage.'}, led40, True)
+    led_q = {"items": led40["items"] + [{"kind": "quote", "text": "\"Scope beats scale.\"", "source": "00:12:31"},
+                                        {"kind": "claim", "text": "Data quality decides pilots", "source": "brief §4"}]}
+    own("X2: a ledger quote item may be quoted", three, {**three, "C": 'Scope first. "Scope beats scale."'},
+        led_q, True)
+    own("X2: a ledger claim (prose) may not be quoted", three,
+        {**three, "C": 'Scope first. "Data quality decides pilots."'}, led_q, False, "new_fact")
+    hd = {**three, "A": "Orbitline tried to ship a support agent in eight weeks. Small teams win."}
+    own("X1: a partial unhedged match beside a hedged one is a review note, not a failure", hd,
+        {**hd, "A": hd["A"] + " Orbitline built a support agent last year."}, FX_LEDGER, True,
+        want_note=True)
+    own("X7: two variants are rejected", three, {k: three[k] for k in ("A", "B")}, led40, False)
+    own("X7: four variants are rejected", {**three, "D": "Extra."}, {**three, "D": "Extra."}, led40, False)
+    own("X7: an empty variant is rejected", three, {**three, "C": " "}, led40, False)
+    # X10 (live run 2 Dec): a whole-sentence hedge qualifies the sentence before it; real BwB variant A text
+    import os
+    bwb = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "content_loop",
+                                      "bwb_variant_a.json"), encoding="utf-8"))
+    ba = bwb["A"]
+    bd = {"A": ba, "B": "Agents hold write access.", "C": "Ramp built its own."}
+    bl = {"items": [bwb["hedge"]]}
+    q = ("That's either the right wedge against a build-it-yourself buyer, or a sign the moat sits somewhere other "
+         "than the code.")
+    own("X10b: the real draft checked against itself passes (the hedge sentence follows its claim)", bd, bd, bl, True)
+    own("X10b: deleting the hedge sentence fails", bd, {**bd, "A": ba.replace(" I don't know which yet.", "")},
+        bl, False, "hedge")
+    own("X10b: the qualified sentence hardened into a stronger claim fails, hedge kept",
+        bd, {**bd, "A": ba.replace(q, "That's the right wedge against a build-it-yourself buyer.")}, bl, False,
+        "hedge")
+    own("X10b: X1 holds: a separate categorical restatement fails though the hedge sentence stays", bd,
+        {**bd, "A": ba + " Open code is the right wedge against a build-it-yourself buyer; the moat sits somewhere "
+         "other than the code."}, bl, False, "hedge")
+    pe = check_edits(bd, [{"variant": "A", "span": "The lineup is the interesting part. ", "replacement": ""}], bl)
+    good = pe[0]["ok"] and not pe[0].get("pre_existing")
+    ok &= good
+    print(("ok  " if good else "FAIL"), "X10b: an edit that never touches the hedged sentence passes (live run: was "
+          "'LEDGER FAIL: hedge dropped')")
+    dd = {**drafts, "A": drafts["A"] + " Orbitline shipped a support agent in eight weeks."}
+    pe = check_edits(dd, [{"variant": "A", "span": "Small teams win the agent race. ", "replacement": ""},
+                          {"variant": "A", "span": "tried to ship", "replacement": "shipped"}], FX_LEDGER)
+    rep = check(dd, dd, FX_LEDGER)
+    good = (pe[0]["ok"] and len(pe[0].get("pre_existing", {}).get("A", [])) == 1 and "pre_existing" not in pe[1]
+            and pe[1]["ok"] is False and rep["ok"] and len(rep["variants"]["A"]["pre_existing"]) == 1)
+    ok &= good
+    print(("ok  " if good else "FAIL"), "X10a: a failure already in the draft is pre_existing, reported once, never "
+          "charged to an edit; an edit that adds one still fails")
     errs = validate_ledger({"items": [{"kind": "rumour", "text": "x"}]})
     good = len(errs) >= 2
     ok &= good
@@ -340,7 +675,105 @@ def selftest() -> bool:
             ("claim", "Harbor Evals Meetup")} <= kinds
     ok &= good
     print(("ok  " if good else "FAIL"), f"propose finds hedges, numbers and names ({len(cands)} candidates)")
+    ok &= round2_selftest()
     print("selftest", "PASS" if ok else "FAIL")
+    return ok
+
+
+def round2_selftest() -> bool:
+    """Round 2 review (2 Dec): X2 hedge clause, X3 negation-safe excerpts, X4 X channel, X7 first comment. Each case
+    is caught on its own, so an old API that raises is a failing case, not a crash."""
+    import contextlib, io, tempfile
+    ok = True
+    td = tempfile.mkdtemp(prefix="ledger-r2-")
+
+    def case(name, fn):
+        nonlocal ok
+        try:
+            good = bool(fn())
+        except BaseException as e:  # noqa: BLE001
+            good, name = False, f"{name} (raised {type(e).__name__}: {str(e)[:60]})"
+        ok &= good
+        print(("ok  " if good else "FAIL"), name)
+
+    def cli(*argv):
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return main(list(argv))
+            except SystemExit as e:
+                return e.code if isinstance(e.code, int) else 2
+
+    def files(drafts, finals, ledger):
+        n = len(os.listdir(td))
+        paths = [os.path.join(td, f"{n}-{k}.json") for k in ("d", "f", "l")]
+        for pth, obj in zip(paths, ({"variants": drafts}, {"variants": finals}, ledger)):
+            json.dump(obj, open(pth, "w"))
+        return paths
+    base = {"A": "Small teams win.", "B": "Scope first.", "C": "Read the room."}
+    # X2: a hedge moved to another clause no longer qualifies its claim
+    qd = {**base, "A": "Quillmoor might ship a claims agent."}
+    ql = {"items": [{"kind": "hedge", "text": "might", "source": "brief §2"}]}
+    case("X2: the hedged draft checked against itself passes",
+         lambda: cli("check", *files(qd, qd, ql)) == 0)
+    case("X2: 'might' moved to a ', but' clause about pricing exits 4",
+         lambda: cli("check", *files(qd, {**qd, "A": "Quillmoor will ship a claims agent, but pricing might change."},
+                                ql)) == 4)
+    case("X2: a hedge kept in the claim's own clause beside another clause passes",
+         lambda: cli("check", *files(qd, {**qd, "A": "Quillmoor might ship a claims agent, but pricing is open."}, ql)) == 0)
+    ad = {**base, "A": "Quillmoor might ship a claims agent this quarter."}
+    rep = check(ad, {**ad, "A": "Quillmoor will ship a claims agent, but the quarter might slip."}, ql)
+    case("X2: a hedge whose clause holds part of the claim is a blocking review note, not a pass in silence",
+         lambda: rep["ok"] and rep["variants"]["A"]["blocking_notes"]
+         and rep["variants"]["A"]["blocking_notes"][0]["rule"] == "hedge_attachment")
+    # X3: an excerpt may not drop a negation
+    for known in ("not available", "unavailable", "never available", "isn't available", "un-available"):
+        led = {"items": [{"kind": "quote", "text": f'"{known}"', "source": "00:10:00"}]}
+        case(f"X3: '\"available\"' from '\"{known}\"' exits 4",
+             lambda: cli("check", *files(base, {**base, "B": 'Scope first. "available"'}, led)) == 4)
+    qd3 = {**base, "A": 'Small teams win. Ferraine said "evals bought us fewer incidents" on stage.'}
+    case("X3: the legitimate trim ('fewer incidents') still passes",
+         lambda: cli("check", *files(qd3, {**qd3, "A": 'Small teams win. Ferraine said "fewer incidents" on stage.'},
+                             {"items": []})) == 0)
+    case("X3: a word-internal match ('incident' inside 'incidents') exits 4",
+         lambda: cli("check", *files(qd3, {**qd3, "A": 'Small teams win. Ferraine said "incident" on stage.'},
+                             {"items": []})) == 4)
+    # X4: the X channel
+    xs = {"A": "s" * 200, "B": "short post", "C": "another short post"}
+    empty = {"items": []}
+
+    def xcheck(a_text, mode):
+        d = {**xs, "A": a_text}
+        return cli("check", *files(d, d, empty), "--channel", "x", "--x-mode", mode)
+    case("X4: a 200-char standalone X post passes", lambda: xcheck("s" * 200, "standalone") == 0)
+    case("X4: a 280-char standalone X post passes", lambda: xcheck("s" * 280, "standalone") == 0)
+    case("X4: a 281-char standalone X post exits 4", lambda: xcheck("s" * 281, "standalone") == 4)
+    case("X4: a thread hook of 200 chars exits 4", lambda: xcheck("s" * 200 + "\n\nsecond post", "thread") == 4)
+    case("X4: an oversized later thread post exits 4", lambda: xcheck("short hook\n\n" + "s" * 281, "thread") == 4)
+    case("X4: numbered markers split a thread (2/ oversized exits 4; a valid 1/ 2/ thread passes)",
+         lambda: xcheck("1/ short hook\n2/ " + "s" * 281, "thread") == 4
+         and xcheck("1/ short hook\n2/ second post\n3/ third post", "thread") == 0)
+    case("X4: --channel x without --x-mode is refused", lambda: cli("check", *files(xs, xs, empty), "--channel", "x") != 0)
+    case("X4: linkedin keeps the 3,000 cap (a 281-char post passes)",
+         lambda: cli("check", *files({**xs, "A": "s" * 281}, {**xs, "A": "s" * 281}, empty)) == 0)
+    # X7: the first comment
+    def comment(text, scheduled, *verified):
+        pth = os.path.join(td, f"c{len(os.listdir(td))}.txt")
+        open(pth, "w").write(text)
+        args = ["comment", "--text", pth, "--scheduled", scheduled]
+        for v in verified:
+            args += ["--verified-callback", v]
+        return cli(*args)
+    hub = "Full write-up and resources: https://hub.example/room-12"
+    cb = "First surfaced at Room #9; four rooms later, the budget question held."
+    case("X7: a scheduled post with a comment exits 4", lambda: comment(hub, "yes") == 4)
+    case("X7: a scheduled post with no comment passes", lambda: comment("", "yes") == 0)
+    case("X7: a manual post with the Hub link alone passes (no callback)", lambda: comment(hub, "no") == 0)
+    case("X7: a manual post with an unverified callback exits 4", lambda: comment(hub + "\n" + cb, "no") == 4)
+    case("X7: a manual post with a verified callback passes", lambda: comment(hub + "\n" + cb, "no", cb) == 0)
+    case("X7: a comment over 1,250 characters exits 4", lambda: comment(hub + "\n" + cb * 20, "no", cb * 20) == 4)
+    case("X7: a sources link beside the Hub link exits 4",
+         lambda: comment(hub + "\nSource: https://example.com/report", "no") == 4)
+    case("X7: a manual post with no comment exits 4 (the Hub link is the comment)", lambda: comment("", "no") == 4)
     return ok
 
 
@@ -353,7 +786,20 @@ def main(argv) -> int:
     c = sub.add_parser("check"); c.add_argument("drafts"); c.add_argument("finals"); c.add_argument("ledger")
     c.add_argument("--edits", help="JSON list of {variant, span, replacement}: each is also checked on its own")
     c.add_argument("--out")
+    c.add_argument("--channel", default="linkedin", choices=CHANNELS)
+    c.add_argument("--x-mode", choices=X_MODES, help="required with --channel x")
+    m = sub.add_parser("comment", help="the first-comment handoff check (PLAT-03)")
+    m.add_argument("--text", help="the comment exactly as it would be posted (omit or empty: no comment)")
+    m.add_argument("--scheduled", required=True, choices=("yes", "no"))
+    m.add_argument("--verified-callback", action="append", default=[],
+                   help="a callback sentence confirmed against a published post (repeatable)")
     a = ap.parse_args(argv)
+    if a.cmd == "comment":
+        text = open(a.text, encoding="utf-8").read() if a.text else ""
+        errs = comment_check(text, a.scheduled == "yes", a.verified_callback)
+        print(json.dumps({"ok": not errs, "chars": len(text.strip()), "scheduled": a.scheduled == "yes",
+                          "problems": errs}, ensure_ascii=False, indent=1))
+        return 4 if errs else 0
     if a.cmd == "extract":
         if not a.ledger and not a.drafts:
             ap.error("extract needs --ledger, --drafts or both")
@@ -369,10 +815,11 @@ def main(argv) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return 0 if out.get("valid", True) else 4
     drafts, finals, ledger = load_post(a.drafts), load_post(a.finals), load_ledger(a.ledger)
-    rep = check(drafts, finals, ledger)
+    rep = check(drafts, finals, ledger, a.channel, a.x_mode)
     if a.edits:
         ed = json.load(open(a.edits, encoding="utf-8"))
-        rep["edits"] = check_edits(drafts, ed if isinstance(ed, list) else ed.get("edits", []), ledger)
+        rep["edits"] = check_edits(drafts, ed if isinstance(ed, list) else ed.get("edits", []), ledger, a.channel,
+                                   a.x_mode)
     text = json.dumps(rep, ensure_ascii=False, indent=1)
     if a.out:
         open(a.out, "w", encoding="utf-8").write(text + "\n")

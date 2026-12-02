@@ -32,8 +32,8 @@ In the room (**witness**) → generous (**audience-first**) → analytically aut
 
 ## The three floors (non-negotiable, every post)
 
-1. **Receipts** — ≥1 detail only possible from having physically been there (a fragment of real dialogue, a room reaction, a slide that wasn't online). Architectural, not a brag.
-2. **Hiring-Manager Activation** — one variant per post carries an explicit commercial-judgment angle. The search is active now; this is an output, not a hope.
+1. **Receipts** — ≥1 first-hand detail. In the room: something only possible from being there (a fragment of real dialogue, a room reaction, a slide that wasn't online). Livestream: a detail only a close viewer would catch. Roundups and previews use researched specifics. Rules `FMT-10`, `FMT-11` in `style/registry.yaml`.
+2. **Hiring-Manager Activation** — variant A of every post is written for hiring managers and buyers and carries the commercial-judgment angle (rule `FMT-01`).
 3. **Anti-Goodhart** — "resonance" is defined before it's measured, and it is *not* default LinkedIn engagement. Target signal: someone outside the room used a specific thing I surfaced.
 
 Cross-event analytical claims obey rule #12: any *"as we saw at [Event X]"* cites the specific event / speaker / quote; speculation is labeled as speculation.
@@ -44,9 +44,9 @@ Cross-event analytical claims obey rule #12: any *"as we saw at [Event X]"* cite
 
 Not risk guardrails like the three floors above — these are *quality* floors that prevent thin, mailed-in output. Both came out of the first pilot (the Jun 30 / Jul 1 posts).
 
-**The Substance / Insight Floor.** Every pre-event post must deliver real informational value to someone who will never be in the room: the current state of the field, what's *materially changing*, the live tension/debate, the numbers — **translated from the research, not left in the brief.** A hook + a couple of name-drops + a question is a failure, not a post. The rich topic-landscape and signal research IS the gift to the audience; mine the top 3–5 insights and hand them over. Length serves value — posts run long when the insight warrants it. (Diagnosed root cause: research died in the brief; brevity got mistaken for quality; "decenter self" got misread as "keep it light." Audience-first means *denser with value*, not shorter — the persona is "authoritative in substance.")
+**The Substance / Insight Floor.** Every pre-event post must deliver real informational value to someone who will never be in the room: the current state of the field, what's *materially changing*, the live tension/debate, the numbers — **translated from the research, not left in the brief.** A hook + a couple of name-drops + a question is a failure, not a post. The rich topic-landscape and signal research IS the gift to the audience; build one thesis and give it enough support to deliver the research (rule `VOX-08`; the fixed 3–5 count was retired on 2 Dec 2026). Length serves value — posts run long when the insight warrants it. (Diagnosed root cause: research died in the brief; brevity got mistaken for quality; "decenter self" got misread as "keep it light." Audience-first means *denser with value*, not shorter — the persona is "authoritative in substance.")
 
-**The close is the self-trap.** The ending is where self-flagellation and self-credentialing sneak back in even when the body is clean. Do NOT end on a verdict you'll deliver ("what I'll be testing," "who's building on the fundamentals vs. automating the gap") or a credential ("I've been doing this since X," "I'll bring the real version, not the demo"). End on the open questions, defer to the experts about to answer them, and offer to share where **they** land. **Curiosity + deference + service — never verdict + credential.** Access is shown implicitly by "I'll share what I hear," never announced.
+**The close.** Retired 2 Dec 2026: the old "curiosity + deference, offer to share what I hear" close is now a banned close. Closes follow rule `VOX-07` in `style/registry.yaml` (Alex's call in one line, a specific ask, or a laugh; roundups and previews close without a verdict).
 
 **When the data/MI layer is live (T1):** add prior-event context + a fresh real-time headline scan at draft time so posts show accumulating awareness and current-as-of-today framing. Until then, do it manually — pull related prior coverage from Notion + a quick web scan before drafting.
 
@@ -54,20 +54,20 @@ Not risk guardrails like the three floors above — these are *quality* floors t
 
 ---
 
-## Who I'm serving (segments — JTBD-first)
+## Who I'm serving (readers, ranked; Alex, 2 Dec 2026)
 
-Jobs decide what to surface; demographics decorate.
+The readers differ mainly in technical awareness. Every post still has to work for a general reader. Each post ships one variant per reader (`FMT-01`..`FMT-03` in `style/registry.yaml`).
 
-| # | Segment | The job they hire a post to do |
-|---|---|---|
-| 1 | Remote / geographically-excluded builder | "Give me the signal from the epicenter without being there." |
-| 2 | Time-/family-constrained practitioner (in NYC, can't do evenings) | "Give me the room without the 10pm-home cost." |
-| 3 | The aspirant / outsider (hasn't taken the leap yet) | "Show me what these rooms are like and that I belong in them." |
-| 4 | GTM peer / enterprise AI seller | "Give me something I can actually use Monday." |
-| 5 | Hiring manager at an AI-native co | "Show me how this person thinks, decides, and what they have access to." |
-| 6 | Speakers / hosts themselves *(secondary — the network flywheel)* | "Cover my world accurately and with context." |
+| # | Reader | What they hire a post to do | Variant |
+|---|---|---|---|
+| 1 | Hiring managers at AI companies | "Show me how this person thinks, decides, and what they have access to." | A |
+| 2 | Potential future buyers | "Tell me what this means for a company deciding what to buy." | A |
+| 3 | Sales and technical leaders in AI | "Give me something I can actually use Monday, at my level." | B |
+| — | The general reader who missed the room (remote builders, aspirants, time-constrained practitioners) | "Give me the signal from the room without being there." | C |
 
-**Cross-cutting overlay — the business executive (ultimate buyer).** Not a row; a role/seniority dimension that can sit inside *any* segment above. Often a layperson scrambling to make sense of AI. Serving them at the edge of the current conversation builds source-authority now, which refines into company / segment / product specificity once employed.
+Speakers and hosts stay a secondary audience: cover their world accurately and with context.
+
+**Cross-cutting overlay — the business executive (ultimate buyer).** When they are deciding what to buy, they are reader #2 and variant A serves them; when they are an AI layperson, variant C does. Otherwise a role/seniority dimension that can sit inside *any* segment above. Often a layperson scrambling to make sense of AI. Serving them at the edge of the current conversation builds source-authority now, which refines into company / segment / product specificity once employed.
 
 **And: I am in this table.** I personally fit several of these rows. That's the authenticity engine — I'm writing to people I understand because I'm one of them.
 
@@ -90,7 +90,7 @@ Every content skill (`pre-event-content`, `content-correspondent`, `pattern-synt
 - Does the reader get real value — would a non-attendee come away with something usable?
 - Is the reader the protagonist, not me?
 - Are the **receipts** present?
-- Is one variant carrying the **commercial-judgment** angle (HM activation)?
+- Is variant A carrying the **commercial-judgment** angle for hiring managers and buyers?
 - Would this read as **expert synthesis**, not first-time learning?
 
 ---

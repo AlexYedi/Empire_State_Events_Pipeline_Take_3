@@ -1,7 +1,7 @@
 ---
 name: content-correspondent
 description: >
-  Post-event content and outreach sequencing for NYC AI/tech events. Use this skill any time Alex mentions attending an event, returning from an event, or wants to follow up after one — even casually ("just got back from a founder session", "I'm at PMF x AI tonight", "need to write something about last night"). Also triggers for: drafting LinkedIn posts from event observations, classifying contacts from an event, writing follow-up DMs after meeting someone, building a content sequence from field notes, or converting Wispr/Granola notes into outreach and posts. Also covers X (Twitter) post-event cuts — the recap thread and the quote-post of the LinkedIn recap (E-05). Also use when Alex asks about post-event strategy or how to turn room conversations into content. For reviewing how posts or outreach performed after the fact, use the event-signal-tracker skill instead.
+  Post-event content and outreach sequencing for NYC AI/tech events. Use this skill any time Alex mentions attending an event, returning from an event, or wants to follow up after one — even casually ("just got back from a founder session", "I'm at PMF x AI tonight", "need to write something about last night"). Also triggers for: drafting LinkedIn posts from event observations, classifying contacts from an event, writing follow-up DMs after meeting someone, building a content sequence from field notes, or converting Wispr/Granola notes into outreach and posts. Also covers X (Twitter) post-event cuts — the recap thread and the single post linking the LinkedIn recap (E-05). Also use when Alex asks about post-event strategy or how to turn room conversations into content. For reviewing how posts or outreach performed after the fact, use the event-signal-tracker skill instead.
 ---
 
 # Content Correspondent — Post-Event Sequencing Skill
@@ -189,9 +189,10 @@ Every event that gets a post-event LinkedIn post also gets, in the same `needs_r
    LAST post — the Hub long read when it exists (owned beats rented, rules 4–5), at most
    1 hashtag per post (rule 6), plain names / @handles only when verified (rule 8).
    **Build events (hackathon):** the demo clip goes in post 1 (`spec-distribution-channels.md` §4).
-2. **1 quote-post of the LinkedIn recap** — a ≤280-char standalone take that quotes the
-   published LinkedIn post's URL. Quote-posts of our own recap are the only place a
-   LinkedIn link appears in an X draft.
+2. **1 link post** — a ≤280-char standalone take that links the published LinkedIn
+   recap or the Hub long read (X can only quote-post X posts; corrected 2 Dec 2026,
+   YED-546). This post is the only place a LinkedIn or Hub link appears in an X draft
+   besides the thread's last post.
 
 Each artifact ships **3 variants** to Notion as its own Content Drafts row with
 `Platform = X` (the `x` select option is a proposed schema addition — `notion-schema.md`
@@ -200,7 +201,8 @@ not sections of the LinkedIn draft. Writes stay in the parent → `notion-writer
 (invariant 5); this skill holds no write tools.
 
 **Machine checks before hand-off:** run `python3 .claude/scripts/output_checks.py x --draft
-<thread.md>` — zero findings required; state per-post character counts.
+<thread.md> --x-mode thread` (the single post: `--x-mode standalone`) — exit 0, zero findings
+required; state per-post character counts.
 
 **Pilot rule:** the first X thread under this spec ships one pilot draft, then pauses for
 Alex's verdict (`spec-distribution-channels.md` §2 principle 4). ⏳ **Voice review:** all X

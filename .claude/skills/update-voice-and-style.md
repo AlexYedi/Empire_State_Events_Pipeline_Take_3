@@ -1,6 +1,6 @@
 ---
 name: update-voice-and-style
-description: Capture voice/style learnings from Alex's content feedback and propagate them to reference files (content-style-guide.md, content-anti-patterns.md, outreach-templates.md) and dependent content skills. Use when Alex gives feedback on generated content ("this felt too formal", "the hook on option B was better"), observes a tone preference, flags an anti-pattern, or shares an example to extract patterns from. Also the quick path for the anti-patterns list: "add X to the anti-patterns", "remove Y from off-limits", "never do Z in posts", or a batch of items that bugged him in recent drafts. Also invoked proactively when patterns emerge across multiple content sessions.
+description: Capture voice/style learnings from Alex's content feedback and propagate them to the rule registry (`.claude/references/style/registry.yaml`, compiled by `style_compile.py`), the readable guide, outreach-templates.md, visual-briefs.md and dependent content skills. Use when Alex gives feedback on generated content ("this felt too formal", "the hook on option B was better"), observes a tone preference, flags an anti-pattern, or shares an example to extract patterns from. Also the quick path for the anti-patterns list: "add X to the anti-patterns", "remove Y from off-limits", "never do Z in posts", or a batch of items that bugged him in recent drafts. Also invoked proactively when patterns emerge across multiple content sessions.
 ---
 
 # Skill: Update Voice & Style
@@ -30,23 +30,22 @@ Alex provides one or more of:
 
 ## Step 1: Categorize the Update
 
-Classify each piece of feedback into:
+Since 2 Dec 2026 (YED-546) every enforceable voice, format and fidelity rule lives in ONE place:
+`.claude/references/style/registry.yaml`. Editors (Gemini, Codex) cite rule IDs from it; the compiler
+builds the editor pack, the ranking rubric and the generated half of the readable guide from it. Never
+restate a rule anywhere else; link to its ID.
 
-| Category | Updates File | What Changes |
+| Feedback | Lands in | How |
 |---|---|---|
-| Tone/voice | `content-style-guide.md` | Voice pillars, tone descriptors |
-| Post structure | `content-style-guide.md` | Post architecture, length preferences |
-| DM structure | `content-style-guide.md` + `outreach-templates.md` | DM patterns, personalization approach |
-| Anti-pattern (word/phrase) | `content-anti-patterns.md` | Off-limits words table |
-| Anti-pattern (structural) | `content-anti-patterns.md` | Structural anti-patterns table |
-| Anti-pattern (DM) | `content-anti-patterns.md` | DM anti-patterns table |
-| Anti-pattern remove / amend / new category | `content-anti-patterns.md` | Delete the row (confirm first), update example/category/rationale, or add a category row with examples and rationale |
-| Audience/positioning | `content-style-guide.md` | Audience section, positioning notes |
-| Quality bar | `content-style-guide.md` | Quality bar definition |
-| Formatting | `content-style-guide.md` | Hashtags, emoji, length, CTA approach |
-| Character variant (C) / personality floor / recurring series (Room #N, Hype Check, Over-Engineered, Job Hunt Week N, Best of Builds) | `content-style-guide.md` | The voice v2 rules for that item |
+| Any rule: tone, structure, opener, close, anti-pattern word or phrase, format, fidelity, platform limit, series | `style/registry.yaml` | Amend the rule's text in place (same ID), add a new rule with the next free ID in its family (FID, PLAT, FMT, VOX, RANK), or retire it (`status: retired`; never delete or reuse an ID). Put the date and Alex's words in `source`. Add a `fail` example from the draft that prompted it |
+| A rule that contradicts another | `style/registry.yaml` | Mark the loser `status: retired` with `superseded_by`, or narrow its `scope`. Never leave two active rules that disagree at the same tier |
+| Readers, mission, persona, an exemplar post Alex rated | `content-style-guide.md`, hand-written top half | Exemplars only from posts Alex rated after 28 Sep 2026, each with the registry sha it was approved under |
+| Visual, carousel, brand, media routing | `.claude/skills/content-patterns/visual-briefs.md` | |
+| Connection notes, DMs | `outreach-templates.md` | |
+| X specifics | `x-content.md` | |
+| LLM tells (a phrase a model keeps producing) | `style/registry.yaml` → `llm_tells` | |
 
-**Voice v2 iteration log (2026-09-28; 4-week test, read 2026-10-26).** When mining Alex's Notion comments, check every batch explicitly for these three: comments on Variant C (which cold opens landed, which `[PERSONALITY LINE NEEDED]` flags he filled and how), the personality floor, and each recurring series. Record each learning as a **dated in-place annotation** on the rule it changes (`(2026-10-05: …)`), not a separate log; the 2026-10-26 read is a pass over those annotations.
+When mining Alex's Notion comments, record each learning as a registry change with its date in `source`. The edit logs (`.claude/.state/alt/edit-*/edits.json`) show which rule IDs editors cite and which edits Alex kept; use the reasons to tell a bad rule from a misapplied one.
 
 ---
 
@@ -72,15 +71,10 @@ Get explicit approval before writing.
 
 ## Step 3: Apply Updates
 
-1. Edit the affected reference file(s)
-2. Update the `Last updated` date and version number at the bottom of each file
-3. If the change affects skill behavior (not just reference content), check whether
-   `pre-event-content.md` or `post-event-content.md` (when it exists) need updates too:
-   - New anti-pattern → skills reference the file dynamically, no skill edit needed
-   - New structural preference → may need to update the post architecture in the skill
-   - New content type or CTA → likely needs skill edit
-   - Removed anti-pattern that a skill hard-codes → flag it and propose the skill edit
-4. If a skill file needs updating, show the proposed skill change and get approval
+1. Edit `style/registry.yaml` (or the other file from the table).
+2. Run `python3 .claude/scripts/style_compile.py` to regenerate the editor pack, the ranking rubric and the generated half of `content-style-guide.md`, then `python3 .claude/scripts/style_compile.py --check`. A stale generated file fails `--check`.
+3. No version footers: git is the changelog.
+4. If the change affects skill behavior (a new format, a new deliverable, a changed variant contract), propose the skill edit and get approval. Rules themselves never get copied into skills; skills point to rule IDs.
 
 ---
 
@@ -96,10 +90,8 @@ Get explicit approval before writing.
 ### Skills Affected
 - [skill]: [updated / no change needed]
 
-### Version
-Style Guide: v[X.Y]
-Anti-Patterns: v[X.Y]
-Outreach Templates: v[X.Y]
+### Registry
+Rules changed: [IDs] · registry sha: [new sha] · `style_compile.py --check`: PASS
 ```
 
 ---

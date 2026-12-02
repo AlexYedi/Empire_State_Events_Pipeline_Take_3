@@ -6,7 +6,7 @@
 X (Twitter) becomes a first-class channel (Alex's decision, 10/15), using native X formats, not reformatted LinkedIn copy. Every event that gets LinkedIn content also gets X drafts in the same Notion `needs_review` flow:
 - **Pre-event:** 1 single post and 1 thread (4–7 posts).
 - **In-event:** 2–3 live-post templates.
-- **Post-event:** 1 thread and 1 quote-post of the LinkedIn recap.
+- **Post-event:** 1 thread and 1 single post that links the published LinkedIn recap or the Hub long read. (X can only quote-post X posts; corrected 2 Dec 2026, YED-546.)
 
 Each post ships **3 variants**, and **nothing posts automatically**. The channel plan of record is `docs/spec-distribution-channels.md`; this spec MUST stay consistent with it. Read it first.
 

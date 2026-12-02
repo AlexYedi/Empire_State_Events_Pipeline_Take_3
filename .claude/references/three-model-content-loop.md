@@ -16,7 +16,7 @@ Three variants per post, one per reader (Alex, 2 Dec, superseding Take / Number 
 
 The opener is open in every variant: a take, a number with its baseline, or a specific question all fit, as long as it is a pattern break. All three variants use the same evidence and, for post-event posts, the same framework (slides plus the quote over them). There is no standing contrarian slot.
 
-The day post keeps its order: the Going event leads, and the Pending events follow under "Additional notable events today:". That block is shared by all three variants and is edited once. If two variants make the same point once their opening lines are removed, redraft one of them. The only length limit is LinkedIn's 3,000-character cap.
+The day post keeps its order: the Going event leads, and the Pending events follow under "Additional notable events today:". That block is shared by all three variants and is edited once. If two variants make the same point once their opening lines are removed, redraft one of them. The only length limit is the channel's: LinkedIn's 3,000-character cap per variant (shared block included); on X, 280 characters per post, with a thread's hook under 200.
 
 ## 2. Claim ledger (Claude, before the edit pass)
 
@@ -24,7 +24,7 @@ Before the edit pass, list every firm- or person-level claim, every quote, every
 
 ## 3. Edit pass (Gemini and Codex, in parallel, one call each)
 
-- Each seat gets all three variants, the ledger, the source excerpts and the editor pack. **Until the YED-546 rule registry lands**, the pack is the voice sections of `content-style-guide.md` plus `content-anti-patterns.md`, with the visual, DM and Notion-query sections and the version footers stripped, and **headed by the ruling list in §10, which overrides the guides where they differ**. After YED-546: the compiled pack (core rules, the one format slice, two exemplars), in a fresh session per post.
+- Each seat gets all three variants, the ledger, the source excerpts and the editor pack. The pack is compiled from `style/registry.yaml` by `style_compile.py` and sliced to the post's format and channel (`review.py edit --format <f> --channel <c>`): the precedence, the editor contract, the tier 1, 2, 4 and 5 rules that apply, and the LLM tells, about 4.5k tokens. Every edit and flag cites a rule ID from it; the code rejects an unknown, retired, rank_only or out-of-scope citation as a diagnostic. A fresh session per post; no long-lived threads (council of 2 Dec).
 - The two seats edit with different emphases:
   - **Gemini:** hooks, reader interest, whether each variant fits its reader's technical level, anti-pattern hits.
   - **Codex:** structure, cuts, buried leads, and whether an edit changes what a claim says or how certain it sounds.
@@ -44,11 +44,13 @@ Before the edit pass, list every firm- or person-level claim, every quote, every
 Claude applies, adjusts or rejects every edit, and records a reason for each rejection. Then `content_ledger.py check` runs on the finals:
 - every hedge in the ledger is still attached to its claim;
 - no proper noun, number or quoted string appears that wasn't in the draft or the ledger;
-- every variant is within 3,000 characters, counting the shared events block.
+- every variant is within the channel's cap: 3,000 characters on LinkedIn, counting the shared events block; on X (`--channel x --x-mode standalone|thread`), 280 per post plus the X checks (thread hook under 200, one link in the last post, one hashtag per post);
+- a hedge sits in the same clause as its claim; a hedge whose clause holds only part of the claim is a blocking note that `ready` turns into a flag;
+- a quoted excerpt never drops a negation ("available" is not an excerpt of "not available" or "unavailable").
 
 An edit that fails the check is rejected and logged. Prompt instructions alone don't count as a safeguard; the code check is the hard stop. Fact failures are resolved before ranking.
 
-**Blocking flags gate the write (Alex, 2 Dec).** The code check can't see a missing attribution (for example, a figure with no stated source). So any `blocking_flag` from the edit pass or from a ranking ballot must be resolved before the draft is written to Notion: verify it, soften it or cut it, the same rule as the `output-evaluator` source check. The resolution is recorded in the audit toggle.
+**Blocking flags gate the write (Alex, 2 Dec).** The code check can't see a missing attribution (for example, a figure with no stated source). So any `blocking_flag` from the edit pass or from a ranking ballot must be resolved before the draft is written to Notion: verify it, soften it or cut it, the same rule as the `output-evaluator` source check. The resolution is recorded in the audit toggle, and in the run's `flags.json` via `review.py flags RUN --resolve ID --as verified|softened|cut`. `review.py ready RUN --finals F` must exit 0 before the Notion write. It binds three things to the same publishable text: (a) a passing `content_ledger` check, run by `rank` before any seat is called and again by `ready` (its sha and result are stored in `flags.json`); (b) the matching edit run (`rank --edit`; ready exits 4 without it, or when the check used drafts other than the edit run's); (c) the ballots, which must have judged exactly these finals. A softened or cut correction changes the text, so the ballots are stale: re-run `rank` on the corrected finals with `--carry <rank run>`, which keeps a prior disposition only for a flag whose span still exists. Every flag needs a disposition, and the ranking must be complete.
 
 ## 5. Rank (all three models, fresh sessions)
 
@@ -81,8 +83,8 @@ Ballots and Borda arithmetic stay out of the page.
 
 | Format | Loop |
 |---|---|
-| Pre-event day posts, The Upcoming Week | the full loop: draft → edit → integrate and check → rank (two calls per seat) |
-| Other 3-variant posts, post-event posts included | one call per seat that returns both the edits and a ranking of the drafts; Claude integrates; no second round |
+| Pre-event day posts, The Upcoming Week, post-event posts | the full loop: draft → edit → integrate and check → rank (two calls per Gemini and Codex seat, one fresh Claude ballot; `review.py edit`, then `rank --edit`) |
+| Speaker deep-dives and other secondary 3-variant posts | one call per seat: edits plus a provisional rank of the drafts (`review.py edit --with-rank`; Claude's ballot is a fresh `claude -p`); Claude integrates; no separate rank. `ready` works on the edit run: the check, the edit run and the flags bind to the finals, and the rank stays provisional because it judged the drafts |
 | Connection notes (2 variants, 200 characters) | code checks, plus one batched seat call per day: "which of these read as templated?" |
 | Carousel briefs | built after ranking, from #1, and inherit the ledger. No separate pass |
 | Prepared questions | Claude only |
@@ -111,9 +113,9 @@ Each run records Alex's chosen variant next to the three ballots (`.claude/.stat
 
 CLAUDE.md §6 changes in PR #454 (stacked after YED-546): "Pre-event day posts ship 4 variants, A–D" becomes "Every post ships 3 variants, one per reader: A for hiring managers and potential buyers, B for sales and technical leaders in AI, C for the general reader", drafted by Claude, edited by Gemini and Codex, ranked by all three (this spec).
 
-## 10. Rulings that override the guides (stopgap until YED-546)
+## 10. Alex's 2 Dec rulings
 
-Prepended to every edit and rank call, under the heading "These rulings supersede the style guide where they differ":
+All of these now live as rules in `style/registry.yaml` (YED-546), so the editor pack carries them; the list stays here as the record of what was decided:
 - Readers: hiring managers first, then potential future buyers, then sales and technical leaders in AI. They differ mainly in technical awareness. Every post still has to work for a general reader.
 - Variants: A for hiring managers and buyers, B for sales and technical leaders, C for the general reader (§1).
 - One first comment: the Hub link plus a callback to a prior post. The full 3–5 Learn-More set lives on the Hub. No second "Sources" comment. Scheduled posts ship with no comment.
