@@ -442,7 +442,7 @@ content-correspondent then runs its standard logic per `.claude/skills/content-c
 Every public post that content-correspondent returns ships as three variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader). Spec: `.claude/references/three-model-content-loop.md`. Commands: `three-model-review.md` § In the pipeline.
 
 1. **Claim ledger.** Write `$WD/ledger.json` from the `post_event_brief`: every firm- or person-level claim, quote, metric and hedge phrase, each with its source (a slide, or a transcript timestamp). Run `python3 .claude/scripts/content_ledger.py extract --ledger $WD/ledger.json --drafts $WD/drafts.json` to list what was missed.
-2. **Edit.** Run `python3 .claude/scripts/review.py edit $WD/drafts.json --ledger $WD/ledger.json --sources $WD/sources.md --label <event-slug>-post`.
+2. **Edit.** Run `python3 .claude/scripts/review.py edit $WD/drafts.json --ledger $WD/ledger.json --sources $WD/sources.md --format post-event --channel linkedin --label <event-slug>-post` (a livestream: `--format livestream`; a multi-talk post: `--format multi-talk`).
 3. **Integrate and check.** Apply, adjust or reject every edit, with a reason for each rejection. `content_ledger.py check $WD/drafts.json $WD/finals.json $WD/ledger.json` must exit 0. Resolve every blocking flag (verify, soften or cut).
 4. **Rank.** Run `python3 .claude/scripts/review.py rank $WD/finals.json --label <event-slug>-post`. Step 4.5 then checks the finals, and Step 5 writes them in rank order (`three-model-content-loop.md` §6).
 
