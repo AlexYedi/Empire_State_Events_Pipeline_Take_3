@@ -109,10 +109,10 @@ rules:
     action: "flag"
     enforced_by: "editor"
     rule: "Every metric (a claim, a lift, a percentage, a rate) ships with its do-nothing baseline; when the ledger has no baseline, flag it and never supply one."
-    exception: "Dates, round sizes, counts of things, series numbers and identifiers need no baseline."
+    exception: "Dates, round sizes, counts of things, series numbers and identifiers need no baseline. A share of a stated sample (\"40% of 120 surveyed teams\") needs its denominator, not a baseline; a lift or a change still needs one (Alex, 2 Dec 2026, D5)."
     pass: "Resolution time fell from 9 days to 4 (the team's own before-and-after)."
     fail: "Resolution time fell 55%. (against what?)"
-    source: "Null-baseline rule; Alex, 2 Dec 2026: metrics only"
+    source: "Null-baseline rule; Alex, 2 Dec 2026: metrics only; D5 survey-share exception (YED-547)"
     status: "active"
 
   - id: "FID-05"
