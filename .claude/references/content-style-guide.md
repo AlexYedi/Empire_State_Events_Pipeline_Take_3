@@ -49,7 +49,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ e23ef9d011d1)
+## Rule reference (generated from `style/registry.yaml` @ be5006d49178)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -77,10 +77,10 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Fail: Most pilots stall at the data step. (no source in the ledger)
   Scope: all · block · enforced by editor · source: CLAUDE.md §6 source-check (old Rule 12)
 - **FID-04** (tier 1, flag): Every metric (a claim, a lift, a percentage, a rate) ships with its do-nothing baseline; when the ledger has no baseline, flag it and never supply one.
-  Exception: Dates, round sizes, counts of things, series numbers and identifiers need no baseline.
+  Exception: Dates, round sizes, counts of things, series numbers and identifiers need no baseline. A share of a stated sample ("40% of 120 surveyed teams") needs its denominator, not a baseline; a lift or a change still needs one (Alex, 2 Dec 2026, D5).
   Pass: Resolution time fell from 9 days to 4 (the team's own before-and-after).
   Fail: Resolution time fell 55%. (against what?)
-  Scope: all · block · enforced by editor · source: Null-baseline rule; Alex, 2 Dec 2026: metrics only
+  Scope: all · block · enforced by editor · source: Null-baseline rule; Alex, 2 Dec 2026: metrics only; D5 survey-share exception (YED-547)
 - **FID-05** (tier 1, edit): A number or a claim says whose it is in the same sentence when the source is not the speaker being discussed.
   Exception: Facts the reader can see are common knowledge (a public company's founding year).
   Pass: Quillmoor spent 4 of 6 weeks on test sets, according to its lead engineer.
