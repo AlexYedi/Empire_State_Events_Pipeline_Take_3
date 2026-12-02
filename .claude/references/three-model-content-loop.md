@@ -1,20 +1,20 @@
 # Three-model content loop (spec)
 
-Status: approved by Alex on 2 Dec 2026 (YED-544, items 1 and 5; council `council-20261202-105736`, blind round). This replaces #445's six-variant plan (A–D from Claude, E from Gemini, F from Codex). Alex, 2 Dec: "I won't read 6 variants."
+Status: approved by Alex on 2 Dec 2026 (YED-544, items 1 and 5; council `council-20261202-105736`, blind round). The variants were re-cut by reader later on 2 Dec (YED-546). This replaces #445's six-variant plan (A–D from Claude, E from Gemini, F from Codex). Alex, 2 Dec: "I won't read 6 variants."
 
 **Shape:** Claude writes. Gemini and Codex edit. All three rank. Alex reads three posts, best first.
 
 ## 1. Draft (Claude)
 
-Three variants per post, each with its own job:
+Three variants per post, one per reader (Alex, 2 Dec, superseding Take / Number / Question from earlier that day). The readers differ mainly in technical awareness; every variant still has to work for a general reader.
 
-| Slot | Opens on | Rule |
+| Variant | Written for | Altitude |
 |---|---|---|
-| **Take** | one arguable claim about what the main event signifies | a point of view the reader can agree or disagree with |
-| **Number** | the single strongest sourced stat or concrete finding | if no stat clears sourcing, ship a second Take instead; never force a number |
-| **Question** | what Alex will listen for in the room, and why the answer matters | first person; the honest pre-event stance |
+| **A** | hiring managers (reader #1) and potential future buyers | commercial judgment: what this means for a company deciding to hire or buy. Business-level technical depth. This variant carries the hiring-manager angle |
+| **B** | sales and technical leaders in the AI space | practitioner depth: the mechanism, the trade-offs, what they would do differently. Higher technical awareness |
+| **C** | the reader: whoever missed the room | plain language, every term explained, the same evidence. "Speaks to the reader" |
 
-There is no standing contrarian slot. A contrarian take goes in Take only when the research supports it.
+The opener is open in every variant: a take, a number with its baseline, or a specific question all fit, as long as it is a pattern break. All three variants use the same evidence and, for post-event posts, the same framework (slides plus the quote over them). There is no standing contrarian slot.
 
 The day post keeps its order: the Going event leads, and the Pending events follow under "Additional notable events today:". That block is shared by all three variants and is edited once. If two variants make the same point once their opening lines are removed, redraft one of them. The only length limit is LinkedIn's 3,000-character cap.
 
@@ -24,9 +24,9 @@ Before the edit pass, list every firm- or person-level claim, every quote, every
 
 ## 3. Edit pass (Gemini and Codex, in parallel, one call each)
 
-- Each seat gets all three variants, the ledger, the source excerpts, and `content-style-guide.md` plus `content-anti-patterns.md` verbatim.
+- Each seat gets all three variants, the ledger, the source excerpts and the editor pack. **Until the YED-546 rule registry lands**, the pack is the voice sections of `content-style-guide.md` plus `content-anti-patterns.md`, with the visual, DM and Notion-query sections and the version footers stripped, and **headed by the ruling list in §10, which overrides the guides where they differ**. After YED-546: the compiled pack (core rules, the one format slice, two exemplars), in a fresh session per post.
 - The two seats edit with different emphases:
-  - **Gemini:** hooks, reader interest, whether the three angles feel distinct, anti-pattern hits.
+  - **Gemini:** hooks, reader interest, whether each variant fits its reader's technical level, anti-pattern hits.
   - **Codex:** structure, cuts, buried leads, and whether an edit changes what a claim says or how certain it sounds.
 - Each edit comes back as JSON: `{variant, span, replacement, category, reason}`.
   - `span` is an exact substring of the draft.
@@ -62,7 +62,7 @@ An edit that fails the check is rejected and logged. Prompt instructions alone d
   - a separate `blocking_flag` for a fact or hedge problem. A flag isn't a rank.
 - The ballots are combined with **Borda scoring** (2 / 1 / 0):
   - if two variants tie, the one that was ranked above the other on more ballots wins;
-  - a three-way tie is shown as **"no consensus"**, in fixed angle order (Take, Number, Question).
+  - a three-way tie is shown as **"no consensus"**, in fixed order A, B, C.
   - **Claude never breaks a tie.**
 - If a seat fails (timeout or `quota`), the result is marked as a two-judge result. It is never labelled as three.
 
@@ -110,3 +110,22 @@ Each run records Alex's chosen variant next to the three ballots (`.claude/.stat
 | off-the-record check per run (`1f65ecb`) | **dropped** (invariant 4, PR #450; code clean-up YED-543) |
 
 CLAUDE.md §6 changes with this PR. The line "Pre-event day posts ship 4 variants, A–D" becomes "Pre-event day posts ship 3 variants (Take, Number, Question), drafted by Claude, edited by Gemini and Codex, ranked by all three (`three-model-content-loop.md`)."
+
+## 10. Rulings that override the guides (stopgap until YED-546)
+
+Prepended to every edit and rank call, under the heading "These rulings supersede the style guide where they differ":
+- Readers: hiring managers first, then potential future buyers, then sales and technical leaders in AI. They differ mainly in technical awareness. Every post still has to work for a general reader.
+- Variants: A for hiring managers and buyers, B for sales and technical leaders, C for the general reader (§1).
+- One first comment: the Hub link plus a callback to a prior post. The full 3–5 Learn-More set lives on the Hub. No second "Sources" comment. Scheduled posts ship with no comment.
+- Livestream talks: no room framing and no connection notes. The receipt is a detail only a close viewer would catch (a slide, an exact quote with its timestamp, a chat question).
+- Confidential or unannounced slides, and hallway conversations: never reproduced exactly (no slide image, no verbatim hallway quote, no name). The information can inform analysis or be cited in paraphrase.
+- Never state which events Alex will attend, except in the pre-event post for an event he is going to.
+- Baselines are required for metrics (claims, lifts, percentages), not for dates, round sizes or series numbers.
+- One thesis, plus enough support to deliver the research. No fixed counts of data points or insights.
+- Self-disclosure: his point of view in analysis, the job search, NYC and failures are in. Family is out.
+- Recorded audio or video of speakers or attendees is never published. Text quotes are on the record.
+- Keep speaker hedges. Never invent a joke, a reaction or a personality line; flag `[PERSONALITY LINE NEEDED]` instead.
+- Multi-talk posts cover the talks Alex picked. Never write "I left before X" or "X not covered".
+- Pronouns: they/them unless stated.
+- Carousels: 3–5 slides that add information; on day posts the last slide is the day's other events. Photo-real means real photos only.
+- Ban the filler construction ("I'm curious to hear your thoughts"), not the word "curious".

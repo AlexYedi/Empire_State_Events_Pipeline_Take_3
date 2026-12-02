@@ -878,9 +878,9 @@ EDIT_ROLES = {
     "codex": "STRUCTURE AND MEANING. Structure, cuts and buried leads, and whether an edit (anyone's, yours included) "
              "changes what a claim says or how certain it sounds. Guard every hedge in the ledger.",
 }
-ANGLES = {"Take": "opens on one arguable claim about what the main event signifies",
-          "Number": "opens on the single strongest sourced stat or concrete finding",
-          "Question": "what the author will listen for in the room, and why the answer matters; first person"}
+ANGLES = {"A": "for hiring managers and potential buyers: commercial judgment, what this means for a company deciding to hire or buy; business-level technical depth",
+          "B": "for sales and technical leaders in AI: practitioner depth, the mechanism and the trade-offs; higher technical awareness",
+          "C": "speaks to the reader: the person who missed the room; plain language, every term explained, the same evidence"}
 EDIT_PROMPT = """You are {peer}, an editor in a three-model team. Claude (Anthropic) drafted this post three ways
 and will apply, adjust or reject every edit you suggest; you change nothing yourself. Claude did the research: it is
 in the ledger and the source excerpts below. Your plan is smaller than Claude's, so spend it on judgment.
@@ -1083,7 +1083,7 @@ def write_edits_md(rd: str, out: dict):
 # ---- rank: content loop §5. Three fresh judges, finals only, Borda 2/1/0 ----
 JUDGES = ("claude", "gemini", "codex")
 JUDGE_NAME = {"claude": "Claude", "gemini": "Gemini", "codex": "Codex"}
-ANGLE_ORDER = ("Take", "Number", "Question")
+ANGLE_ORDER = ("A", "B", "C")
 BALLOT_SCHEMA = _obj(("ranking", "first_reason", "blocking_flag"),
                      ranking={"type": "array", "items": _str}, first_reason=_str,
                      blocking_flag={"anyOf": [{"type": "null"}, _obj(("variant", "issue"), variant=_str, issue=_str)]})
@@ -1122,7 +1122,7 @@ def _fixed(v: str) -> tuple:
 def score(ballots: dict[str, list[str]]) -> dict:
     """Borda 2/1/0 over the judges' rankings (angle names, best first). A two-way tie is broken head to head on the
     ballots of the judges other than Claude (Claude never breaks a tie); if they split it stays tied, in fixed angle
-    order. A three-way tie is `no_consensus`, shown in fixed angle order Take, Number, Question."""
+    order. A three-way tie is `no_consensus`, shown in fixed angle order A, B, C."""
     variants = sorted({v for rk in ballots.values() for v in rk}, key=_fixed)
     pts = {v: 0 for v in variants}
     for rk in ballots.values():
@@ -1202,7 +1202,7 @@ def tally(rd: str, finals: dict, judged: dict, failed: dict, label: str) -> dict
         L += [f"- {f['variant']} ({JUDGE_NAME[f['judge']]}): {f['issue']}" for f in flags]
         L.append("")
     if s["result"] == "no_consensus":
-        L.append("**No consensus** (three-way tie); shown in fixed angle order Take, Number, Question.\n")
+        L.append("**No consensus** (three-way tie); shown in fixed angle order A, B, C.\n")
     for t in s["ties"]:
         if not t["broken"]:
             L.append(f"Tied: {' and '.join(t['tied'])} (the judges other than Claude split; fixed angle order).\n")
@@ -1266,15 +1266,15 @@ FIXTURES = os.path.join(HERE, "fixtures", "content_loop")
 def rank_selftest(check) -> None:
     T, N, Q = ANGLE_ORDER
     s = score({"claude": [T, N, Q], "gemini": [T, N, Q], "codex": [T, N, Q]})
-    check("rank: unanimous -> Take first, 3/3", s["order"] == [T, N, Q] and s["result"] == "ranked"
+    check("rank: unanimous -> A first, 3/3", s["order"] == [T, N, Q] and s["result"] == "ranked"
           and vote_lines({"claude": [T, N, Q], "gemini": [T, N, Q], "codex": [T, N, Q]}, {}, s)[T] == "3/3 first")
     b = {"claude": [T, N, Q], "gemini": [T, Q, N], "codex": [Q, T, N]}
     s = score(b)
     vl = vote_lines(b, {"codex": "sharper close"}, s)
-    check("rank: 2–1 -> Take, Question, Number; the vote line names the dissent",
-          s["order"] == [T, Q, N] and vl[T] == "2–1, Codex preferred Question: sharper close")
+    check("rank: 2–1 -> A, C, B; the vote line names the dissent",
+          s["order"] == [T, Q, N] and vl[T] == "2–1, Codex preferred C: sharper close")
     check("rank: disagreement note only when a variant has a first and a last vote",
-          disagreement(b) == ["Question: first for Codex, last for Claude"]
+          disagreement(b) == ["C: first for Codex, last for Claude"]
           and disagreement({"claude": [T, N, Q], "gemini": [T, Q, N], "codex": [T, N, Q]}) == [])
     b = {"claude": [N, Q, T], "gemini": [T, N, Q], "codex": [T, N, Q]}
     s = score(b)
@@ -1309,17 +1309,17 @@ def loop_selftest(check) -> None:
     """edit and rank end to end with stub seats: what is sent, what is kept, what is labelled."""
     global invoke, LOG
     drafts = cl.load_post(os.path.join(FIXTURES, "drafts.json"))
-    take = drafts["Take"]
+    take = drafts["A"]
     hedge = next(h for h in ("tried to", "a chance that") if h in take)
     replies = {
         "gemini": json.dumps({"edits": [
-            {"variant": "Take", "span": take[:30], "replacement": take[:20], "category": "cut", "reason": "r",
+            {"variant": "A", "span": take[:30], "replacement": take[:20], "category": "cut", "reason": "r",
              "rule": ""},
-            {"variant": "Take", "span": "NOT IN THE DRAFT", "replacement": "x", "category": "hook", "reason": "r",
+            {"variant": "A", "span": "NOT IN THE DRAFT", "replacement": "x", "category": "hook", "reason": "r",
              "rule": ""}], "alt_first_line": [], "fact_requests": [], "flags": []}),
         "codex": json.dumps({"edits": [
-            {"variant": "Take", "span": hedge + " ", "replacement": "", "category": "fact_or_hedge", "reason": "tighter",
-             "rule": ""}], "alt_first_line": [], "fact_requests": [], "flags": [{"variant": "Take", "issue": "i",
+            {"variant": "A", "span": hedge + " ", "replacement": "", "category": "fact_or_hedge", "reason": "tighter",
+             "rule": ""}], "alt_first_line": [], "fact_requests": [], "flags": [{"variant": "A", "issue": "i",
                                                                                  "span": ""}]})}
     sent = {}
 
@@ -1359,7 +1359,7 @@ def loop_selftest(check) -> None:
         sent.clear()
         rr = rank(os.path.join(FIXTURES, "finals.json"), label="selftest")
         res = json.load(open(os.path.join(rr, "rank.json")))
-        check("rank: no angle names reach the judges", not any(re.search(r"\b(Take|Number|Question)\b", p)
+        check("rank: no angle names reach the judges", not any(any(d[:40] in p for d in ANGLES.values())
                                                                for p in sent.values()))
         rec = load(rr)
         check("rank: each judge has its own label map", set(rec["labels"]) == set(JUDGES))

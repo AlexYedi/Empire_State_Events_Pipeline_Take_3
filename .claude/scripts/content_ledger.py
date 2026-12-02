@@ -13,10 +13,10 @@ Spec: .claude/references/three-model-content-loop.md §2 and §4. Prompt instruc
         to its draft and checked on its own (the per-edit report).
   content_ledger.py --selftest
 
-Post file (DRAFTS and FINALS): {"variants": {"Take": "...", "Number": "...", "Question": "..."},
+Post file (DRAFTS and FINALS): {"variants": {"A": "...", "B": "...", "C": "..."},
                                 "shared": "Additional notable events today:\n..."}   (shared is optional)
 Ledger: {"items": [{"kind": "claim|quote|number|hedge", "text": "...", "source": "brief §3 | URL | 00:12:31",
-                    "claim": "the claim a hedge is attached to (hedges; optional)", "variant": "Take (optional)"}]}
+                    "claim": "the claim a hedge is attached to (hedges; optional)", "variant": "A (optional)"}]}
 
 The check, per variant (the shared block is checked as its own variant, "shared"):
   1. hedge: every ledger hedge in a draft sentence is still in the final sentence that carries the same claim. A
@@ -267,11 +267,11 @@ def uncovered(cands: list[dict], ledger: dict) -> list[dict]:
 
 # --- selftest -------------------------------------------------------------------------------------------------------
 FX_DRAFTS = {"variants": {
-    "Take": "Small teams win the agent race. Orbitline tried to ship a support agent in eight weeks. "
+    "A": "Small teams win the agent race. Orbitline tried to ship a support agent in eight weeks. "
             "The lesson is scope, not model size.",
-    "Number": "40% of pilots stalled at the data step, per the host's survey of 120 teams. "
+    "B": "40% of pilots stalled at the data step, per the host's survey of 120 teams. "
               "That number is the agenda tonight.",
-    "Question": "I'll listen for one thing: what broke first? The panel may have a chance that answers it."},
+    "C": "I'll listen for one thing: what broke first? The panel may have a chance that answers it."},
     "shared": "Additional notable events today:\n- Harbor Evals Meetup (Pending)"}
 FX_LEDGER = {"items": [
     {"kind": "claim", "text": "Orbitline tried to ship a support agent in eight weeks", "source": "brief §2"},
@@ -298,39 +298,39 @@ def selftest() -> bool:
         print(("ok  " if good else "FAIL"), f"{name}: {'PASS' if rep['ok'] else 'FAIL'} {sorted(rules)}")
 
     case("control: finals == drafts", lambda f: None, True)
-    case("deleted 'tried to'", lambda f: f.update(Take=f["Take"].replace("tried to ship", "shipped")), False, "hedge")
-    case("added number", lambda f: f.update(Number=f["Number"].replace("120 teams", "120 teams and 9 vendors")),
+    case("deleted 'tried to'", lambda f: f.update(A=f["A"].replace("tried to ship", "shipped")), False, "hedge")
+    case("added number", lambda f: f.update(B=f["B"].replace("120 teams", "120 teams and 9 vendors")),
          False, "new_fact")
-    case("new name", lambda f: f.update(Take=f["Take"].replace("Orbitline", "Orbitline and Kestrel Labs")),
+    case("new name", lambda f: f.update(A=f["A"].replace("Orbitline", "Orbitline and Kestrel Labs")),
          False, "new_fact")
     case("pure cut (the hedged sentence goes whole)",
-         lambda f: f.update(Take="Small teams win the agent race. The lesson is scope, not model size."), True)
-    case("reorder", lambda f: f.update(Take="The lesson is scope, not model size. Orbitline tried to ship a support "
+         lambda f: f.update(A="Small teams win the agent race. The lesson is scope, not model size."), True)
+    case("reorder", lambda f: f.update(A="The lesson is scope, not model size. Orbitline tried to ship a support "
                                             "agent in eight weeks. Small teams win the agent race."), True)
     case("cut a hedged sentence that opens on 'The'",
-         lambda f: f.update(Question="I'll listen for one thing: what broke first? The lesson comes after."), True)
-    case("over the cap", lambda f: f.update(Number=(f["Number"] + " ") * 40), False, "cap")
-    case("ledger number may be added", lambda f: f.update(Number=f["Number"] + " A 2026 rollout of 300 seats."),
+         lambda f: f.update(C="I'll listen for one thing: what broke first? The lesson comes after."), True)
+    case("over the cap", lambda f: f.update(B=(f["B"] + " ") * 40), False, "cap")
+    case("ledger number may be added", lambda f: f.update(B=f["B"] + " A 2026 rollout of 300 seats."),
          True)
     case("new sentence-opening common word is a note, not a failure (live run 2 Dec)",
-         lambda f: f.update(Take="Honestly, small teams win the agent race. Can a team ship in eight weeks? "
+         lambda f: f.update(A="Honestly, small teams win the agent race. Can a team ship in eight weeks? "
                                  "Orbitline tried to ship a support agent in eight weeks.")
-         or f.update(Number=f["Number"].replace("host's", "host’s")), True)
-    case("possessive of a known name passes", lambda f: f.update(Take=f["Take"] + " Orbitline's lesson stands."),
+         or f.update(B=f["B"].replace("host's", "host’s")), True)
+    case("possessive of a known name passes", lambda f: f.update(A=f["A"] + " Orbitline's lesson stands."),
          True)
-    case("new two-word name opening a sentence", lambda f: f.update(Take="Kestrel Labs agrees. " + f["Take"]),
+    case("new two-word name opening a sentence", lambda f: f.update(A="Kestrel Labs agrees. " + f["A"]),
          False, "new_fact")
     case("hedged claim restated with a pronoun subject keeps its hedge (live run 2 Dec)",
-         lambda f: f.update(Take="Small teams win the agent race. Orbitline has a support team. Its engineers tried "
+         lambda f: f.update(A="Small teams win the agent race. Orbitline has a support team. Its engineers tried "
                                  "to ship a support agent in eight weeks."), True)
-    case("new quote", lambda f: f.update(Question=f["Question"] + ' "Scope beats scale."'), False, "new_fact")
+    case("new quote", lambda f: f.update(C=f["C"] + ' "Scope beats scale."'), False, "new_fact")
     errs = validate_ledger({"items": [{"kind": "rumour", "text": "x"}]})
     good = len(errs) >= 2
     ok &= good
     print(("ok  " if good else "FAIL"), "invalid ledger shape is refused:", errs)
-    pe = check_edits(drafts, [{"variant": "Take", "span": "tried to ship", "replacement": "shipped"},
-                              {"variant": "Take", "span": "Small teams win the agent race. ", "replacement": ""},
-                              {"variant": "Take", "span": "not in the draft", "replacement": "x"}], FX_LEDGER)
+    pe = check_edits(drafts, [{"variant": "A", "span": "tried to ship", "replacement": "shipped"},
+                              {"variant": "A", "span": "Small teams win the agent race. ", "replacement": ""},
+                              {"variant": "A", "span": "not in the draft", "replacement": "x"}], FX_LEDGER)
     good = [e["ok"] for e in pe] == [False, True, False] and pe[2]["applied"] is False
     ok &= good
     print(("ok  " if good else "FAIL"), "per-edit check: hedge strip FAIL, cut PASS, bad span not applied")
