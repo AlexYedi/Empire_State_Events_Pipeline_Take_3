@@ -607,6 +607,8 @@ def canary(seats: list[str]) -> bool:
     ok = sc.selftest()
     print("-- review selftest (stub seats, default context path, real gate)")
     ok &= selftest()
+    print("-- live: seat tool lists vs .claude/references/seat-tool-allowlist.json (YED-535)")
+    ok &= so.toollist(seats)
     tmp = tempfile.mkdtemp(prefix="review-canary-")
     art = os.path.join(tmp, "canary.md"); open(art, "w").write(CANARY)
     pre = os.path.join(tmp, "prelim.md"); open(pre, "w").write("Canary run: three seeded errors (annual price, rate, date).")
