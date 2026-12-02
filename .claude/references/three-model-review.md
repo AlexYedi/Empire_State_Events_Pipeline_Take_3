@@ -69,7 +69,8 @@ back-and-forth).
 ## Privacy
 
 - Everything bound for a seat passes `second_opinion.gate`: the artifact starts with `visibility: public`, and the
-  gate fails closed on emails, phones, private marker phrases and any 8-word run from the private files.
+  gate fails closed on an email address or a phone number, and nothing else (Alex, 27 Nov and 2 Dec, YED-544:
+  nothing is private, nothing is off the record).
 - Seats run from empty folders outside any repo. Gemini headless auto-denies file reads. Codex runs with its shell,
   exec, browser and apps tools disabled; its read-only sandbox alone can still read local files.
   `review.py canary` re-tests both, plus seeded-error catching.
@@ -106,8 +107,9 @@ normalization, never triggers a fetch.
 The selftests prove that a rewritten body with its hash updated, a served request relabelled as denied, and a
 deleted fetch record all fail verify.
 
-Known limits: the gate refuses any file that names a private file, which today includes `CLAUDE.md` and
-`AGENTS.md`, so seats cannot be served those. URL fetch, web search and a secret-pattern scanner are deliberately
+Known limits: the broker serves only git-tracked blobs at the pin, so gitignored files (`.env`, `me-model.md`,
+`target-companies.md`, inbox lists) are never reachable through it; anything else in the repo, `CLAUDE.md` and
+`AGENTS.md` included, is served unless it carries an email or phone. URL fetch, web search and a secret-pattern scanner are deliberately
 absent; each needs its own design (SSRF and exfiltration guards; gate rules are Alex's call).
 
 ## Still open for Alex (council of 27 Nov)
