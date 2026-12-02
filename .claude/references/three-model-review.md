@@ -73,7 +73,7 @@ through the prompt and the broker.
 | `/event-deep-research` triage plan | Review it in the background while Alex reads it | `run` · `research-triage` |
 | `/event-deep-research` Scan head | Review it; the digest is shown with the brief | `run` · `research-brief` |
 | `/event-deep-research` Deep Read | Review the stitched text; adopted findings re-render that section | `run` · `deep-read` |
-| Pre-event day posts, The Upcoming Week | The content loop: Claude drafts Take, Number, Question and the ledger; both seats edit; Claude integrates; the code check; all three rank | `edit` → `content_ledger.py check` → `rank` |
+| Pre-event day posts, The Upcoming Week | The content loop: Claude drafts variants A, B and C (one per reader) and the ledger; both seats edit; Claude integrates; the code check; all three rank | `edit` → `content_ledger.py check` → `rank` |
 | Other 3-variant posts (post-event included) | One call per seat for edits and a ranking of the drafts; no second round (loop spec §7) | `edit`, then `rank` on the drafts |
 | A PR | Review the branch as committed | `pr` · `pr-operator` / `pr-internal` |
 
@@ -96,10 +96,13 @@ python3 .claude/scripts/content_ledger.py check $S/drafts.json $S/finals.json $S
 python3 .claude/scripts/review.py rank $S/finals.json --label <slug>
 ```
 
-- `edit` sends both seats all three variants, the ledger, the source excerpts, and `content-style-guide.md` and
-  `content-anti-patterns.md` verbatim (the pinned origin/main blobs). Gemini edits for hooks, reader interest,
-  distinct angles and anti-patterns; Codex for structure, cuts, buried leads, and meaning and certainty. Each edit is
-  `{variant, span, replacement, category, reason, rule}`, plus `alt_first_line`, `fact_requests` and `flags`.
+- `edit --format <f> --channel <c>` sends both seats the compiled editor pack for that format and channel
+  (`style_compile.py`, from `style/registry.yaml`; about 4.5k tokens), all three variants, the ledger and the source
+  excerpts. Gemini edits for hooks, reader interest, fit to each variant's reader and the LLM tells; Codex for
+  structure, cuts, buried leads, and meaning and certainty. Each edit is `{variant, span, replacement, category,
+  reason, rule}` where `rule` is a rule ID from the pack, plus `alt_first_line`, `fact_requests` and `flags` (each
+  flag cites a rule ID too). An edit citing an unknown, retired, rank_only or out-of-scope rule is a diagnostic,
+  never applied. The receipt records the registry sha, format and channel, and the run folder keeps the pack.
   Nothing is filtered: an edit whose span is not an exact substring of its draft is kept in `edits.json` as a
   diagnostic and never applied, and each valid edit carries its own ledger pre-check. The run folder
   `.claude/.state/alt/edit-<id>/` holds the inputs, every exact prompt (`outbound/`), each reply verbatim with its
@@ -108,10 +111,11 @@ python3 .claude/scripts/review.py rank $S/finals.json --label <slug>
   passes), no number, quoted string or capitalised word that is in neither the draft nor the ledger, and each final
   plus the shared "Additional notable events today:" block is within 3,000 characters. Exit 0 pass, 4 fail.
 - `rank` gives each judge only the finals, under its own shuffled labels (`bundle`'s machinery), with no edit
-  history and no angle names. Claude's ballot is a fresh `claude -p --model fable` (no tools, no MCP servers, empty
-  folder). Ballots: `{ranking, first_reason, blocking_flag}`. Borda 2/1/0; a two-way tie is broken head to head by
+  history; each version is headed with its intended reader, and the ranking rubric (`style/rank-rubric.md`) is in the
+  prompt. Claude's ballot is a fresh `claude -p --model fable` (no tools, no MCP servers, empty
+  folder). Ballots: `{ranking, first_reason, deciding_quote, blocking_flag}`; `rank.md` lists each judge's deciding sentence. Borda 2/1/0; a two-way tie is broken head to head by
   the judges other than Claude (Claude never breaks a tie; if they split, it stays tied in fixed angle order); a
-  three-way tie is `no_consensus`, shown Take, Number, Question. `rank.json`, `rank.md` (blocking flags, a vote line
+  three-way tie is `no_consensus`, shown A, B, C. `rank.json`, `rank.md` (blocking flags, a vote line
   per variant, a disagreement note only when a variant got both a first and a last vote) and an empty `choice.json`
   for Alex's pick (§8; nothing down-weights or drops a judge).
 

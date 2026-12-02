@@ -1,0 +1,861 @@
+# Style rule registry (YED-546, 2 Dec 2026). The ONLY hand-edited source of enforceable content rules.
+# Editors (Gemini, Codex) cite these IDs. `python3 .claude/scripts/style_compile.py` builds the editor pack,
+# the ranking rubric and the generated half of content-style-guide.md from this file; `--check` fails on drift.
+#
+# Format: a strict YAML subset that style_compile.py parses without PyYAML. Every string value is double-quoted
+# (JSON escapes); lists of tags are flow lists [a, b]; numbers are bare. Keep to that and the file stays valid YAML.
+#
+# IDs are stable and never reused. To change a rule, edit its text in place and update `source`. To remove one,
+# set status: "retired" and superseded_by. Precedence lives in `tier`, never in the ID.
+#
+# Tiers (top wins): 1 fidelity and consent, 2 platform limits and variant count, 3 Alex's direction for this post
+# (no rules; it overrides tiers 4-6), 4 format, 5 voice, 6 taste (rank only; never a reason to edit).
+# Scope tags: channels [linkedin, x, hub, comment, carousel, connection-note] and formats [day-post, pre-event,
+# post-event, livestream, multi-talk, roundup, past-present, build, series]. "all" matches everything. A rule
+# applies when its channel tags (if any) include the channel and its format tags (if any) include the format.
+
+version: 3
+updated: "2026-12-02"
+
+precedence:
+  - "Tier 1, fidelity and consent: what happened, who said it, how sure they were, and what may be published."
+  - "Tier 2, platform limits and the variant count."
+  - "Tier 3, Alex's direction for this post (steering interview, review comments). It overrides tiers 4 to 6, never tiers 1 and 2 unless he waives one explicitly."
+  - "Tier 4, format rules for the post type."
+  - "Tier 5, voice."
+  - "Tier 6, taste. Used for ranking only; never a reason to edit."
+  - "Within a tier the narrower scope wins. A retired rule never applies. Two active rules at the same tier and scope that pull opposite ways: write CONFLICT: <ID> vs <ID> and do not pick."
+
+editor_contract:
+  - "Zero edits is a valid return. Leave a working line alone even if you would write it differently."
+  - "Every edit and every flag cites one rule ID from this pack. The ID must exist, be active, and apply to this post's format and channel. A rank_only rule never justifies an edit."
+  - "Name the concrete failure in the original span. A valid rule ID is evidence of scope, not proof that your replacement is better."
+  - "Quotes, figures, names and attributions change only with evidence: cite the ledger entry or source excerpt that shows the draft is wrong. Without evidence, flag instead."
+  - "Never invent anything: no quote, name, number, baseline, source, reaction, joke or personality line. If one is missing, flag it, or mark [PERSONALITY LINE NEEDED] for Alex."
+  - "Spans Alex dictated are protected. A model tell inside a span Alex dictated stays; the same phrasing in a model-written span is an edit."
+  - "Keep every speaker hedge attached to its claim while you tighten."
+  - "Cut and reword freely within these limits; adding a fact goes through fact_requests, which Claude source-checks."
+  - "Write CONFLICT only for a same-tier, same-scope collision, and do not resolve it yourself."
+
+llm_tells:
+  - "Contrast frames: \"it's not X, it's Y\", \"not just X, but Y\", \"less X, more Y\"."
+  - "Colon reveals and signposts: \"Here's why that matters:\", \"The real takeaway:\", \"The result:\", \"The quiet tension:\", \"The uncomfortable truth:\", \"In short:\"."
+  - "Aphoristic or staccato closers: \"And that changes everything.\", \"That's the whole game.\", \"Read that again.\", a one-line moral at the end."
+  - "Padded triplets: turning two real observations into a list of three for rhythm."
+  - "Em-dash asides and em-dash cascades."
+  - "Filler intensifiers and markers: \"quietly\", \"the real story\", \"worth noting\", \"here's the thing\", \"delve\", \"in today's landscape\"."
+  - "Bold-label bullet stacks (\"**Speed:** ...\"); LinkedIn does not render bold anyway."
+  - "Closing on a question to the reader when the format calls for a verdict or a specific ask."
+  - "Unsourced qualifiers: \"latest\", \"leading\", \"first-ever\", \"industry-standard\"."
+  - "Balance padding: \"of course, it depends on the org\" appended to an earned stance."
+  - "Arguably-hedging Alex's own analysis (\"arguably\", \"it could be said\")."
+  - "Synthetic witness lines: \"the room went quiet\", \"I laughed\", \"heads nodded\" without dictation behind them."
+  - "Every paragraph opening the same way; uniform paragraph lengths; checklist posts that satisfy every rule and all come out the same shape."
+  - "Generic hype: \"brilliant talk\", \"incredible work\" with no specific fact attached."
+  - "Explaining down to a reader who already knows the term (variants A and B)."
+
+rank_rubric:
+  - "Gate first: does any version break a tier 1 or tier 2 rule (an overstated claim, a dropped hedge, an unsourced number, an invented reaction, over the cap)? If yes, set blocking_flag for it, then rank all three anyway."
+  - "Then compare, in this order: reader value (would the intended reader come away with something specific and usable?), recognizable Alex judgment (a call only he would make, earned by a receipt in the same post), and fit to the version's intended reader (shown above each version)."
+  - "Taste rules (RANK-*) break near-ties: the tone pillars, the expert-pause test, the self-disclosure ramp."
+  - "Quote the one sentence from your first pick that decided it, verbatim, in deciding_quote."
+
+rules:
+
+  # ---------------- Tier 1: fidelity and consent ----------------
+  - id: "FID-01"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "Never invent a quote, name, number, link, source, reaction, joke or personality line; when one is missing, flag it."
+    exception: ""
+    pass: "[PERSONALITY LINE NEEDED: what surprised you about the demo?]"
+    fail: "I caught myself grinning in the back row. (no dictation behind it)"
+    source: "Voice v2, 28 Sep 2026; council 2 Dec 2026"
+    status: "active"
+
+  - id: "FID-02"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Keep a speaker's hedge in the quote and in the paraphrase around it; an attempt stays an attempt and a possibility stays a possibility."
+    exception: ""
+    pass: "They tried to make the benchmark open-source."
+    fail: "They made the benchmark open-source. (the speaker said \"we tried to\")"
+    source: "Alex, 24 Oct 2026: \"the hedges seem more honest\""
+    status: "active"
+
+  - id: "FID-03"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "Every firm-level or person-level claim and every quote traces to a source in the ledger; unsourced means verify, soften or cut."
+    exception: "Alex's own analysis, marked as his."
+    pass: "Per the host's survey of 120 teams, 40% of pilots stalled at the data step."
+    fail: "Most pilots stall at the data step. (no source in the ledger)"
+    source: "CLAUDE.md §6 source-check (old Rule 12)"
+    status: "active"
+
+  - id: "FID-04"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "Every metric (a claim, a lift, a percentage, a rate) ships with its do-nothing baseline; when the ledger has no baseline, flag it and never supply one."
+    exception: "Dates, round sizes, counts of things, series numbers and identifiers need no baseline."
+    pass: "Resolution time fell from 9 days to 4 (the team's own before-and-after)."
+    fail: "Resolution time fell 55%. (against what?)"
+    source: "Null-baseline rule; Alex, 2 Dec 2026: metrics only"
+    status: "active"
+
+  - id: "FID-05"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "A number or a claim says whose it is in the same sentence when the source is not the speaker being discussed."
+    exception: "Facts the reader can see are common knowledge (a public company's founding year)."
+    pass: "Quillmoor spent 4 of 6 weeks on test sets, according to its lead engineer."
+    fail: "4 of 6 weeks went to test sets. (whose figure?)"
+    source: "Rank run 2 Dec 2026: all three judges flagged an unattributed figure"
+    status: "active"
+
+  - id: "FID-06"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Use they/them for anyone whose pronouns are not stated in the evidence; never infer pronouns from a name."
+    exception: ""
+    pass: "Dessa Ferraine said their team tried to ship in eight weeks."
+    fail: "Dessa Ferraine said her team... (pronouns not stated)"
+    source: "Standing rule"
+    status: "active"
+
+  - id: "FID-07"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Never state which events Alex will attend."
+    exception: "The pre-event post for an event he is going to may say he is going."
+    pass: "Three rooms worth knowing about tonight."
+    fail: "I'll be at the first two and skipping the third."
+    source: "Radar framing ruling; Alex, 2 Dec 2026"
+    status: "active"
+
+  - id: "FID-08"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Confidential or unannounced slides and hallway conversations are never reproduced exactly: no slide image, no verbatim hallway quote, no name; the information may inform the analysis or be cited in paraphrase."
+    exception: "A hallway source who says \"quote me\"."
+    pass: "In the hallway, two founders described the same procurement wall."
+    fail: "\"Procurement killed us,\" Jane from Acme told me in the hallway."
+    source: "Alex, 2 Dec 2026"
+    status: "active"
+
+  - id: "FID-09"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "Recorded audio or video of a speaker or attendee is never published, excerpted or audiogrammed; text quotes are on the record."
+    exception: "Alex's own clips of himself."
+    pass: "A quote Alex chose, in text, source-checked."
+    fail: "A 20-second clip of the keynote in the carousel."
+    source: "Alex, 2 Dec 2026"
+    status: "active"
+
+  - id: "FID-10"
+    tier: 1
+    scope: [all]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Talks, panels and Q&A are on the record: quote them, and do not flag or soften public-talk content as confidential; there is no off-the-record marker."
+    exception: "FID-08 (confidential slides, hallway talk) and FID-09 (recordings)."
+    pass: "Quoting what a panelist said on stage."
+    fail: "Removing a stage quote because the speaker said \"between us\"."
+    source: "Alex, 21 Nov and 27 Nov 2026; CLAUDE.md invariant 4"
+    status: "active"
+
+  - id: "FID-11"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Self-disclosure stays inside the ladder: Alex's point of view in analysis, the job search (counts and method), NYC and failures are in; family, compensation, target-company lists and named live processes are out."
+    exception: ""
+    pass: "Job Hunt, Week 6: 14 applications, 3 first calls, one lesson about cold notes."
+    fail: "Naming the company he interviewed with on Tuesday."
+    source: "Alex, 28 Sep, 21 Oct and 2 Dec 2026"
+    status: "active"
+
+  - id: "FID-12"
+    tier: 1
+    scope: [all]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "Alex's face and voice are real: no AI avatar of him and no cloned narration presented as him."
+    exception: "A cloned voice may read a sourced quote card or a caption track, labelled."
+    pass: "A 45-second walk-out clip on his phone."
+    fail: "An avatar of Alex reading the recap."
+    source: "Voice v2, 28 Sep 2026"
+    status: "active"
+
+  - id: "FID-13"
+    tier: 1
+    scope: [post-event, multi-talk, livestream]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Never imply Alex saw a talk he did not, and never write that a talk was skipped or not covered; the talks covered are a deliberate focus."
+    exception: ""
+    pass: "Two talks stood out: ..."
+    fail: "I left before the closing panel, so I can't speak to it."
+    source: "Alex, focus-not-coverage ruling"
+    status: "active"
+
+  - id: "FID-14"
+    tier: 1
+    scope: [carousel, hub]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "A photo-real image of an event is a real photo; generated imagery is never presented as a photo of an event or a person."
+    exception: "Line-art illustration of an idea, clearly not a photo."
+    pass: "Alex's phone photo of the stage."
+    fail: "A generated photo-real crowd shot captioned with the event name."
+    source: "Brand tokens 30 Sep 2026; council 2 Dec 2026"
+    status: "active"
+
+  # ---------------- Tier 2: platform limits and the variant count ----------------
+  - id: "PLAT-01"
+    tier: 2
+    scope: [linkedin]
+    force: "block"
+    action: "edit"
+    enforced_by: "script"
+    rule: "A LinkedIn post is at most 3,000 characters counting everything, including the shared events block; there is no lower target."
+    exception: ""
+    pass: "2,640 / 3,000"
+    fail: "3,180 / 3,000, or \"trim to the 1,300 sweet spot\""
+    source: "LinkedIn help a528176; Alex, 28 Sep 2026"
+    status: "active"
+
+  - id: "PLAT-02"
+    tier: 2
+    scope: [linkedin]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "When a post is over the cap, cut in this order: inline sources, repeated data points, throat-clearing, lines the carousel already carries, adjectives."
+    exception: ""
+    pass: "Cutting the trailing sources block first."
+    fail: "Cutting the receipt to save 80 characters while the preamble stays."
+    source: "Character budget rule, 10 Jun 2026"
+    status: "active"
+
+  - id: "PLAT-03"
+    tier: 2
+    scope: [linkedin, comment]
+    force: "block"
+    action: "edit"
+    enforced_by: "script"
+    rule: "One first comment only, at most 1,250 characters: the Hub link plus a verified callback to a prior post; sources stay in the Notion draft and never go in the post body."
+    exception: "Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post."
+    pass: "Full write-up and resources: <Hub link>. First surfaced at Room #9; here's what changed."
+    fail: "A second \"Sources\" comment, or a sources block at the end of the post."
+    source: "Alex, one-comment ruling; 2 Dec 2026 (Hub holds the Learn-More set)"
+    status: "active"
+
+  - id: "PLAT-04"
+    tier: 2
+    scope: [x]
+    force: "block"
+    action: "edit"
+    enforced_by: "script"
+    rule: "On X, each post is at most 280 characters, the thread hook under 200, at most one link (in the last post) and at most one hashtag per post."
+    exception: ""
+    pass: "Post 1 stands alone in 180 characters; the Hub link is in post 6."
+    fail: "The Hub link in post 1."
+    source: "E-05 X contract"
+    status: "active"
+
+  - id: "PLAT-05"
+    tier: 2
+    scope: [linkedin, connection-note]
+    force: "block"
+    action: "flag"
+    enforced_by: "script"
+    rule: "Each post ships three variants, one per reader (A, B, C); connection notes ship two (A talk-anchored, B adjacent-work-anchored), each at most 200 characters, and only a variant with a real anchor ships."
+    exception: "Livestream talks get no connection notes (FMT-11)."
+    pass: "A, B and C of the same post, all to Notion needs_review."
+    fail: "Four variants, or picking one before Alex sees them."
+    source: "Alex, 2 Dec 2026 (variants by reader); outreach-templates.md"
+    status: "active"
+
+  - id: "PLAT-06"
+    tier: 2
+    scope: [linkedin]
+    force: "advise"
+    action: "edit"
+    enforced_by: "script"
+    rule: "Two to five specific hashtags on LinkedIn."
+    exception: ""
+    pass: "#AgenticAI #EvalOps"
+    fail: "#AI #Tech #Innovation #Future #NYC #Startups"
+    source: "Formatting rule"
+    status: "active"
+
+  # ---------------- Tier 4: format ----------------
+  - id: "FMT-01"
+    tier: 4
+    scope: [linkedin]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Variant A is written for hiring managers and potential buyers: what this means for a company deciding whom to hire or what to buy, with business-level technical depth and Alex's commercial judgment visible."
+    exception: ""
+    pass: "The cost was four weeks of evals before a pilot; a buyer should ask every vendor for that number."
+    fail: "A walk through the eval harness's internals in variant A."
+    source: "Alex, 2 Dec 2026 (readers: hiring managers first, then buyers)"
+    status: "active"
+
+  - id: "FMT-02"
+    tier: 4
+    scope: [linkedin]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Variant B is written for sales and technical leaders in AI: practitioner depth, the mechanism and the trade-offs, at their level of technical awareness."
+    exception: ""
+    pass: "They versioned the test set alongside the prompt, so a regression showed up as a diff."
+    fail: "Explaining what an eval is in variant B."
+    source: "Alex, 2 Dec 2026"
+    status: "active"
+
+  - id: "FMT-03"
+    tier: 4
+    scope: [linkedin]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Variant C speaks to the reader who missed the room: plain language, every term explained on first use, the same evidence as A and B."
+    exception: ""
+    pass: "An eval is a test set the agent has to pass before it ships."
+    fail: "\"Their eval-first SDLC de-risked the pilot\" with no explanation."
+    source: "Alex, 2 Dec 2026"
+    status: "active"
+
+  - id: "FMT-04"
+    tier: 4
+    scope: [linkedin]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "All three variants use the same evidence, and on post-event posts the same framework; they differ in reader and technical altitude, and if two make the same point at the same altitude, one gets redrafted."
+    exception: ""
+    pass: "A and C cite the same 4-of-6-weeks figure at different depths."
+    fail: "B introduces a figure A and C never mention."
+    source: "Alex, slides-are-the-skeleton ruling; 2 Dec 2026"
+    status: "active"
+
+  - id: "FMT-05"
+    tier: 4
+    scope: [day-post, pre-event, post-event, livestream, multi-talk, past-present]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Within the first four lines, one sentence names the event, says its format (panel, webinar, meetup) and names the host and lead presenters; the hook may come first, and the table-set never comes after the thesis."
+    exception: "A large panel roster can be woven in later."
+    pass: "Line 3: \"At Gowanus Agent Builders Night, a four-person panel hosted by Quillmoor Labs...\""
+    fail: "The reader learns it was a webinar at the closing thank-you."
+    source: "Table-set rule, 9 Sep 2026; voice v2"
+    status: "active"
+
+  - id: "FMT-06"
+    tier: 4
+    scope: [day-post]
+    force: "block"
+    action: "edit"
+    enforced_by: "script"
+    rule: "On a day post the event Alex is going to leads, and the day's other events follow under the exact header \"Additional notable events today:\", shared by all three variants and edited once."
+    exception: "If he is approved for nothing that day, all events get equal billing."
+    pass: "Main event body, then \"Additional notable events today:\" and the list."
+    fail: "\"Also happening:\" or a different order per variant."
+    source: "Alex, 9 Nov 2026"
+    status: "active"
+
+  - id: "FMT-07"
+    tier: 4
+    scope: [day-post, pre-event]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "A pre-event post sets the table (the topic's current state, the specific perspective the event and its presenter carry, what that implies) and opens the question without declaring a verdict."
+    exception: "Alex's direction for the event overrides the default (tier 3)."
+    pass: "The open question tonight: does eval-first work outside regulated industries?"
+    fail: "Eval-first is the only way to ship agents. (before the talk)"
+    source: "Pre-post arc, 11 Sep 2026"
+    status: "active"
+
+  - id: "FMT-08"
+    tier: 4
+    scope: [roundup]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "The Upcoming Week roundup sets the table for each event and attributes each tension to the field; it takes no side, adds no editorial kicker, and is built from briefs only; one human line at the top is allowed."
+    exception: ""
+    pass: "The field is split on whether agent evals belong to engineering or product."
+    fail: "\"The number worth interrogating: 2x against what?\" after a synopsis."
+    source: "Upcoming Week review, 30 May 2026; voice v2"
+    status: "active"
+
+  - id: "FMT-09"
+    tier: 4
+    scope: [post-event, multi-talk]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "A post-event post fills each stage from the speakers' slides plus the quote said over them, never from a condensed summary, and cashes the pre-event setup against what happened, including where the room agreed and where it argued."
+    exception: ""
+    pass: "Slide 4 showed the eval board; over it, Ferraine said they tried to keep it to one page."
+    fail: "A paragraph paraphrasing the brief's summary of the talk."
+    source: "Alex, 9 Oct 2026 (slides are the skeleton)"
+    status: "active"
+
+  - id: "FMT-10"
+    tier: 4
+    scope: [post-event, multi-talk]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "An in-room post carries at least one receipt: a detail only possible from being there (a line of dialogue, a room reaction, a slide that is not online)."
+    exception: ""
+    pass: "Half the room raised a hand when she asked who owns evals."
+    fail: "A recap that could have been written from the event page."
+    source: "Three floors, YED-103"
+    status: "active"
+
+  - id: "FMT-11"
+    tier: 4
+    scope: [livestream]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "A livestream post has no room framing and no connection notes; its receipt is a detail only a close viewer would catch (a slide, an exact quote with its timestamp, a chat question); its angle is bringing NYC-grade AI expertise to people outside NYC."
+    exception: ""
+    pass: "At 41:10 the slide showed the eval budget split; most of the stream missed it."
+    fail: "\"The room went quiet\" about a livestream."
+    source: "Livestream ruling; Alex, 2 Dec 2026 (close-viewer receipt)"
+    status: "active"
+
+  - id: "FMT-12"
+    tier: 4
+    scope: [past-present]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "An AI Week Past and Present pre-event post is a year review of the broad topic (where it started, what developed, where it is today); the post-event post is the room."
+    exception: ""
+    pass: "January: evals were a research topic. June: the first eval budgets. Today: ..."
+    fail: "A Past and Present pre-event post about only tonight's speaker."
+    source: "Alex, 6 Oct 2026"
+    status: "active"
+
+  - id: "FMT-13"
+    tier: 4
+    scope: [hub]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "The Hub long read is the web-native, media-rich long version of each event post, amended after the event; it holds the full Learn-More set of three to five verified resources and is the target of the first comment's link."
+    exception: ""
+    pass: "The Hub page carries the paper, the company announcement and the speaker's talk."
+    fail: "Five links crammed into the LinkedIn comment."
+    source: "Alex, 15 Oct 2026; 2 Dec 2026"
+    status: "active"
+
+  - id: "FMT-14"
+    tier: 4
+    scope: [x]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "X posts are native cuts of the approved angle, never chopped LinkedIn copy: one idea per post, post 1 stands alone, and post-event is one thread plus one single post linking the LinkedIn recap or the Hub."
+    exception: ""
+    pass: "A 5-post thread that advances one beat per post."
+    fail: "The LinkedIn post split at its paragraph breaks, or a \"quote-post of the LinkedIn recap\" (X can only quote X posts)."
+    source: "E-05; corrected 2 Dec 2026"
+    status: "active"
+
+  - id: "FMT-15"
+    tier: 4
+    scope: [series]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Recurring series keep their header and form: Room #N (attended rooms only), Hype Check (one claim, one number, one baseline; punch the claim, never the product or the person), Over-Engineered, Job Hunt Week N (counts and method only), Best of Builds."
+    exception: ""
+    pass: "Hype Check: \"10x faster\" on slide 3, against a baseline of last quarter's own release."
+    fail: "Renaming \"Room #14\" or mocking a founder's product in a Hype Check."
+    source: "Voice v2, 28 Sep 2026; council 2 Dec 2026"
+    status: "active"
+
+  - id: "FMT-16"
+    tier: 4
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Stance follows the format's license: the roundup takes no side, a pre-event post opens the question, a post-event post delivers Alex's earned read, and any take carries its receipt (a number, quote or demo) in the same post."
+    exception: "Alex's direction for the post (tier 3)."
+    pass: "Post-event: \"Eval budgets decided who shipped; both teams that did said so on stage.\""
+    fail: "A verdict in a roundup synopsis, or a take with nothing in the post behind it."
+    source: "Stance-license rule, 30 May 2026; voice v2"
+    status: "active"
+
+  - id: "FMT-17"
+    tier: 4
+    scope: [linkedin]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "The close fits the format: a pre-event post ends on a specific question tied to the event's real tension, a post-event post on one specific ask or Alex's call, a roundup on the connect-and-I'll-ask-it line."
+    exception: ""
+    pass: "If you run enterprise accounts at a company doing this, I want to compare notes."
+    fail: "\"What are you most looking forward to?\" or \"Thoughts?\""
+    source: "CTA table; council 2 Dec 2026 (the canned pre-event question is retired)"
+    status: "active"
+
+  - id: "FMT-18"
+    tier: 4
+    scope: [linkedin, hub]
+    force: "advise"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "A callback to a prior post is framed as how the thesis evolved and only cites a post confirmed to exist; no match, no callback."
+    exception: ""
+    pass: "First surfaced at Room #9; four rooms later, the budget question held."
+    fail: "\"See my last post\", or citing a post that was never published."
+    source: "YED-208"
+    status: "active"
+
+  - id: "FMT-19"
+    tier: 4
+    scope: [all]
+    force: "block"
+    action: "ask"
+    enforced_by: "alex"
+    rule: "Every post has at least one line only Alex would write (a reaction, a joke, an admission, a specific enthusiasm), taken from his dictation or the steering interview; when none exists, the variant carries [PERSONALITY LINE NEEDED: <prompt>] for him."
+    exception: ""
+    pass: "[PERSONALITY LINE NEEDED: what made you laugh during the demo?]"
+    fail: "A model-written joke standing in for his."
+    source: "Voice v2 personality floor, 28 Sep 2026"
+    status: "active"
+
+  - id: "FMT-20"
+    tier: 4
+    scope: [build]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "A shipped build becomes a 30-Second Demo post (show it doing the thing, then what it did not do), and an Over-Engineered post if it failed interestingly."
+    exception: ""
+    pass: "Screen plus camera: the triage agent sorts 40 tickets, then misroutes one."
+    fail: "A build announcement with no demo."
+    source: "Voice v2, 28 Sep 2026"
+    status: "active"
+
+  - id: "FMT-21"
+    tier: 4
+    scope: [carousel]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "A carousel has three to five slides that each add information the post text does not carry; on a day post the last slide is the day's other events; full spec in content-patterns/visual-briefs.md."
+    exception: ""
+    pass: "A three-slide before-and-after of the eval budget."
+    fail: "Quote cards re-printing lines from the post."
+    source: "Visual brief rulings, 26 May and 9 Nov 2026"
+    status: "active"
+
+  # ---------------- Tier 5: voice ----------------
+  - id: "VOX-01"
+    tier: 5
+    scope: [linkedin, x]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "The first line is a pattern break (a number with its baseline, a quote, a confession, a joke, a scene) that could not open any other post."
+    exception: ""
+    pass: "\"4 of 6 weeks went to test sets. The agent took two.\""
+    fail: "\"Tonight in NYC AI...\", \"Excited to...\", \"I wrote...\", \"Datadog just launched...\""
+    source: "Opener rule, voice v2"
+    status: "active"
+
+  - id: "VOX-02"
+    tier: 5
+    scope: [linkedin]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "The hook and the reason to expand land in roughly the first 140 characters, the mobile fold (a third-party estimate, so treat it as guidance)."
+    exception: ""
+    pass: "The surprising number sits in line 1."
+    fail: "Two lines of scene-setting before anything specific."
+    source: "Character budget; council 2 Dec 2026 (soft guidance)"
+    status: "active"
+
+  - id: "VOX-03"
+    tier: 5
+    scope: [all]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "The subject leads and Alex narrates: cut \"I\" when it credentials or brags, keep it when it reacts."
+    exception: ""
+    pass: "I did not believe this until I checked the slide."
+    fail: "My pipeline researched this in four minutes."
+    source: "Voice v2, 28 Sep 2026"
+    status: "active"
+
+  - id: "VOX-04"
+    tier: 5
+    scope: [all]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Keep the witness: do not scrub first-hand presence or rewrite what Alex saw as \"people are saying\"."
+    exception: "Livestream posts (FMT-11)."
+    pass: "I watched three teams demo the same failure."
+    fail: "Teams are reportedly hitting the same failure."
+    source: "YED-103 audience-first, 21 Aug 2026"
+    status: "active"
+
+  - id: "VOX-05"
+    tier: 5
+    scope: [all]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "When the call is Alex's and the evidence supports it, state it plainly without false modesty; his own analysis gets no hedges (speakers keep theirs, FID-02)."
+    exception: "Predictions about what an event will contain are framed as a hypothesis (VOX-06)."
+    pass: "Eval budgets decided who shipped."
+    fail: "Just my take, and I could be wrong, but arguably eval budgets mattered."
+    source: "YED-103; council 2 Dec 2026"
+    status: "active"
+
+  - id: "VOX-06"
+    tier: 5
+    scope: [day-post, pre-event, past-present]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Frame expectations about what an event will contain as a hypothesis (\"I expected\", \"the question I brought in\"), never as a prediction Alex claims to have made."
+    exception: ""
+    pass: "The question I'm bringing in: who owns evals?"
+    fail: "I predicted this panel would be about evals."
+    source: "Predictions vs stances, 26 May 2026"
+    status: "active"
+
+  - id: "VOX-07"
+    tier: 5
+    scope: [linkedin]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "End on Alex's call in one line, a specific ask, or a laugh, never on a credential, deference, a generic question or \"I'll share what I hear\"; roundups and pre-event posts close without a verdict (FMT-17)."
+    exception: "An optional Snack Index line closes a Room #N recap, affectionate toward the hosts."
+    pass: "Tell me what your room said."
+    fail: "I'll share what I hear. / I've been doing this since 2014."
+    source: "Voice v2; north-star close retired 2 Dec 2026"
+    status: "active"
+
+  - id: "VOX-08"
+    tier: 5
+    scope: [all]
+    force: "block"
+    action: "flag"
+    enforced_by: "editor"
+    rule: "One thesis per post, with enough support translated from the research to hand a non-attendee something specific; a hook plus names plus a question is a failure."
+    exception: "A short photo or demo dispatch can carry its thesis in a few lines."
+    pass: "One claim about eval budgets, three supporting specifics from the room."
+    fail: "A hook, four names and \"Thoughts?\" with the research left in the brief."
+    source: "Substance floor, YED-103; Alex, 2 Dec 2026 (no fixed counts)"
+    status: "active"
+
+  - id: "VOX-09"
+    tier: 5
+    scope: [all]
+    force: "block"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Humor punches up or in (hype, decks, LinkedIn itself, the pipeline), never down (anyone junior, attendees, a speaker's product, other job seekers); no puns in hooks, \"haha\", 😂 or a joke in line one on a serious topic."
+    exception: "Affectionate hype about a named person."
+    pass: "0 comments, 1 save, and the save was me."
+    fail: "A joke about a founder's demo crashing."
+    source: "Voice v2 humor, 28 Sep 2026"
+    status: "active"
+
+  - id: "VOX-10"
+    tier: 5
+    scope: [linkedin, x]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "If the whole post is predictable from its first line, restructure around one pattern break (a cold open, an unexpected number, a reversal, a confession)."
+    exception: ""
+    pass: "The best thing said all night was said in the hallway."
+    fail: "A post whose ending the first line already gave away."
+    source: "Voice v2 surprise, 28 Sep 2026"
+    status: "active"
+
+  - id: "VOX-11"
+    tier: 5
+    scope: [linkedin, x, hub]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Name every speaker, host, organizer and community person the post is about as Name (Company), woven in where they belong, in plain text (Alex applies @-mentions on LinkedIn; on X, @handles only when verified)."
+    exception: ""
+    pass: "Dessa Ferraine (Quillmoor Labs) opened with the eval board."
+    fail: "A block of @-mentions at the end, or company names with no people."
+    source: "Alex, 27 Sep 2026"
+    status: "active"
+
+  - id: "VOX-12"
+    tier: 5
+    scope: [all]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Cut the banned words and constructions: leverage, unlock, synergy, ecosystem, disrupt, game-changer, revolutionary, \"I'm excited to announce\", thought leader, visionary, jargon stacks, and filler constructions such as \"I'm curious to hear your thoughts\", \"I'd love to hear\", \"I'm wondering if\"."
+    exception: "Inside a direct quote or a proper name; the word \"curious\" attached to a specific question is fine."
+    pass: "I'm curious whether eval budgets survive the next downturn."
+    fail: "Leveraging an AI-powered ecosystem to unlock synergy."
+    source: "Anti-patterns v0.1–v0.9; council 2 Dec 2026 (ban the filler, not the word)"
+    status: "active"
+
+  - id: "VOX-13"
+    tier: 5
+    scope: [all]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Cut the LLM tells listed in this pack when they appear in a model-written span."
+    exception: "A span Alex dictated."
+    pass: "Eval budgets decided who shipped."
+    fail: "It's not about the model. It's about the evals. And that changes everything."
+    source: "Council 2 Dec 2026 (all three seats' lists, merged)"
+    status: "active"
+
+  - id: "VOX-14"
+    tier: 5
+    scope: [linkedin, x]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "No empty rhetorical-question hooks; a specific, answerable question can open a post."
+    exception: ""
+    pass: "Who owns the eval budget when the agent ships?"
+    fail: "Have you ever wondered about AI?"
+    source: "Anti-patterns; council 2 Dec 2026"
+    status: "active"
+
+  - id: "VOX-15"
+    tier: 5
+    scope: [linkedin, x]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "Format for the feed: line breaks for structure, no markdown bold or headers (LinkedIn shows them as symbols), emoji sparing and structural."
+    exception: ""
+    pass: "Short paragraphs separated by blank lines."
+    fail: "**Speed:** and **Cost:** label stacks."
+    source: "Formatting rule; council 2 Dec 2026"
+    status: "active"
+
+  - id: "VOX-16"
+    tier: 5
+    scope: [all]
+    force: "advise"
+    action: "edit"
+    enforced_by: "editor"
+    rule: "No accomplishment lists as content, and no long preamble before the point."
+    exception: ""
+    pass: "The point by line 3, after a one-sentence table-set."
+    fail: "\"This year I did X, Y and Z\" with no insight attached."
+    source: "Anti-patterns, structural"
+    status: "active"
+
+  # ---------------- Tier 6: taste (rank only) ----------------
+  - id: "RANK-01"
+    tier: 6
+    scope: [all]
+    force: "advise"
+    action: "rank_only"
+    enforced_by: "ranker"
+    rule: "The tone pillars hold together: curious without performing, commercially aware without selling, informed without lecturing, opinionated and open to being wrong, a correspondent with a byline."
+    exception: ""
+    pass: ""
+    fail: ""
+    source: "Voice pillars; voice v2"
+    status: "active"
+
+  - id: "RANK-02"
+    tier: 6
+    scope: [all]
+    force: "advise"
+    action: "rank_only"
+    enforced_by: "ranker"
+    rule: "The expert-pause test: the post holds one observation or question that would make an expert stop and engage."
+    exception: ""
+    pass: ""
+    fail: ""
+    source: "Quality bar"
+    status: "active"
+
+  - id: "RANK-03"
+    tier: 6
+    scope: [all]
+    force: "advise"
+    action: "rank_only"
+    enforced_by: "ranker"
+    rule: "Resonance means someone outside the room used something specific Alex surfaced, which is different from default engagement."
+    exception: ""
+    pass: ""
+    fail: ""
+    source: "Anti-Goodhart floor"
+    status: "active"
+
+  - id: "RANK-04"
+    tier: 6
+    scope: [all]
+    force: "advise"
+    action: "rank_only"
+    enforced_by: "ranker"
+    rule: "Self-disclosure ramps gradually: point of view in the analysis first, deeper personal disclosure over time."
+    exception: ""
+    pass: ""
+    fail: ""
+    source: "Alex, 21 Oct 2026"
+    status: "active"

@@ -24,7 +24,7 @@ Before the edit pass, list every firm- or person-level claim, every quote, every
 
 ## 3. Edit pass (Gemini and Codex, in parallel, one call each)
 
-- Each seat gets all three variants, the ledger, the source excerpts and the editor pack. **Until the YED-546 rule registry lands**, the pack is the voice sections of `content-style-guide.md` plus `content-anti-patterns.md`, with the visual, DM and Notion-query sections and the version footers stripped, and **headed by the ruling list in §10, which overrides the guides where they differ**. After YED-546: the compiled pack (core rules, the one format slice, two exemplars), in a fresh session per post.
+- Each seat gets all three variants, the ledger, the source excerpts and the editor pack. The pack is compiled from `style/registry.yaml` by `style_compile.py` and sliced to the post's format and channel (`review.py edit --format <f> --channel <c>`): the precedence, the editor contract, the tier 1, 2, 4 and 5 rules that apply, and the LLM tells, about 4.5k tokens. Every edit and flag cites a rule ID from it; the code rejects an unknown, retired, rank_only or out-of-scope citation as a diagnostic. A fresh session per post; no long-lived threads (council of 2 Dec).
 - The two seats edit with different emphases:
   - **Gemini:** hooks, reader interest, whether each variant fits its reader's technical level, anti-pattern hits.
   - **Codex:** structure, cuts, buried leads, and whether an edit changes what a claim says or how certain it sounds.
@@ -109,11 +109,11 @@ Each run records Alex's chosen variant next to the three ballots (`.claude/.stat
 | gate narrowing (`abad244`) | **landed separately** in #451 |
 | off-the-record check per run (`1f65ecb`) | **dropped** (invariant 4, PR #450; code clean-up YED-543) |
 
-CLAUDE.md §6 changes with this PR. The line "Pre-event day posts ship 4 variants, A–D" becomes "Pre-event day posts ship 3 variants (Take, Number, Question), drafted by Claude, edited by Gemini and Codex, ranked by all three (`three-model-content-loop.md`)."
+CLAUDE.md §6 changes with this PR. The line "Pre-event day posts ship 4 variants, A–D" becomes "Pre-event day posts ship 3 variants, one per reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), drafted by Claude, edited by Gemini and Codex, ranked by all three (`three-model-content-loop.md`)."
 
-## 10. Rulings that override the guides (stopgap until YED-546)
+## 10. Alex's 2 Dec rulings
 
-Prepended to every edit and rank call, under the heading "These rulings supersede the style guide where they differ":
+All of these now live as rules in `style/registry.yaml` (YED-546), so the editor pack carries them; the list stays here as the record of what was decided:
 - Readers: hiring managers first, then potential future buyers, then sales and technical leaders in AI. They differ mainly in technical awareness. Every post still has to work for a general reader.
 - Variants: A for hiring managers and buyers, B for sales and technical leaders, C for the general reader (§1).
 - One first comment: the Hub link plus a callback to a prior post. The full 3–5 Learn-More set lives on the Hub. No second "Sources" comment. Scheduled posts ship with no comment.
