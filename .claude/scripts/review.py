@@ -593,6 +593,13 @@ The review engine swaps the seats' lenses on 35% of runs: this is the `lens_swap
 FETCH_PATH = ".claude/references/review-routing.json"
 
 
+def _shallow() -> bool:
+    """CI checks out a depth-1 merge ref: origin/main...HEAD has no history there, so the selftest paths that build
+    that diff skip (they run in every full checkout and in the live canary). Production never skips: a review with
+    no diff refuses to run rather than read stale files."""
+    return sc._git(so.ROOT, "rev-parse", "--is-shallow-repository", text=True).stdout.strip() == "true"
+
+
 def selftest() -> bool:
     """Stub seats; everything else is real: the DEFAULT `run` context path (file manifest + diff of unpushed local
     commits) through the real gate at the real pin, the fetch round, stage labels, the cross round, verify, and the
@@ -616,8 +623,13 @@ def selftest() -> bool:
     try:
         art = os.path.join(tmp, "a.md"); open(art, "w").write("visibility: public\n# A plan\nShip the broker.\n")
         pre = os.path.join(tmp, "p.md"); open(pre, "w").write("Stub prelim.")
+        shallow = _shallow()
+        if shallow:
+            print("skip default context checks: shallow CI clone, no origin/main...HEAD history (stages, verify and "
+                  "tamper cases still run)")
         try:
-            rd = run(art, "planning", pre, seats=["gemini", "codex"], swap=False)    # repo_context defaults on
+            rd = run(art, "planning", pre, seats=["gemini", "codex"], swap=False,
+                     repo_context=not shallow)                                      # repo_context defaults on
         except so.Refused as e:
             check(f"default context path: the run must not stop at the gate ({e})", False)
             return False
@@ -631,12 +643,13 @@ def selftest() -> bool:
     ob = {(o["seat"], o["stage"]): open(os.path.join(rd, "outbound", o["file"]), encoding="utf-8").read()
           for o in r["outbound"]}
     blind = ob[("gemini", "blind")]
-    check("default context path: real repo, real gate, the run goes on", "file manifest at origin/main" in blind)
-    check("default context path: the diff is labelled unpushed local commits",
-          "unpushed local commits" in blind or any(x["kind"] == "whole diff" for x in w))
-    check("default context path: withheld items are announced and recorded by rule, never by text",
-          (not w or "WITHHELD by privacy gate" in blind)
-          and all(set(x) <= {"kind", "index", "entry_sha256", "path", "rule"} for x in w))
+    if not shallow:
+        check("default context path: real repo, real gate, the run goes on", "file manifest at origin/main" in blind)
+        check("default context path: the diff is labelled unpushed local commits",
+              "unpushed local commits" in blind or any(x["kind"] == "whole diff" for x in w))
+        check("default context path: withheld items are announced and recorded by rule, never by text",
+              (not w or "WITHHELD by privacy gate" in blind)
+              and all(set(x) <= {"kind", "index", "entry_sha256", "path", "rule"} for x in w))
     served = open(os.path.join(rd, r["fetches"][0]["served_file"]), encoding="utf-8").read()
     line = lambda st: f"Checkpoint: planning. {STAGES[st]}"  # noqa: E731  (the stage line itself, not the diff)
     check("stages: the follow-up round is labelled as such, not 'Cross round.'",
@@ -1376,9 +1389,8 @@ def pr_selftest(check) -> None:
     one pin, and a request for a changed file is never served from origin/main (stale)."""
     global call_seat, LOG
     pin = sc.pin_main()
-    shallow = sc._git(so.ROOT, "rev-parse", "--is-shallow-repository", text=True).stdout.strip() == "true"
     try:
-        files = None if shallow else branch_files(pin)
+        files = None if _shallow() else branch_files(pin)
     except SystemExit:
         files = None
     if files is None:
