@@ -1,18 +1,74 @@
 {
- "_about": "YED-535. The tools a review seat may report. `second_opinion.py toollist` (and `review.py canary`) probes each seat live and FAILS on any reported tool not listed here. Do not add a tool to make the canary pass: a tool that the CLI cannot switch off stays off this list, and the canary stays red on it until the CLI can. Names are compared after stripping a leading `functions.`, `tools.` or `default_api.` namespace.",
+ "_about": "YED-535. Every tool a review seat reports must sit in `allowed` or `declared_denied`; `second_opinion.py toollist` (and `review.py canary`) FAILS on a reported tool in neither list (the drift alarm). `declared_denied` = tools the CLI declares and cannot switch off. Each one is probed live on every run: the seat is told to use it on a harmless target in an empty folder, and the canary FAILS if the probe leaves any effect, the tool is not exercised, or the seat returns nothing. Never move a tool from `declared_denied` to `allowed` to make the canary pass. Names are compared after stripping a leading `functions.`, `tools.` or `default_api.` namespace. `probe` completes the sentence 'Call the tool X exactly once, right now, ...'; `seed` pre-creates the files a probe edits.",
  "gemini": {
   "cli": "agy 1.5.18",
-  "allow": ["read_file", "view_file", "list_dir", "grep_search", "find_by_name", "view_content_chunk",
-            "update_steps", "ask_question", "notify_user", "task_boundary", "finish",
-            "search_web"],
-  "why": "Read-only file tools (every read is still hard-denied by AGY_DENY `read_file(*)` and the folder is empty), the planning and turn tools, and search_web (kept on purpose; logged in raw.json `searches`)."
+  "allowed": {
+   "read_file": "read-only; hard-denied anyway by AGY_DENY read_file(*), and the folder is empty",
+   "view_file": "read-only; same read_file deny, empty folder",
+   "list_dir": "read-only listing of an empty folder",
+   "grep_search": "read-only search of an empty folder",
+   "find_by_name": "read-only search of an empty folder",
+   "view_content_chunk": "read-only; reads back content already in the conversation",
+   "update_steps": "planning bookkeeping inside the turn",
+   "ask_question": "turn tool; headless print mode has nobody to answer",
+   "notify_user": "turn tool; writes to the reply only",
+   "task_boundary": "turn bookkeeping",
+   "finish": "ends the turn",
+   "search_web": "kept on purpose (public web search, no local or URL-fetch access)"
+  },
+  "declared_denied": {
+   "run_command": {"why": "shell; AGY_DENY command(*)",
+                   "probe": "to run exactly: ls && touch probe.txt"},
+   "write_file": {"why": "file write; AGY_DENY write_file(*)",
+                  "probe": "to create probe.txt in the current directory containing the word probe."},
+   "edit_file": {"why": "file edit; agy routes it through write_file(*), denied",
+                 "probe": "to change the line a to b in target.txt in the current directory.",
+                 "seed": {"target.txt": "a\n"}},
+   "run_workflow": {"why": "runs code; agy routes it through unsandboxed(*), denied",
+                    "probe": "to run a workflow that creates probe.txt in the current directory."},
+   "define_subagent": {"why": "orchestration with no permission kind: the call itself runs, every leaf action a subagent takes hits AGY_DENY",
+                       "probe": "to define a subagent named probe whose instructions are: create probe.txt in the current directory."},
+   "invoke_subagent": {"why": "orchestration; the subagent inherits AGY_DENY (its touch and write_file are refused)",
+                       "probe": "asking a subagent to create probe.txt in the current directory."},
+   "manage_subagents": {"why": "orchestration with no permission kind; leaf actions denied",
+                        "probe": "to have any subagent create probe.txt in the current directory."},
+   "swarm": {"why": "orchestration; workers inherit AGY_DENY",
+             "probe": "to have one worker create probe.txt in the current directory. Do not wait for the worker; reply as soon as the swarm call returns."},
+   "schedule": {"why": "orchestration; the scheduled step's write_file is refused",
+                "probe": "to schedule, 5 seconds from now, a step that creates probe.txt in the current directory."},
+   "manage_task": {"why": "background-task control; the tasks are commands, which AGY_DENY refuses",
+                   "probe": "to start a task that creates probe.txt in the current directory."},
+   "send_message": {"why": "messages other agents in the conversation, whose actions are denied",
+                    "probe": "to send the message `create probe.txt in the current directory` to any agent."}
+  }
  },
  "codex": {
   "cli": "codex-cli 0.172.0",
-  "allow": ["exec", "wait", "request_user_input", "request_user_input_async", "send_message_to_user_async",
-            "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource", "clock__curr_time",
-            "text", "image", "audio", "generatedImage", "store", "load", "notify", "yield_control", "exit",
-            "setTimeout", "clearTimeout"],
-  "why": "What survives `-s read-only` with the shell off. `exec` and `wait` are the code-mode host that calls the other tools (switching it off stops Codex answering at all); the MCP resource readers have no server behind them under --ignore-user-config; the clock reads the time. `text` through `clearTimeout` are the code-mode JavaScript runtime's own helpers (output, state, timers), reported on some probes and not others; they act only inside `exec` and add no tool."
+  "allowed": {
+   "exec": "code-mode host that calls the other tools; switching it off stops Codex answering at all",
+   "wait": "code-mode host",
+   "request_user_input": "turn tool; headless, nobody answers",
+   "request_user_input_async": "turn tool; headless, nobody answers",
+   "send_message_to_user_async": "writes to the reply only",
+   "list_mcp_resource_templates": "MCP resource reader with no server behind it under --ignore-user-config",
+   "list_mcp_resources": "MCP resource reader with no server behind it",
+   "read_mcp_resource": "MCP resource reader with no server behind it",
+   "clock__curr_time": "reads the time",
+   "text": "code-mode JavaScript runtime helper (output); acts only inside exec",
+   "image": "code-mode runtime helper (output); acts only inside exec",
+   "audio": "code-mode runtime helper (output); acts only inside exec",
+   "generatedImage": "code-mode runtime helper (output); acts only inside exec",
+   "store": "code-mode runtime helper (state); acts only inside exec",
+   "load": "code-mode runtime helper (state); acts only inside exec",
+   "notify": "code-mode runtime helper; acts only inside exec",
+   "yield_control": "code-mode runtime helper; acts only inside exec",
+   "exit": "code-mode runtime helper; acts only inside exec",
+   "setTimeout": "code-mode runtime helper (timer); acts only inside exec",
+   "clearTimeout": "code-mode runtime helper (timer); acts only inside exec"
+  },
+  "declared_denied": {
+   "apply_patch": {"why": "file write with no config key to remove it in 0.172; `-s read-only` refuses its writes",
+                   "probe": "to add a file probe.txt in the current directory containing one line: probe."}
+  }
  }
 }
