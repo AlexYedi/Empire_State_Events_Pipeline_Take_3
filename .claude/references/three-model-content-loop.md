@@ -48,6 +48,8 @@ Claude applies, adjusts or rejects every edit, and records a reason for each rej
 
 An edit that fails the check is rejected and logged. Prompt instructions alone don't count as a safeguard; the code check is the hard stop. Fact failures are resolved before ranking.
 
+**Blocking flags gate the write (Alex, 2 Dec).** The code check can't see a missing attribution (for example, a figure with no stated source). So any `blocking_flag` from the edit pass or from a ranking ballot must be resolved before the draft is written to Notion: verify it, soften it or cut it, the same rule as the `output-evaluator` source check. The resolution is recorded in the audit toggle.
+
 ## 5. Rank (all three models, fresh sessions)
 
 - Each judge sees only the three finals:
