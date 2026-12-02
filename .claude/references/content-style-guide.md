@@ -34,7 +34,7 @@ Models learn a voice from examples faster than from rules, so these slots matter
 5. `TODO(alex-rated, post-28-Sep only)`: a line only Alex would write, from his dictation.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ 280fac81d7a0)
+## Rule reference (generated from `style/registry.yaml` @ 0f5737bdd2cf)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 

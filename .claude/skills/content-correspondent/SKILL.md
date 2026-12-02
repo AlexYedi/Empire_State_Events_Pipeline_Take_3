@@ -201,7 +201,8 @@ not sections of the LinkedIn draft. Writes stay in the parent → `notion-writer
 (invariant 5); this skill holds no write tools.
 
 **Machine checks before hand-off:** run `python3 .claude/scripts/output_checks.py x --draft
-<thread.md>` — zero findings required; state per-post character counts.
+<thread.md> --x-mode thread` (the single post: `--x-mode standalone`) — exit 0, zero findings
+required; state per-post character counts.
 
 **Pilot rule:** the first X thread under this spec ships one pilot draft, then pauses for
 Alex's verdict (`spec-distribution-channels.md` §2 principle 4). ⏳ **Voice review:** all X

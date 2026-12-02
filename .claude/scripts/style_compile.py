@@ -213,12 +213,28 @@ def editor_pack(reg: dict, sha: str, fmt=None, channel=None) -> str:
     return "\n".join(L) + "\n"
 
 
-def rank_rubric(reg: dict, sha: str) -> str:
-    L = [_stamp(sha, "RANK RUBRIC"), f"# Ranking rubric · registry {sha}", ""]
+def gate_rules(reg: dict, fmt=None, channel=None) -> list[dict]:
+    """The rules whose break is a blocking flag: tier 1 and 2, force block, applying to this format and channel. The
+    one definition, used by the ranking rubric and by review.py when it sorts edit-pass flags (review X3, X5)."""
+    return [r for r in active(reg, fmt, channel, tiers=(1, 2)) if r["force"] == "block"]
+
+
+def _line(r: dict) -> str:
+    return f"- {r['id']}: {r['rule']}" + (f" Exception: {r['exception']}" if r["exception"] else "")
+
+
+def rank_rubric(reg: dict, sha: str, fmt=None, channel=None) -> str:
+    """Gate: force-block tier 1 and 2 rules for this format and channel, each with its exception (PLAT-03: a
+    scheduled post has no comment). Advisory tier 1 and 2 rules go to the judgment section: a miss lowers a rank and
+    is never a blocking flag (review X5)."""
+    L = [_stamp(sha, "RANK RUBRIC", fmt, channel), f"# Ranking rubric · registry {sha}", ""]
     L += [f"- {x}" for x in reg["rank_rubric"]]
-    L += ["", "## Gate rules (tier 1 and 2; a break is a blocking_flag)"]
-    L += [f"- {r['id']}: {r['rule']}" for r in active(reg, tiers=(1, 2))]
-    L += ["", "## Taste (tier 6, for near-ties)"] + [f"- {r['id']}: {r['rule']}" for r in active(reg, tiers=(6,))]
+    gate = gate_rules(reg, fmt, channel)
+    L += ["", "## Gate rules (tier 1 and 2, force block; a break is a blocking_flag)"] + [_line(r) for r in gate]
+    adv = [r for r in active(reg, fmt, channel, tiers=(1, 2)) if r not in gate]
+    L += ["", "## Judgment (advisory tier 1 and 2 rules; a miss lowers a rank, never a blocking_flag)"]
+    L += [_line(r) for r in adv]
+    L += ["", "## Taste (tier 6, for near-ties)"] + [_line(r) for r in active(reg, fmt, channel, tiers=(6,))]
     return "\n".join(L) + "\n"
 
 
@@ -374,6 +390,9 @@ rules:
     c("pack: stamped with sha", "@ abc123" in pack and "format=post-event" in pack)
     c("pack: slices out the day-post rule", "FMT-06" not in pack and "FID-01" in pack)
     c("pack: never carries rank_only rules", "RANK-01" not in pack)
+    rb = rank_rubric(reg, "abc123", "post-event", "linkedin")
+    c("rubric: gate lists only force-block rules for the post's format and channel",
+      "FID-01" in rb.split("## Judgment")[0] and "FMT-06" not in rb and "format=post-event" in rb)
     g = guide_generated(reg, "abc123")
     c("guide: splice replaces only the generated block",
       splice_guide("# Head\nhand text\n\n" + g + "\n## Tail\n", guide_generated(reg, "def456")).count(GEN_BEGIN) == 1
@@ -384,6 +403,19 @@ rules:
         c("real registry: parses and validates", True)
         c("real registry: every family present", {r["id"].split("-")[0] for r in real["rules"]} >= set(FAMILY_TIER))
         c("real registry: no rule text carries an em dash", not any("—" in r["rule"] for r in real["rules"]))
+        rb = rank_rubric(real, sha, "day-post", "linkedin")
+        gate = rb.split("## Gate rules")[1].split("## Judgment")[0]
+        judged = rb.split("## Judgment")[1].split("## Taste")[0]
+        plat03 = next((l for l in gate.splitlines() if l.startswith("- PLAT-03:")), "")
+        c("X5: a scheduled LinkedIn post with no comment is no gate entry (PLAT-03 keeps its exception)",
+          "Scheduled posts ship with no comment" in plat03)
+        c("X5: a hashtag-count miss is no gate entry (PLAT-06 is advisory: judgment section only)",
+          "PLAT-06" not in gate and "PLAT-06" in judged)
+        c("X5: a LinkedIn day post's gate has no X rule; an X post's gate has no LinkedIn cap",
+          "PLAT-04" not in rb and "PLAT-04" in rank_rubric(real, sha, "pre-event", "x")
+          and "PLAT-01" not in rank_rubric(real, sha, "pre-event", "x").split("## Judgment")[0])
+        c("X5: gate_rules is force block only", all(r["force"] == "block" for r in gate_rules(real, "day-post",
+                                                                                                "linkedin")))
         c("real registry: day-post pack carries FMT-06, post-event pack does not",
           "FMT-06" in editor_pack(real, sha, "day-post", "linkedin")
           and "FMT-06" not in editor_pack(real, sha, "post-event", "linkedin"))
