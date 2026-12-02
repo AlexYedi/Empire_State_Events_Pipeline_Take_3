@@ -69,16 +69,9 @@ def _rule(e: Exception) -> str:
 
 
 def real_gate():
-    """so.gate with the private shingles and identity loaded once, for gating many small pieces. Same rules, same
-    fail-closed stance: no private file found = rule 4 refusal for every piece."""
-    shingles, found = so.private_shingles()
-    identity = so._identity()
-
-    def g(text: str):
-        if not found:
-            raise so.Refused("rule 4: no private file found to check against (set ESEP_PRIVATE_DIRS); refusing")
-        so.gate(text, shingles=shingles, identity=identity)
-    return g
+    """so.gate for gating many small pieces. Since YED-544 the gate needs no private files or identity: it checks
+    the visibility line and refuses email addresses and phone numbers."""
+    return so.gate
 
 
 def fence(label: str, text: str, nonce: str | None = None) -> str:
@@ -369,6 +362,16 @@ def _fixture_repo(tmp: str) -> tuple[str, str]:
     return repo, pin
 
 
+def _refuse_entry(name: str):
+    """Selftest stub: the real gate, plus a rule-2 refusal for one named entry. Since YED-544 only an email or phone
+    trips the gate, and a file name carries neither, so the withhold path is driven by this stub."""
+    def g(t: str):
+        if name in t:
+            raise so.Refused("rule 2: phone number on line 1")
+        so.gate(t)
+    return g
+
+
 def selftest() -> bool:
     ok = True
 
@@ -440,11 +443,11 @@ def selftest() -> bool:
         check("auto-context: manifest lists tracked files only", "docs/a.md" in ctx and "private.md" not in ctx
               and "untracked.md" not in ctx and crec["parts"][0]["sha256"])
         ctx, crec = repo_context(pin, diff=False, repo=repo,
-                                 gate_fn=lambda t: so.gate(t, shingles={}, identity=["pii"]))
+                                 gate_fn=_refuse_entry("pii.md"))
         check("auto-context: a refused entry is withheld, the run goes on, the seat is told",
               "pii.md" not in ctx and "docs/a.md" in ctx and "WITHHELD by privacy gate: 1 manifest entry" in ctx
               and crec["withheld"] == [{"kind": "manifest entry", "index": crec["withheld"][0]["index"],
-                                        "entry_sha256": sha("pii.md"), "rule": "5"}])
+                                        "entry_sha256": sha("pii.md"), "rule": "2"}])
         subprocess.run(["git", "-C", repo, "checkout", "-q", "-b", "work"], check=True)
         open(os.path.join(repo, "docs", "new.md"), "w").write("new public page\n")
         open(os.path.join(repo, "docs", "leak.md"), "w").write(f"ring {FAKE_PHONE}\n")
