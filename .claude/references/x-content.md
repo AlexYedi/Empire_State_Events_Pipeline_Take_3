@@ -32,11 +32,14 @@ automatically — drafts only, Alex publishes by hand.
 Rules 1, 3, 5 and 6 are machine-checkable before the evaluator ever reads a draft:
 
 ```
-python3 .claude/scripts/output_checks.py x --draft <thread-draft.md>
+python3 .claude/scripts/output_checks.py x --draft <thread-draft.md> --x-mode thread
+python3 .claude/scripts/output_checks.py x --draft <single-post.md> --x-mode standalone
 ```
 
-The draft is one thread: posts separated by lines of `---` (the hook is post 1). It reports
-per-post character counts, hashtag counts and link placement as JSON. Rules 2, 4, 7–10 are
+`--x-mode` is required. A thread draft is posts separated by lines of `---` (the hook is post 1,
+under 200). A standalone draft is one post: the 280 cap applies and the hook rule does not, so a
+200–280 character single post passes. It reports per-post character counts, hashtag counts and
+link placement as JSON, and exits 4 on any finding. Rules 2, 4, 7–10 are
 judgment calls for the output-evaluator / Alex.
 
 ## Media
