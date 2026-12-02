@@ -58,6 +58,8 @@
 | Chrome lives at `/Applications/Tech Stack/Google Chrome.app` | non-standard install | `mdfind` it; don't assume `/Applications/Google Chrome.app` | 2026-08-12 |
 | Metered Claude: no `ANTHROPIC_API_KEY` in Empire `.env` | RULED 2026-09-18 (YED-176): Gemini fallback is the default | Gemini-first for scripted LLM steps behind a two-backend interface; add a Claude key only when a scripted Claude call is on the runway (YED-179 re-asks) | 2026-09-18 |
 | OTEL collector / Langfuse / deep-beta traces | "rent the platform" only on a named trigger; traces need an Anthropic allowlist | today only `output_tokens` + `peak_context_tokens` are honest (`build-session-contract.md`) | 2026-06-26 |
+| agy (Gemini seat) can't remove a tool: `run_command`, `write_file` etc. stay declared. `--mode plan` is ignored when `--disable-slash-commands` is set, and when plan mode is on, Gemini writes a plan and waits for approval, which loses a headless review. `~/.gemini/settings.json` belongs to the old Gemini CLI; agy's MCP list is `~/.gemini/config/mcp_config.json` | agy 1.5.18 | plan mode off; hard deny rules via agy's settings flag (`command(*) unsandboxed(*) read_file(*) write_file(*) read_url(*) execute_url(*) download_url(*) mcp(*)`), which subagents inherit; `second_opinion.py toollist` canary (YED-535) | 2026-12-02 |
+| codex exec: `-c mcp_servers={}` merges into the user config instead of replacing it, so user MCP servers and plugins survive; `apply_patch` has no off switch | codex CLI (version at YED-535) | `--ignore-user-config --strict-config` plus feature disables; `-s read-only` blocks `apply_patch` writes; canary flags it; `codex debug prompt-input` is the reliable MCP check | 2026-12-02 |
 
 ## LinkedIn (added 2026-09-21)
 
