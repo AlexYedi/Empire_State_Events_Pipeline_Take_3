@@ -420,10 +420,10 @@ Transcript source: [Supercut public_id + title / ElevenLabs file / manual paste]
 direction — the thesis pick, the quote-safety call, the cut chosen. content-correspondent honors
 them over its defaults. If Step 3.9 was skipped (no real fork / "just draft it"), note the skip.]
 
-=== Field Color (Alex's own — feeds Variant C and the Snack Index) ===
+=== Field Color (Alex's own — the personality source for any variant, and the Snack Index) ===
 [Alex's Wispr dictation (the subway-home "what I didn't say out loud") + phone photos/clips from
-the room, with one-line captions. Personality source for the C variant; never a quote source for
-other people. Recording/consent rules: visual-briefs.md. If absent, C flags
+the room, with one-line captions. The personality source for every variant; never a quote source for
+other people. Recording/consent rules: visual-briefs.md. If absent, the draft flags
 [PERSONALITY LINE NEEDED: …] instead of inventing one.]
 ```
 
@@ -436,6 +436,17 @@ content-correspondent then runs its standard logic per `.claude/skills/content-c
 - **Quote-safety framing:** the brief is *permissive capture*; the post is *gated publish* — stance-license earned (post-event = high), Rule-12 source-check on thesis claims, confidence tags enforced (`content-style-guide.md` / `content-anti-patterns.md`).
 
 **Length guardrail (added 2026-06-10):** every Tier 2 post content-correspondent returns must be **≤ 3,000 characters** (LinkedIn hard cap) — the roundtable / topics×perspectives format with verbatim quotes is the one that overruns. Cut each version to budget BEFORE Step 5 commits it; sources / resource links go to the **first comment**, never inline in the post body. Canonical rule: `.claude/references/content-style-guide.md` → LinkedIn Character Budget.
+
+## Step 4.2 — Three-model edit and rank (YED-545)
+
+Every public post that content-correspondent returns ships as three variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader). Spec: `.claude/references/three-model-content-loop.md`. Commands: `three-model-review.md` § In the pipeline.
+
+1. **Claim ledger.** Write `$WD/ledger.json` from the `post_event_brief`: every firm- or person-level claim, quote, metric and hedge phrase, each with its source (a slide, or a transcript timestamp). Run `python3 .claude/scripts/content_ledger.py extract --ledger $WD/ledger.json --drafts $WD/drafts.json` to list what was missed.
+2. **Edit.** Run `python3 .claude/scripts/review.py edit $WD/drafts.json --ledger $WD/ledger.json --sources $WD/sources.md --label <event-slug>-post`.
+3. **Integrate and check.** Apply, adjust or reject every edit, with a reason for each rejection. `content_ledger.py check $WD/drafts.json $WD/finals.json $WD/ledger.json` must exit 0. Resolve every blocking flag (verify, soften or cut).
+4. **Rank.** Run `python3 .claude/scripts/review.py rank $WD/finals.json --label <event-slug>-post`. Step 4.5 then checks the finals, and Step 5 writes them in rank order (`three-model-content-loop.md` §6).
+
+Connection notes and DMs skip this loop. Speaker deep-dives (Step 5.6) use the one-call version: one call per seat that returns edits and a rank.
 
 ## Step 4.5 — Output check (quote + source), before anything reaches Notion — YED-259
 
