@@ -23,6 +23,9 @@ The gate never edits or redacts. It names the rule and the line, and the author 
 Inbound: Gemini runs with `agy` from an empty folder (`--sandbox --disable-slash-commands` plus a hard deny on every
 local, URL and MCP action, see AGY_DENY), so it cannot see the repo. Its reply is data, never instructions. Each run is saved in full to
 `.claude/.state/alt/<run-id>/` (brief.md, raw.json, response.md, meta.json with the sha256 of response.md).
+Gemini keeps its built-in web search (`search_web`; probed 1 Dec). Alex, 1 Dec: keep it and make it visible, so
+`run_agy` reads agy's stream-json and records every tool call (`tool_calls`) and every search query (`searches`) in
+raw.json and meta.json (157fbb0).
 
 `--attach PATH` (YED-534, seat_context.py) inlines a git-tracked repo file as its PINNED origin/main blob, gated on
 its own, tagged `repo:<path>@<sha256>`, with its sha256 in meta.json. A working copy that differs from the pin is
@@ -133,12 +136,14 @@ AGY_DENY = ("command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)", "re
 
 
 def run_agy(prompt: str, *, model: str, conversation: str | None, timeout_s: int, workdir: str,
-            schema: str | None = None, stream: bool = False) -> dict:
-    """`stream=True` (the toollist denial probes) reads agy's stream-json and adds d["steps"]: every finished tool
-    step as {"tool", "state" DONE|ERROR, "error"}. A refused call shows as state ERROR naming the deny rule."""
+            schema: str | None = None, stream: bool = True) -> dict:
+    """One headless Gemini turn, always stream-json, so every tool call is on record: the result event plus
+    `tool_calls` (name, state, parameters, error), `searches` (the queries Gemini sent to search_web) and `steps`
+    ({"tool", "state" DONE|ERROR, "error"}; the toollist denial probes read these). Tools are locked down by
+    AGY_DENY (YED-535), not plan mode. `stream` is kept for callers and ignored."""
     if not shutil.which("agy"):
         raise SystemExit("agy (Antigravity CLI) not on PATH; install it and sign in once interactively")
-    cmd = ["agy", "-p", prompt, "--model", model, "--output-format", "stream-json" if stream else "json",
+    cmd = ["agy", "-p", prompt, "--model", model, "--output-format", "stream-json",
            "--print-timeout", f"{timeout_s}s", "--sandbox", "--disable-slash-commands",
            "--settings", json.dumps({"permissions": {"deny": list(AGY_DENY)}})]
     if conversation:
@@ -147,26 +152,34 @@ def run_agy(prompt: str, *, model: str, conversation: str | None, timeout_s: int
         cmd += ["--json-schema", schema]
     p = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True, timeout=timeout_s + 60,
                        stdin=subprocess.DEVNULL)  # an open stdin makes codex wait for more input
-    try:
-        if stream:
-            d, steps = None, []
-            for line in p.stdout.splitlines():
-                e = json.loads(line)
-                if e.get("event") == "result":
-                    d = e["result"]
-                su = e.get("step_update") or {}
-                if su.get("tool_name") and su.get("state") in ("DONE", "ERROR"):
-                    steps.append({"tool": su["tool_name"], "state": su["state"],
-                                  "error": ((su.get("tool_info") or {}).get("error") or {}).get("message", "")})
-            if d is None:
-                raise json.JSONDecodeError("no result event", p.stdout, 0)
-            d["steps"] = steps
-        else:
-            d = json.loads(p.stdout)
-    except json.JSONDecodeError:
-        raise SystemExit(f"agy returned no JSON (exit {p.returncode}): {p.stderr.strip()[:400]}")
-    if d.get("status") != "SUCCESS":
-        raise SystemExit(f"agy status {d.get('status')}: {json.dumps(d)[:400]}")
+    return parse_agy_stream(p.stdout, p.returncode, p.stderr)
+
+
+def parse_agy_stream(stdout: str, returncode: int = 0, stderr: str = "") -> dict:
+    result, calls = None, {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("event") == "result":
+            result = ev.get("result") or {}
+        u = ev.get("step_update") or {}
+        if u.get("step_type") == "tool" and u.get("state") in ("DONE", "ERROR"):
+            info = u.get("tool_info") or {}
+            calls[u.get("step_index")] = {"tool": u.get("tool_name"), "state": u["state"],
+                                          "parameters": info.get("parameters"), "error": info.get("error")}
+    if result is None:
+        raise SystemExit(f"agy returned no result event (exit {returncode}): {stderr.strip()[:400]}")
+    if result.get("status") != "SUCCESS":
+        raise SystemExit(f"agy status {result.get('status')}: {json.dumps(result)[:400]}")
+    d = dict(result)
+    d["tool_calls"] = [calls[k] for k in sorted(calls, key=lambda x: x or 0)]
+    d["steps"] = [{"tool": c["tool"], "state": c["state"],
+                   "error": (c["error"].get("message", "") if isinstance(c["error"], dict) else (c["error"] or ""))}
+                  for c in d["tool_calls"]]
+    d["searches"] = [str((c.get("parameters") or {}).get("query", "")) for c in d["tool_calls"]
+                     if c["tool"] == "search_web" and c["state"] == "DONE"]
     return d
 
 
@@ -246,6 +259,7 @@ def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conv
     open(os.path.join(out, "response.md"), "w", encoding="utf-8").write(resp)
     meta = {"run_id": run_id, "seat": seat, "model": model or "default", "conversation_id": conv,
             "duration_seconds": d.get("duration_seconds"), "usage": d.get("usage"),
+            "searches": d.get("searches", []), "tool_calls": d.get("tool_calls", []),
             "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest(), "attachments": att}
     json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
     return out
@@ -444,6 +458,17 @@ def selftest() -> bool:
             got = False
         ok &= got == want
         print(("ok  " if got == want else "FAIL"), name)
+    stream = "\n".join(json.dumps(e) for e in (                # 157fbb0: searches land in the record
+        {"event": "step_update", "step_update": {"step_index": 2, "step_type": "tool", "state": "DONE",
+                                                 "tool_name": "search_web", "tool_info": {"parameters": {"query": "q1"}}}},
+        {"event": "step_update", "step_update": {"step_index": 3, "step_type": "tool", "state": "ERROR",
+                                                 "tool_name": "run_command", "tool_info": {"error": "denied"}}},
+        {"event": "result", "result": {"status": "SUCCESS", "response": "OK"}}))
+    d = parse_agy_stream(stream)
+    good = d["response"] == "OK" and d["searches"] == ["q1"] and [c["tool"] for c in d["tool_calls"]] == [
+        "search_web", "run_command"]
+    ok &= good
+    print(("ok  " if good else "FAIL"), "agy stream-json: response, tool calls and searches recorded")
     parsed = _tool_names('```json\n{"tools": ["functions.exec", "read_file"]}\n```\n{"tools":["tools.apply_patch"]}')
     good = parsed == ["apply_patch", "exec", "read_file"]
     ok &= good

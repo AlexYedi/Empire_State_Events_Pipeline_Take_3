@@ -1,0 +1,9 @@
+{
+  "_note": "SYNTHETIC FIXTURE (YED-545): a fictional event, fictional people and companies, invented numbers.",
+  "variants": {
+    "A": "Agent teams are about to learn that evals are the product, not the paperwork. At Quillmoor Labs, Dessa Ferraine's team tried to ship a claims-triage agent in six weeks and spent four of them on test sets. That ratio is the story of tonight's Gowanus Agent Builders Night: the builders who win next year are the ones who budget for evaluation first. It's a bet, and I want to hear whether the room agrees.",
+    "B": "4 of 6 weeks. That is how long Quillmoor Labs spent on test sets before its claims-triage agent went to a pilot, according to the host's pre-read. Most teams I talk to plan the reverse: build first, evaluate later. Tonight at Gowanus Agent Builders Night, Dessa Ferraine walks through what those four weeks bought them, and there is a chance that the answer is fewer incidents rather than more speed.",
+    "C": "One thing I'll listen for tonight at Gowanus Agent Builders Night: when an agent fails in production, who finds out first, the customer or the eval suite? Dessa Ferraine's team at Quillmoor Labs aims to catch failures before a pilot user does. If the room has a real answer, it changes how I'd scope my next build."
+  },
+  "shared": "Additional notable events today:\n- Tidewater Collective: Retrieval Office Hours (Pending)\n- Ninebark Founders Breakfast (Pending)"
+}
