@@ -115,17 +115,38 @@ def quotes(text: str) -> list[str]:
     return [(m.group(1) or m.group(2)).strip() for m in QUOTE_RE.finditer(text)]
 
 
+def _bare(w: str) -> str:
+    return re.sub(r"(['’]s|['’])$", "", w)                  # possessives and contractions: Labs' / That's
+
+
 def cap_words(text: str) -> set[str]:
-    return {w for w in CAP_WORD_RE.findall(text) if w not in ("I",)}
+    return {_bare(w) for w in CAP_WORD_RE.findall(text) if _bare(w) not in ("I", "")}
+
+
+def new_cap_words(final: str, known: str) -> tuple[list[str], list[str]]:
+    """(violations, notes). A capitalised word absent from `known` fails, except a single word opening a sentence
+    with a lowercase word after it ("Honestly, ...", "Can an eval ..."): that is how English starts sentences, so it
+    is reported as a note for Claude, not a failure. A new name that opens a sentence alone is the known gap."""
+    bad, notes = set(), set()
+    for sent in sentences(final):
+        toks = re.findall(r"[\w'’&-]+", sent)
+        for i, t in enumerate(toks):
+            w = _bare(t)
+            if not w or not w[0].isupper() or w == "I" or has_phrase(known, w):
+                continue
+            nxt = toks[i + 1] if i + 1 < len(toks) else ""
+            (notes if i == 0 and not nxt[:1].isupper() else bad).add(w)
+    return sorted(bad), sorted(notes - bad)
 
 
 def anchors(text: str, hedge: str) -> list[str]:
-    """The terms that identify a claim: capitalised words and numbers; else its longer content words."""
+    """The terms that identify a claim: its names, numbers and longer content words. A claim's sentence matches when
+    it holds at least half of them, so a claim restated with a pronoun subject ("Her team ... aims to") still
+    matches (live run 2 Dec: names alone matched the wrong sentence)."""
     rest = re.sub(re.escape(hedge), " ", text, flags=re.I)
-    a = sorted({w.lower() for w in cap_words(rest) if w.lower() not in STOP} | numbers(rest))
-    if not a:
-        a = sorted({w for w in re.findall(r"[a-z']{5,}", rest.lower()) if w not in STOP})
-    return a
+    a = {w.lower() for w in cap_words(rest) if w.lower() not in STOP} | numbers(rest)
+    a |= {w for w in re.findall(r"[a-z]{5,}", rest.lower()) if w not in STOP}
+    return sorted(a)
 
 
 def matches_claim(sentence: str, terms: list[str]) -> bool:
@@ -163,10 +184,10 @@ def check_variant(name: str, draft: str, final: str, ledger: dict, shared_final:
         if norm(q) not in nd and norm(q) not in nl:
             v.append({"rule": "new_fact", "variant": name, "kind": "quote", "text": q,
                       "detail": "quoted string is in neither the draft nor the ledger"})
-    for w in sorted(cap_words(final)):
-        if not has_phrase(draft, w) and not has_phrase(led_text, w):
-            v.append({"rule": "new_fact", "variant": name, "kind": "name", "text": w,
-                      "detail": f"capitalised word '{w}' is in neither the draft nor the ledger"})
+    bad, _ = new_cap_words(final, draft + "\n" + led_text)
+    for w in bad:
+        v.append({"rule": "new_fact", "variant": name, "kind": "name", "text": w,
+                  "detail": f"capitalised word '{w}' is in neither the draft nor the ledger"})
     # 3. LinkedIn's cap, counting the shared block
     if name != SHARED:
         total = len(final) + (len("\n\n" + shared_final) if shared_final else 0)
@@ -186,7 +207,11 @@ def check(drafts: dict, finals: dict, ledger: dict) -> dict:
     for name, final in finals.items():
         vs = check_variant(name, drafts[name], final, ledger, shared)
         chars = len(final) + (len("\n\n" + shared) if shared and name != SHARED else 0)
-        rep["variants"][name] = {"ok": not vs, "chars": chars, "violations": vs}
+        led = "\n".join(it["text"] + "\n" + it.get("claim", "") for it in ledger["items"])
+        notes = new_cap_words(final, drafts[name] + "\n" + led)[1]
+        rep["variants"][name] = {"ok": not vs, "chars": chars, "violations": vs,
+                                 "notes": [f"new sentence-opening word '{w}' (not a failure; check it is not a name)"
+                                           for w in notes]}
         rep["ok"] &= not vs
     missing = sorted(set(drafts) - set(finals))
     if missing:
@@ -206,7 +231,9 @@ def check_edits(drafts: dict, edits: list[dict], ledger: dict) -> list[dict]:
             continue
         new = drafts[name].replace(span, rep, 1)
         vs = check_variant(name, drafts[name], new, ledger, new if name == SHARED else shared)
-        out.append({"edit": i, "variant": name, "ok": not vs, "applied": True, "violations": vs})
+        notes = new_cap_words(new, drafts[name] + "\n" + "\n".join(
+            it["text"] + "\n" + it.get("claim", "") for it in ledger["items"]))[1]
+        out.append({"edit": i, "variant": name, "ok": not vs, "applied": True, "violations": vs, "notes": notes})
     return out
 
 
@@ -285,6 +312,17 @@ def selftest() -> bool:
     case("over the cap", lambda f: f.update(Number=(f["Number"] + " ") * 40), False, "cap")
     case("ledger number may be added", lambda f: f.update(Number=f["Number"] + " A 2026 rollout of 300 seats."),
          True)
+    case("new sentence-opening common word is a note, not a failure (live run 2 Dec)",
+         lambda f: f.update(Take="Honestly, small teams win the agent race. Can a team ship in eight weeks? "
+                                 "Orbitline tried to ship a support agent in eight weeks.")
+         or f.update(Number=f["Number"].replace("host's", "host’s")), True)
+    case("possessive of a known name passes", lambda f: f.update(Take=f["Take"] + " Orbitline's lesson stands."),
+         True)
+    case("new two-word name opening a sentence", lambda f: f.update(Take="Kestrel Labs agrees. " + f["Take"]),
+         False, "new_fact")
+    case("hedged claim restated with a pronoun subject keeps its hedge (live run 2 Dec)",
+         lambda f: f.update(Take="Small teams win the agent race. Orbitline has a support team. Its engineers tried "
+                                 "to ship a support agent in eight weeks."), True)
     case("new quote", lambda f: f.update(Question=f["Question"] + ' "Scope beats scale."'), False, "new_fact")
     errs = validate_ledger({"items": [{"kind": "rumour", "text": "x"}]})
     good = len(errs) >= 2
