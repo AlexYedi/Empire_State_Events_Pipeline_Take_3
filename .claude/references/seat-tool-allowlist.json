@@ -1,0 +1,16 @@
+{
+ "_about": "YED-535. The tools a review seat may report. `second_opinion.py toollist` (and `review.py canary`) probes each seat live and FAILS on any reported tool not listed here. Do not add a tool to make the canary pass: a tool that the CLI cannot switch off stays off this list, and the canary stays red on it until the CLI can. Names are compared after stripping a leading `functions.`, `tools.` or `default_api.` namespace.",
+ "gemini": {
+  "cli": "agy 1.5.18",
+  "allow": ["read_file", "view_file", "list_dir", "grep_search", "find_by_name", "view_content_chunk",
+            "update_steps", "ask_question", "notify_user", "task_boundary", "finish",
+            "search_web"],
+  "why": "Read-only file tools (every read is still hard-denied by AGY_DENY `read_file(*)` and the folder is empty), the planning and turn tools, and search_web (kept on purpose; logged in raw.json `searches`)."
+ },
+ "codex": {
+  "cli": "codex-cli 0.172.0",
+  "allow": ["exec", "wait", "request_user_input", "request_user_input_async", "send_message_to_user_async",
+            "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource", "clock__curr_time"],
+  "why": "What survives `-s read-only` with the shell off. `exec` and `wait` are the code-mode host that calls the other tools (switching it off stops Codex answering at all); the MCP resource readers have no server behind them under --ignore-user-config; the clock reads the time."
+ }
+}
