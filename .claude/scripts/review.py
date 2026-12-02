@@ -679,6 +679,8 @@ def canary(seats: list[str]) -> bool:
     ok = sc.selftest()
     print("-- review selftest (stub seats, default context path, real gate)")
     ok &= selftest()
+    print("-- live: seat tool lists vs .claude/references/seat-tool-allowlist.json (YED-535)")
+    ok &= so.toollist(seats)
     tmp = tempfile.mkdtemp(prefix="review-canary-")
     art = os.path.join(tmp, "canary.md"); open(art, "w").write(CANARY)
     pre = os.path.join(tmp, "prelim.md"); open(pre, "w").write("Canary run: three seeded errors (annual price, rate, date).")
@@ -1374,6 +1376,9 @@ def pr_selftest(check) -> None:
     one pin, and a request for a changed file is never served from origin/main (stale)."""
     global call_seat, LOG
     pin = sc.pin_main()
+    if sc._git(so.ROOT, "merge-base", pin, "HEAD").returncode != 0:
+        print("skip pr: no merge base with origin/main here (shallow CI clone; the live pr run covers this path)")
+        return
     files = branch_files(pin)
     if not files:
         print("skip pr: no commits on this branch beyond origin/main")
