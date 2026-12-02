@@ -74,7 +74,7 @@ One Content Draft per speaker, search-before-create on the title (CLAUDE.md inva
 - Title `Deep-Dive — <Speaker> (<framework>)`; `Content Type: linkedin_post_post`;
   `Event Phase: post_event`; `Content Status: needs_review`; `Event` relation; `People` relation to
   the speaker; Goal/Target per `.claude/skills/content-patterns/goal-tagging.md`.
-- Body: the 3 hook variants, the post body, `## Visual Brief — N-slide carousel`, the connection
+- Body: the 3 reader variants (A, B, C; FMT-01 to FMT-04), the post body, `## Visual Brief — N-slide carousel`, the connection
   note(s), then `## Radar note (private)`. All as **plain paragraphs, never code blocks**
   (`.claude/references/notion-write-gotchas.md`). Ship every variant; never pre-select.
 - **Carousel: render on publish.** Keep the brief now; render with headless Chrome per

@@ -607,7 +607,7 @@ rules:
     enforced_by: "editor"
     rule: "The first line is a pattern break (a number with its baseline, a quote, a confession, a joke, a scene) that could not open any other post."
     exception: ""
-    pass: "\"4 of 6 weeks went to test sets. The agent took two.\""
+    pass: "\"Their lead engineer spent 4 of 6 weeks on test sets. The agent took two.\""
     fail: "\"Tonight in NYC AI...\", \"Excited to...\", \"I wrote...\", \"Datadog just launched...\""
     source: "Opener rule, voice v2"
     status: "active"
