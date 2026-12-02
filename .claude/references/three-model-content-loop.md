@@ -109,7 +109,7 @@ Each run records Alex's chosen variant next to the three ballots (`.claude/.stat
 | gate narrowing (`abad244`) | **landed separately** in #451 |
 | off-the-record check per run (`1f65ecb`) | **dropped** (invariant 4, PR #450; code clean-up YED-543) |
 
-CLAUDE.md §6 changes with this PR. The line "Pre-event day posts ship 4 variants, A–D" becomes "Pre-event day posts ship 3 variants (Take, Number, Question), drafted by Claude, edited by Gemini and Codex, ranked by all three (`three-model-content-loop.md`)."
+CLAUDE.md §6 changes in PR #454 (stacked after YED-546): "Pre-event day posts ship 4 variants, A–D" becomes "Every post ships 3 variants, one per reader: A for hiring managers and potential buyers, B for sales and technical leaders in AI, C for the general reader", drafted by Claude, edited by Gemini and Codex, ranked by all three (this spec).
 
 ## 10. Rulings that override the guides (stopgap until YED-546)
 
