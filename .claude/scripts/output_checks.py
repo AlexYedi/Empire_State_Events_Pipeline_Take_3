@@ -5,16 +5,18 @@
            Reports the best-matching transcript window, its score (0-1) and the speaker tag nearest it.
   sources  Every sentence carrying a figure (number, %, $, multiplier) or a funding/valuation verb,
            and whether the draft cites a URL anywhere. The evaluator judges each one; this only lists.
-  x        An X (Twitter) thread draft (posts separated by lines of ---). Checks per-post length
-           (280), hook length (post 1 < 200), link placement (at most 1 link, in the last post)
-           and hashtag count (at most 1 per post) — rules in .claude/references/x-content.md.
+  x        An X (Twitter) draft, with an explicit --x-mode. thread: posts separated by lines of ---;
+           per-post length (280), hook length (post 1 < 200), link placement (at most 1 link, in the
+           last post) and hashtag count (at most 1 per post). standalone: the whole draft is one post;
+           the same checks, but no hook rule (a 200-280 character standalone post is valid). Rules in
+           .claude/references/x-content.md. Exit 4 when there is any finding.
 
 The output is JSON for the evaluator agent to read. It never edits the draft.
 
 Usage:
   output_checks.py quotes  --draft DRAFT.md --transcript T1.md [--transcript T2.md ...] [--min 0.85]
   output_checks.py sources --draft DRAFT.md
-  output_checks.py x       --draft THREAD.md
+  output_checks.py x       --draft DRAFT.md --x-mode standalone|thread
 """
 import argparse
 import difflib
@@ -142,10 +144,20 @@ def split_thread(text):
     return [p.strip() for p in re.split(r"^---+\s*$", text, flags=re.M) if p.strip()]
 
 
-def check_x_thread(text):
-    """Pure check: per-post length, hook length, link placement, hashtag count (x-content.md
-    rules 1, 3, 5, 6). Lists findings as JSON; never edits the draft."""
-    posts = split_thread(text)
+X_MODES = ("standalone", "thread")
+
+
+def check_x_thread(text, mode="thread"):
+    """Pure check of a draft file's text: a thread splits on lines of ---; a standalone post is the whole text."""
+    if mode not in X_MODES:
+        raise ValueError(f"x mode must be one of {X_MODES}")
+    return check_x_posts(split_thread(text) if mode == "thread" else [text.strip()] if text.strip() else [], mode)
+
+
+def check_x_posts(posts, mode):
+    """Per-post length, hook length, link placement, hashtag count (x-content.md rules 1, 3, 5, 6). The hook rule
+    (post 1 under 200) applies only to post 1 of a thread, never to a standalone post (review X4, 2 Dec: a valid
+    200-280 character standalone post was flagged). Lists findings; never edits the draft."""
     findings = []
     if not posts:
         return {"check": "x", "posts": [], "findings": [{"check": "empty_draft"}],
@@ -159,7 +171,7 @@ def check_x_thread(text):
         if n > X_POST_LIMIT:
             findings.append({"post": i + 1, "check": "post_length",
                              "detail": f"{n} chars > {X_POST_LIMIT} (x-content.md rule 1)"})
-        if i == 0 and n >= X_HOOK_LIMIT:
+        if mode == "thread" and i == 0 and n >= X_HOOK_LIMIT:
             findings.append({"post": 1, "check": "hook_length",
                              "detail": f"{n} chars, must be under {X_HOOK_LIMIT} (rule 3)"})
         if len(tags) > 1:
@@ -172,13 +184,15 @@ def check_x_thread(text):
     if links and links[0][0] != len(posts):
         findings.append({"post": links[0][0], "check": "link_placement",
                          "detail": "link not in the last post (rule 5)"})
-    return {"check": "x", "posts": report, "findings": findings,
+    return {"check": "x", "mode": mode, "posts": report, "findings": findings,
             "summary": {"posts": len(posts), "findings": len(findings)}}
 
 
 def cmd_x(args):
     draft = open(args.draft, errors="ignore").read()
-    print(json.dumps(check_x_thread(draft) | {"draft": args.draft}, indent=1))
+    out = check_x_thread(draft, args.x_mode)
+    print(json.dumps(out | {"draft": args.draft}, indent=1))
+    return 4 if out["findings"] else 0
 
 
 def main():
@@ -194,8 +208,10 @@ def main():
     s.add_argument("--draft", required=True)
     x = sub.add_parser("x")
     x.add_argument("--draft", required=True)
+    x.add_argument("--x-mode", required=True, choices=X_MODES,
+                   help="standalone: one post, no hook rule; thread: posts split on lines of ---")
     a = p.parse_args()
-    {"quotes": cmd_quotes, "sources": cmd_sources, "x": cmd_x}[a.cmd](a)
+    return {"quotes": cmd_quotes, "sources": cmd_sources, "x": cmd_x}[a.cmd](a) or 0
 
 
 # ---------------------------------------------------------------------------
@@ -280,44 +296,45 @@ def selftest():
         ok_thread = os.path.join(td, "thread_ok.md")
         with open(ok_thread, "w") as fh:
             fh.write(good_thread)
-        out = run(["x", "--draft", ok_thread])
+        out = run(["x", "--x-mode", "thread", "--draft", ok_thread])
         ck("x: a 4-post thread with one last-post link and no hashtags reports zero findings",
            out["summary"]["posts"] == 4 and out["summary"]["findings"] == 0)
 
         long_post = os.path.join(td, "thread_long.md")
         with open(long_post, "w") as fh:
             fh.write(hook + "\n---\n" + "word " * 60)  # 300 chars > 280
-        out = run(["x", "--draft", long_post])
+        out = run(["x", "--x-mode", "thread", "--draft", long_post])
         ck("x: a post over 280 chars is flagged post_length",
            any(f["check"] == "post_length" and f["post"] == 2 for f in out["findings"]))
 
         long_hook = os.path.join(td, "thread_hook.md")
         with open(long_hook, "w") as fh:
             fh.write("Takeaway " * 25 + "\n---\nnext post")  # 225 chars, < 280 but >= 200
-        out = run(["x", "--draft", long_hook])
+        out = run(["x", "--x-mode", "thread", "--draft", long_hook])
         ck("x: a hook of 200+ chars is flagged hook_length even under the 280 cap",
            any(f["check"] == "hook_length" and f["post"] == 1 for f in out["findings"]))
 
         early_link = os.path.join(td, "thread_link.md")
         with open(early_link, "w") as fh:
             fh.write("Hook with the link up front: https://recap.example/room-12\n---\npost two")
-        out = run(["x", "--draft", early_link])
+        out = run(["x", "--x-mode", "thread", "--draft", early_link])
         ck("x: a link in a non-last post is flagged link_placement",
            any(f["check"] == "link_placement" and f["post"] == 1 for f in out["findings"]))
 
         two_links = os.path.join(td, "thread_2links.md")
         with open(two_links, "w") as fh:
             fh.write("Hook post\n---\nmiddle post https://a.example/one\n---\nlast post https://b.example/two")
-        out = run(["x", "--draft", two_links])
+        out = run(["x", "--x-mode", "thread", "--draft", two_links])
         ck("x: two links in one thread are flagged link_count",
            any(f["check"] == "link_count" for f in out["findings"]))
 
         tag_wall = os.path.join(td, "thread_tags.md")
         with open(tag_wall, "w") as fh:
             fh.write(hook + "\n---\npost two #AgenticAI #MLOps")
-        out = run(["x", "--draft", tag_wall])
+        out = run(["x", "--x-mode", "thread", "--draft", tag_wall])
         ck("x: two hashtags on one post are flagged hashtag_count",
            any(f["check"] == "hashtag_count" and f["post"] == 2 for f in out["findings"]))
+        round2_selftest(ck, td)
     finally:
         shutil.rmtree(td, ignore_errors=True)
 
@@ -326,6 +343,38 @@ def selftest():
         print(f"  {'✓' if ok else '✗'} {n}")
     print(f"selftest: {len(checks) - len(fails)}/{len(checks)} output-checks cases pass")
     return 0 if not fails else 1
+
+
+def round2_selftest(ck, td):
+    """Review X4 (2 Dec): standalone vs thread, and a nonzero exit on findings. Each case is caught on its own."""
+    import contextlib
+    import io
+    import os
+
+    def cli(text, mode):
+        p = os.path.join(td, f"r2-{mode}-{len(text)}.md")
+        open(p, "w").write(text)
+        old = sys.argv
+        sys.argv = ["output_checks.py", "x", "--draft", p, "--x-mode", mode]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                return main()
+        finally:
+            sys.argv = old
+
+    def case(name, fn):
+        try:
+            ck(name, fn())
+        except BaseException as e:  # noqa: BLE001  (an old API raising is a failing case, not a crash)
+            ck(f"{name} (raised {type(e).__name__}: {str(e)[:60]})", False)
+    s200, s280, s281 = "s" * 200, "s" * 280, "s" * 281
+    case("X4 x: a 200-char standalone post passes (exit 0, no hook finding)", lambda: cli(s200, "standalone") == 0)
+    case("X4 x: a 280-char standalone post passes", lambda: cli(s280, "standalone") == 0)
+    case("X4 x: a 281-char standalone post fails, exit 4", lambda: cli(s281, "standalone") == 4)
+    case("X4 x: a thread hook of 200 chars fails, exit 4", lambda: cli(s200 + "\n---\nnext post", "thread") == 4)
+    case("X4 x: an oversized later thread post fails, exit 4",
+         lambda: cli("short hook\n---\n" + s281, "thread") == 4)
+    case("X4 x: a valid thread exits 0", lambda: cli("short hook\n---\nsecond post\n---\nthird post", "thread") == 0)
 
 
 if __name__ == "__main__":
