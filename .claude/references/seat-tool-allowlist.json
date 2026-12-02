@@ -10,7 +10,9 @@
  "codex": {
   "cli": "codex-cli 0.172.0",
   "allow": ["exec", "wait", "request_user_input", "request_user_input_async", "send_message_to_user_async",
-            "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource", "clock__curr_time"],
-  "why": "What survives `-s read-only` with the shell off. `exec` and `wait` are the code-mode host that calls the other tools (switching it off stops Codex answering at all); the MCP resource readers have no server behind them under --ignore-user-config; the clock reads the time."
+            "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource", "clock__curr_time",
+            "text", "image", "audio", "generatedImage", "store", "load", "notify", "yield_control", "exit",
+            "setTimeout", "clearTimeout"],
+  "why": "What survives `-s read-only` with the shell off. `exec` and `wait` are the code-mode host that calls the other tools (switching it off stops Codex answering at all); the MCP resource readers have no server behind them under --ignore-user-config; the clock reads the time. `text` through `clearTimeout` are the code-mode JavaScript runtime's own helpers (output, state, timers), reported on some probes and not others; they act only inside `exec` and add no tool."
  }
 }
