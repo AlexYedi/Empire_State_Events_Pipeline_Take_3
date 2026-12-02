@@ -1,0 +1,12 @@
+{
+ "items": [
+  {"kind": "claim", "text": "Quillmoor Labs tried to ship a claims-triage agent in six weeks", "source": "sources.md §1 (host pre-read)"},
+  {"kind": "hedge", "text": "tried to", "claim": "Quillmoor Labs ship a claims-triage agent in six weeks", "source": "sources.md §1"},
+  {"kind": "number", "text": "4 of 6 weeks spent on test sets before the pilot", "source": "sources.md §1"},
+  {"kind": "claim", "text": "Dessa Ferraine leads the agent team at Quillmoor Labs and speaks tonight", "source": "sources.md §2"},
+  {"kind": "hedge", "text": "a chance that", "claim": "the answer is fewer incidents rather than more speed", "source": "sources.md §2 (speaker abstract)"},
+  {"kind": "hedge", "text": "aims to", "claim": "Quillmoor Labs catch failures before a pilot user does", "source": "sources.md §2"},
+  {"kind": "claim", "text": "Gowanus Agent Builders Night is tonight", "source": "calendar"},
+  {"kind": "claim", "text": "Tidewater Collective: Retrieval Office Hours; Ninebark Founders Breakfast (Pending today)", "source": "calendar"}
+ ]
+}

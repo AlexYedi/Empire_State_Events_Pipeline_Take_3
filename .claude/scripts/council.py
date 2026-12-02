@@ -28,7 +28,9 @@ adds the file manifest at the pinned origin/main SHA, and any seat may end a rep
 broker serves those files from git objects at the pinned SHA in that seat's next prompt. Every fetch is logged
 (path, status, sha256) in the transcript, with the real denial reason only in manifest.json; `verify` re-hashes
 each fetch block and re-derives each served file from git.
-All three run on subscriptions (Google AI Pro, ChatGPT, Claude); nothing here bills per token.
+Claude leads; Gemini and Codex advise. All three run on subscriptions (Claude $100, Google AI Pro and ChatGPT about
+$20 each); nothing here bills per token, but the smaller plans run out sooner. `run_claude` is also the Claude seat
+for `review.py rank` (a fresh `claude -p` context, no tools, no MCP servers, an empty folder outside the repo).
 """
 from __future__ import annotations
 import argparse, datetime as dt, hashlib, json, os, subprocess, sys, tempfile
@@ -48,9 +50,31 @@ REPLY = ("The other council members said, verbatim:\n\n{blocks}\n\nRespond to ea
 
 def frame(seat: str, seats: list[str]) -> str:
     others = " and ".join(PEERS[x] for x in seats if x != seat)
-    return (f"You are {PEERS[seat]}, in a council with {others}. Alex, the operator, reads every one of you "
-            "verbatim. Speak in your own voice, be concrete, and disagree where you disagree. Do not defer to the "
-            "others to be polite, and do not dismiss them to protect your own answer. " + sc.HOWTO)
+    lead = ("You lead: you drive the work, decide what to propose to Alex, and make every change."
+            if seat == "claude" else
+            "Claude (Anthropic) leads: it drives the work and makes every change. You advise, judge and challenge.")
+    return (f"You are {PEERS[seat]}, in a council with {others}. {lead} Alex, the operator, reads every one of you "
+            "verbatim and decides. Speak in your own voice, be concrete, and disagree where you disagree. Do not "
+            "defer to the others to be polite, and do not dismiss them to protect your own answer. " + sc.HOWTO)
+
+
+def run_claude(prompt: str, *, model: str, cwd: str, system: str | None = None, session: str | None = None,
+               timeout_s: int = 1200) -> dict:
+    """One `claude -p` turn with no tools and no MCP servers, from `cwd` (an empty folder outside any repo).
+    Returns the CLI's JSON (`result`, `session_id`, ...)."""
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config"]
+    if system:
+        cmd += ["--append-system-prompt", system]
+    if session:
+        cmd += ["--resume", session]
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout_s, stdin=subprocess.DEVNULL)
+    try:
+        d = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        raise SystemExit(f"claude -p returned no JSON (exit {p.returncode}): {p.stderr.strip()[:400]}")
+    if d.get("is_error"):
+        raise SystemExit(f"claude -p error: {json.dumps(d)[:400]}")
+    return d
 
 
 def now() -> str:
@@ -147,18 +171,8 @@ class Council:
         return d.get("response", ""), d
 
     def _claude(self, prompt: str):
-        cmd = ["claude", "-p", prompt, "--model", self.state["claude_model"], "--output-format", "json",
-               "--tools", "", "--strict-mcp-config", "--append-system-prompt", frame("claude", self.seats)]
-        if self.state.get("claude_session"):
-            cmd += ["--resume", self.state["claude_session"]]
-        p = subprocess.run(cmd, cwd=self.cwd("claude"), capture_output=True, text=True,
-                           timeout=1200)
-        try:
-            d = json.loads(p.stdout)
-        except json.JSONDecodeError:
-            raise SystemExit(f"claude -p returned no JSON (exit {p.returncode}): {p.stderr.strip()[:400]}")
-        if d.get("is_error"):
-            raise SystemExit(f"claude -p error: {json.dumps(d)[:400]}")
+        d = run_claude(prompt, model=self.state["claude_model"], cwd=self.cwd("claude"),
+                       system=frame("claude", self.seats), session=self.state.get("claude_session"))
         self.state["claude_session"] = d.get("session_id") or self.state.get("claude_session")
         return d.get("result", ""), d
 

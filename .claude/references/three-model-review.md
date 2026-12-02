@@ -16,6 +16,12 @@ reaches Alex.
 | **Codex** (ChatGPT) | **Verifier:** evidence, logic, numbers and denominators, dates, sequencing and procedural hazards, implementation | No |
 | **Gemini** (AI Pro) | **Cold reader:** framing, the strongest proof point, omissions and missing options, audience takeaway, operator experience | No |
 
+**Claude drives; the seats support** (Alex, 27 Nov). Claude is on a $100 plan; Gemini (Google AI Pro) and Codex
+(ChatGPT) are on plans of about $20 each. So Claude does the heavy work: research, gathering context into the
+prompt, every draft, disposing of every finding and making every change. Each seat gets one focused artifact per
+checkpoint and spends its plan on judgment. `review.py usage` shows what each seat spent per call; a seat whose plan
+has run out shows as `quota`, is named in the digest, and is not retried.
+
 Lenses swap on about 20% of runs (`lens_swap_rate`), so the run log can tell a seat's ability from its assignment.
 Assignments are revisited after about 20 runs; the seats stay either way.
 
@@ -54,6 +60,75 @@ back-and-forth).
    `--same-as <id>`; the digest shows it once, marked "both seats".
 7. **Stopping rule.** At most two review rounds per artifact. After the second, any remaining BLOCKER goes to Alex
    instead of a third round. Each revision invites finer findings; the loop is for quality, not for zero findings.
+
+## In the pipeline (YED-545)
+
+Gemini and Codex take part in every run of these steps; nobody has to ask for them. Every seat input goes through
+`seat_prep.py`, which only adds the `visibility: public` line and runs the gate (exit 0, or exit 2 with nothing
+written), and every review has a `--prelim` written first. Seats stay in empty folders: everything they see comes
+through the prompt and the broker.
+
+| Workflow step | What the seats do | Command · checkpoint |
+|---|---|---|
+| `/event-deep-research` triage plan | Review it in the background while Alex reads it | `run` · `research-triage` |
+| `/event-deep-research` Scan head | Review it; the digest is shown with the brief | `run` · `research-brief` |
+| `/event-deep-research` Deep Read | Review the stitched text; adopted findings re-render that section | `run` · `deep-read` |
+| Pre-event day posts, The Upcoming Week | The content loop: Claude drafts Take, Number, Question and the ledger; both seats edit; Claude integrates; the code check; all three rank | `edit` → `content_ledger.py check` → `rank` |
+| Other 3-variant posts (post-event included) | One call per seat for edits and a ranking of the drafts; no second round (loop spec §7) | `edit`, then `rank` on the drafts |
+| A PR | Review the branch as committed | `pr` · `pr-operator` / `pr-internal` |
+
+**Timing.** Nothing waits on Alex for a seat. Triage, Scan head and Deep Read reviews run while Alex reads; adopted
+fixes go in a re-run, a patch before the Notion write, or a re-render. In the content loop the Notion write waits for
+`rank`, so Alex sees three finals best first; a seat that times out or hits `quota` is named, and `rank` is then a
+two-judge result, labelled as such.
+
+**The content loop** (`three-model-content-loop.md`; `S` = the run's scratch folder):
+
+```
+# 1. Claude: three drafts and the ledger (claims, quotes, numbers, hedges, each with its source)
+python3 .claude/scripts/content_ledger.py extract --drafts $S/drafts.json                 # candidates to source
+python3 .claude/scripts/content_ledger.py extract --ledger $S/ledger.json --drafts $S/drafts.json   # valid? missed?
+# 2. both seats edit, in parallel, one call each
+python3 .claude/scripts/review.py edit $S/drafts.json --ledger $S/ledger.json --sources $S/sources.md --label <slug>
+# 3. Claude applies, adjusts or rejects every edit (a reason for each rejection), then the hard check
+python3 .claude/scripts/content_ledger.py check $S/drafts.json $S/finals.json $S/ledger.json --edits $S/applied.json
+# 4. three fresh judges rank the finals
+python3 .claude/scripts/review.py rank $S/finals.json --label <slug>
+```
+
+- `edit` sends both seats all three variants, the ledger, the source excerpts, and `content-style-guide.md` and
+  `content-anti-patterns.md` verbatim (the pinned origin/main blobs). Gemini edits for hooks, reader interest,
+  distinct angles and anti-patterns; Codex for structure, cuts, buried leads, and meaning and certainty. Each edit is
+  `{variant, span, replacement, category, reason, rule}`, plus `alt_first_line`, `fact_requests` and `flags`.
+  Nothing is filtered: an edit whose span is not an exact substring of its draft is kept in `edits.json` as a
+  diagnostic and never applied, and each valid edit carries its own ledger pre-check. The run folder
+  `.claude/.state/alt/edit-<id>/` holds the inputs, every exact prompt (`outbound/`), each reply verbatim with its
+  raw output and sha256 (`replies/`, `receipt.json`), `edits.json` and `edits.md`. `review.py verify` works on it.
+- `content_ledger.py check` is the hard stop: every ledger hedge stays attached to its claim (a claim cut whole
+  passes), no number, quoted string or capitalised word that is in neither the draft nor the ledger, and each final
+  plus the shared "Additional notable events today:" block is within 3,000 characters. Exit 0 pass, 4 fail.
+- `rank` gives each judge only the finals, under its own shuffled labels (`bundle`'s machinery), with no edit
+  history and no angle names. Claude's ballot is a fresh `claude -p --model fable` (no tools, no MCP servers, empty
+  folder). Ballots: `{ranking, first_reason, blocking_flag}`. Borda 2/1/0; a two-way tie is broken head to head by
+  the judges other than Claude (Claude never breaks a tie; if they split, it stays tied in fixed angle order); a
+  three-way tie is `no_consensus`, shown Take, Number, Question. `rank.json`, `rank.md` (blocking flags, a vote line
+  per variant, a disagreement note only when a variant got both a first and a last vote) and an empty `choice.json`
+  for Alex's pick (§8; nothing down-weights or drops a judge).
+
+**PR review.** Commit first, then `review.py pr --prelim $S/pr.prelim.md [--prior <run>]`. The artifact is the
+commit messages (trailers stripped, addresses redacted) and the changed files of `origin/main..HEAD`; the diff goes
+in through auto-context at the same pin (`git diff origin/main...HEAD`). The broker serves only origin/main blobs, so
+a request for a file changed on the branch is denied and logged as stale; its change is in the diff. Uncommitted
+changes stop the command, unless they are `--attach`ed with `--attach-working`. The selftest proves the file list
+and the diff both match `origin/main...HEAD` byte for byte.
+
+**Blind labels.** `review.py bundle V1.txt V2.txt ... --out ART.md` puts each text under shuffled neutral labels,
+strips model headers, gates the result, and writes the label map beside it, never inside it.
+
+**Gemini's web search** is kept and visible (Alex, 1 Dec). `run_agy` reads agy's stream-json, so every tool call and
+every search query lands in raw.json, the receipt and the digest. Prompts tell the seats to search only to check a
+specific claim they doubt, marked "checked by web search". `review.py canary` checks that Codex cannot reach the
+network and that Gemini's searches are recorded with no other way out.
 
 ## Rules for Claude
 
@@ -146,11 +221,14 @@ Real defects the seats caught that Claude and both earlier councils missed:
 
 ## Files
 
-- `.claude/scripts/review.py`: run, dispose, digest, status, canary
+- `.claude/scripts/review.py`: run, dispose, digest, status, verify, canary, pr, bundle, usage, edit, rank
+- `.claude/scripts/content_ledger.py`: the content-loop ledger (`extract`) and the hard check (`check`)
+- `.claude/scripts/seat_prep.py`: the seat copy of a pipeline file (adds `visibility: public`, runs the gate)
 - `.claude/scripts/council.py`: free-form, verbatim multi-round councils
 - `.claude/scripts/second_opinion.py`: the gate and the seat runners
 - `.claude/scripts/seat_context.py`: pin, auto-context, attachments, the REQUEST broker (selftests run from
   `second_opinion.py --selftest`)
 - `.claude/references/review-routing.json`: checkpoints, lenses, swap rate, hold rule
-- Runs: `.claude/.state/alt/review-<id>/` (artifact, prelim, replies verbatim, receipt.json, digest.md);
-  run log `.claude/.state/alt/review-log.jsonl`
+- Runs: `.claude/.state/alt/review-<id>/` (artifact, prelim, replies verbatim, receipt.json, digest.md),
+  `edit-<id>/` (edits.json, edits.md), `rank-<id>/` (rank.json, rank.md, choice.json); run log
+  `.claude/.state/alt/review-log.jsonl`
