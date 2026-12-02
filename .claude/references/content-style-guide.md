@@ -33,8 +33,23 @@ Models learn a voice from examples faster than from rules, so these slots matter
 4. `TODO(alex-rated, post-28-Sep only)`: a before-and-after pair from a review comment (the draft line, his edit, why).
 5. `TODO(alex-rated, post-28-Sep only)`: a line only Alex would write, from his dictation.
 
+## Variants and prior-post callbacks
+
+Every post ships 3 variants, one per reader (`FMT-01` to `FMT-04`); connection notes stay at 2 (`outreach-templates.md`). Ship all of them to Notion and never pre-select.
+
+**Back-catalog (YED-208).** Callbacks to Alex's own prior posts show a thesis evolving, framed as evolution ("first surfaced at [event]; here's what changed"), never "see my last post". No confirmed match, no callback (`FMT-18`). The back-catalog is the Content Drafts `Themes` property: tag every post draft with 1–3 themes when it is written. The list is fixed; adding a theme is a schema change, so update `notion-schema.md` in the same PR:
+`agents-agentic-stack` · `mcp` · `gtm-engineering` · `ai-slop-evals` · `ai-productivity` · `devtools-ai-infra` · `data-databases` · `voice-ai` · `ai-search` · `eng-leadership` · `founders-demos` · `signal-vs-intent` · `security-governance` · `frontier-models`. The Upcoming Week roundups stay untagged.
+
+**Pull before drafting:** one `notion-query-data-sources` SQL call on `collection://6c24c9f5-66c9-4eed-a61d-3f9b87c3f775`:
+`SELECT "Title", "Published URL", date(createdTime) FROM <ds> WHERE "Content Status"='published' AND "Published URL" IS NOT NULL AND ("Themes" LIKE '%"<theme>"%' OR …) ORDER BY createdTime DESC`
+Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read what it argued. Never cite a post you haven't confirmed exists.
+
+## LinkedIn Character Budget
+
+The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
+
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ 0f5737bdd2cf)
+## Rule reference (generated from `style/registry.yaml` @ e23ef9d011d1)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -234,7 +249,7 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
 
 ### Tier 5: Voice
 - **VOX-01** (tier 5, edit): The first line is a pattern break (a number with its baseline, a quote, a confession, a joke, a scene) that could not open any other post.
-  Pass: "4 of 6 weeks went to test sets. The agent took two."
+  Pass: "Their lead engineer spent 4 of 6 weeks on test sets. The agent took two."
   Fail: "Tonight in NYC AI...", "Excited to...", "I wrote...", "Datadog just launched..."
   Scope: linkedin, x · advise · enforced by editor · source: Opener rule, voice v2
 - **VOX-02** (tier 5, edit): The hook and the reason to expand land in roughly the first 140 characters, the mobile fold (a third-party estimate, so treat it as guidance).

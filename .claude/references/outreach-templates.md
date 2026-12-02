@@ -185,7 +185,7 @@ BRIDGE   - Connect their work or point of view to one specific insight from the 
            not a third-party statistic.
 QUESTION - One question at the intersection of them, their role or company, and the event topic. Good enough to
            use as a prepared question at the event if the DM goes nowhere.
-CLOSE    - Light. Door-opening, not door-forcing: "Looking forward to the talk" or "Happy to connect if you're open to it."
+CLOSE    - Light. Door-opening, not door-forcing: "Good to meet you at <event>" or "Would like to compare notes when you have a minute."
 ```
 
 - **Length:** 4–6 sentences.

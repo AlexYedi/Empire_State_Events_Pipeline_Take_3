@@ -539,7 +539,7 @@ Evergreen, one-per-presenter teardown posts built from the `post_event_brief` + 
    one message; text + web only, working files under gitignored `.claude/.state/deep-dives/<event-slug>/`.
 4. **Collect**, re-invoke any thin return alone, run the one-call loop on each speaker's variants
    (Step 4.2, last paragraph: `review.py edit --with-rank`, then `ready` exit 0), then **write to Notion inline** (CLAUDE.md invariant 5): one
-   Content Draft per speaker, `needs_review`, 3 hook variants, plain paragraphs. Nothing lands in a tracked path.
+   Content Draft per speaker, `needs_review`, 3 reader variants (A, B, C; FMT-01 to FMT-04), plain paragraphs. Nothing lands in a tracked path.
 5. **Failure:** no `post_event_brief` → stop and say so; no transcript → paraphrase-only, flagged; a Notion
    write fails → return that draft in chat.
 

@@ -67,7 +67,7 @@ The readers differ mainly in technical awareness. Every post still has to work f
 
 Speakers and hosts stay a secondary audience: cover their world accurately and with context.
 
-**Cross-cutting overlay — the business executive (ultimate buyer).** Not a row; a role/seniority dimension that can sit inside *any* segment above. Often a layperson scrambling to make sense of AI. Serving them at the edge of the current conversation builds source-authority now, which refines into company / segment / product specificity once employed.
+**Cross-cutting overlay — the business executive (ultimate buyer).** When they are deciding what to buy, they are reader #2 and variant A serves them; when they are an AI layperson, variant C does. Otherwise a role/seniority dimension that can sit inside *any* segment above. Often a layperson scrambling to make sense of AI. Serving them at the edge of the current conversation builds source-authority now, which refines into company / segment / product specificity once employed.
 
 **And: I am in this table.** I personally fit several of these rows. That's the authenticity engine — I'm writing to people I understand because I'm one of them.
 
