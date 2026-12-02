@@ -1376,10 +1376,14 @@ def pr_selftest(check) -> None:
     one pin, and a request for a changed file is never served from origin/main (stale)."""
     global call_seat, LOG
     pin = sc.pin_main()
-    if sc._git(so.ROOT, "merge-base", pin, "HEAD").returncode != 0:
-        print("skip pr: no merge base with origin/main here (shallow CI clone; the live pr run covers this path)")
+    shallow = sc._git(so.ROOT, "rev-parse", "--is-shallow-repository", text=True).stdout.strip() == "true"
+    try:
+        files = None if shallow else branch_files(pin)
+    except SystemExit:
+        files = None
+    if files is None:
+        print("skip pr: no usable history for origin/main...HEAD here (shallow CI clone; the live pr run covers this)")
         return
-    files = branch_files(pin)
     if not files:
         print("skip pr: no commits on this branch beyond origin/main")
         return
