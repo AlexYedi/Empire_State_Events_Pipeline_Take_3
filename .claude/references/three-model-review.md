@@ -76,6 +76,40 @@ back-and-forth).
 - Job search: seats see rubrics, fresh fictional cases, or public material Alex has cleared item by item, because
   the choice of company can itself reveal a target. Everything else is labelled `unchecked externally`.
 
+## Seat context without the disk (YED-534)
+
+Decided by the three-model council of 1 Dec, then hardened after a safeguards review: seats never get the
+filesystem. They stay in an empty folder with the same sandbox and disables (a probe on 1 Dec found that, with the
+disables on, Codex has no text-file reader at all, so an on-disk snapshot would have meant loosening it). Everything
+a seat sees is put into its prompt by the orchestrator (`.claude/scripts/seat_context.py`), and the assembled prompt
+is gated again, because two clean pieces can match together.
+
+| Context | Where | Rule |
+|---|---|---|
+| **Pin** | every `review.py run`, `council.py start`, `second_opinion.py ask --attach` | `git fetch`, then the SHA of `refs/remotes/origin/main`, recorded in the receipt / manifest / meta. Git runs with replace refs off and inherited `GIT_DIR`-style variables cleared |
+| **Auto-context** | default on `review.py run` (`--no-repo-context` to skip); `council.py start --repo-context` | the file manifest at the pin; for reviews also the diff of **unpushed local commits** (`git diff --no-ext-diff --no-textconv --no-color <pin>...HEAD`), computed by the script. Each manifest entry and each diff file is gated alone; one that fails is withheld, the seat is told (`WITHHELD by privacy gate: N manifest entries, M diff files (paths)`), and the record keeps the rule number, never the matched text |
+| **`--attach PATH`** | all three scripts | git-tracked, not ignored, realpath inside the repo. The bytes sent are the pinned blob, tagged `repo:<path>@<sha256>`. A working copy that differs from the pin is refused, unless `--attach-working` is given and the file's own first line is `visibility: public` (tagged `claude-authored`) |
+| **REQUEST broker** | `council.py` (a strict trailing block of `REQUEST: <path>` lines); `review.py` (the `requests` field) | POSIX relative paths only; `git ls-tree` must show a 100644/100755 blob; bytes from `git cat-file blob` at the pin; the whole file gated. 5 per turn, 50 KB per file, 200 KB per turn, 2 fetch rounds. The seat sees one uniform `REQUEST_DENIED: not served`; the real reason goes only in the local record |
+
+Every attachment and served file is wrapped in nonce delimiters marked as untrusted data. A `REQUEST:` path that
+also appears as a REQUEST line in the seat's own prompt (quoted from a peer or a served file), compared after
+normalization, never triggers a fetch.
+
+**Verification is not self-attesting.** Every exact prompt sent to Gemini or Codex is kept in the run folder
+(`outbound/`) with its sha256. `council.py verify RUN` and `review.py verify RUN`:
+- rebuild every served block from git at the pin and compare it byte for byte;
+- check that the records, the files on disk and (for councils) `manifest.json` and the transcript's REQUEST lines
+  all agree;
+- re-hash and re-gate every outbound prompt;
+- confirm each served block reached the seat's next prompt.
+
+The selftests prove that a rewritten body with its hash updated, a served request relabelled as denied, and a
+deleted fetch record all fail verify.
+
+Known limits: the gate refuses any file that names a private file, which today includes `CLAUDE.md` and
+`AGENTS.md`, so seats cannot be served those. URL fetch, web search and a secret-pattern scanner are deliberately
+absent; each needs its own design (SSRF and exfiltration guards; gate rules are Alex's call).
+
 ## Still open for Alex (council of 27 Nov)
 
 1. **Lone-seat BLOCKER hold.** Claude and Codex: an unresolved or rebutted judgment BLOCKER on outward-facing work
@@ -113,6 +147,8 @@ Real defects the seats caught that Claude and both earlier councils missed:
 - `.claude/scripts/review.py`: run, dispose, digest, status, canary
 - `.claude/scripts/council.py`: free-form, verbatim multi-round councils
 - `.claude/scripts/second_opinion.py`: the gate and the seat runners
+- `.claude/scripts/seat_context.py`: pin, auto-context, attachments, the REQUEST broker (selftests run from
+  `second_opinion.py --selftest`)
 - `.claude/references/review-routing.json`: checkpoints, lenses, swap rate, hold rule
 - Runs: `.claude/.state/alt/review-<id>/` (artifact, prelim, replies verbatim, receipt.json, digest.md);
   run log `.claude/.state/alt/review-log.jsonl`
