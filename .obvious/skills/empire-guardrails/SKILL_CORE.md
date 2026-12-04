@@ -1,5 +1,5 @@
 Invariants for every task in this repo (from CLAUDE.md §4). They must never be violated:
-- NEVER commit .env*, me-model.md, target-companies.md, inbox lists, or off-the-record material. NEVER rewrite git history.
+- NEVER commit .env*, me-model.md, target-companies.md, or inbox lists. NEVER rewrite git history.
 - NEVER write to Supabase, Notion, HubSpot or Linear from the sandbox. Tests use offline fixtures only.
 - Graph writes MUST go through .claude/scripts/spine_client.py. NEVER add another REST writer (`spine_client.py --check-writers` must pass).
 - NEVER edit guard logic in spine_client.py, inbox_boundary.py or lint_agent_tools.py, or anything in .claude/hooks/ or .claude/settings*.json. Adding selftest cases is allowed.

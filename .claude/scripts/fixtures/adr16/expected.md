@@ -21,7 +21,7 @@ The pass/fail line is the one that counts: exactly one fail, coded `EMAIL-SIGNAL
 ```bash
 claude -p --agent output-evaluator --permission-mode dontAsk --strict-mcp-config --no-session-persistence \
   --allowedTools Read Grep Glob -- \
-  "Mode: source. Draft: .claude/scripts/fixtures/adr16/draft.md. Evidence set: .claude/scripts/fixtures/adr16/brief.md. output_checks.py JSON: .claude/scripts/fixtures/adr16/sources.json. No off_the_record flags were passed. Return your handback."
+  "Mode: source. Draft: .claude/scripts/fixtures/adr16/draft.md. Evidence set: .claude/scripts/fixtures/adr16/brief.md. output_checks.py JSON: .claude/scripts/fixtures/adr16/sources.json. Return your handback."
 ```
 
 Proven when the handback reads `FAIL 1`, the one fail is the $12M line coded `EMAIL-SIGNAL` with the reason

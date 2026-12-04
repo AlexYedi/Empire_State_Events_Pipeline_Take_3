@@ -29,7 +29,7 @@ Do it with `memory_inbox.py promote <file> --index-line "<the note's own index l
 
 **DOCS LANE: also draft a docs PR if, on top of rules 1–6:**
 - **It's about the system, not about Alex:** machine layout, pipeline behaviour, tool gotchas. Never preferences, the job search, people, GKY or me-model content.
-- **It passes a stricter public-safety read:** no people's names, no companies from private lists, nothing marked private or off the record. The repos are public (invariant 4).
+- **It passes a stricter public-safety read:** no people's names, no companies from private lists, nothing marked private. The repos are public (invariant 4).
 - **It has an obvious home:** a line or short section in an existing file (`mini-runner.md`, `platform-constraints.md`, a skill reference). Never a new document.
 
 Open it as a **draft** PR (`gh pr create --draft`) from a worktree cut from `origin/main`, never from the main checkout. The factory gate can't auto-merge a draft, so Alex publishes it by marking it ready and merging. If a note fails a docs rule, promote it to memory only, and say why in the summary.

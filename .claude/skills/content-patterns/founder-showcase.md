@@ -119,8 +119,8 @@ name.
 
 - **Funding disclosed on stage is on the record** (YED-389, 2026-11-21). A
   just-closed round a founder announces from the stage can be used, even if they
-  add "this stays in the room": a showcase is a public room. Only the Notion
-  "Off the record" checkbox on the Event or Content Draft keeps material out.
+  add "this stays in the room": a showcase is a public room. Nothing is off
+  the record (CLAUDE.md invariant 4).
   Attribute it to the room ("announced on stage at <event>"), never as already
   publicly reported unless a source says so, and keep the founder's hedges.
 - **Name verification before tagging.** Per `feedback_name_people_and_thank_speakers`:
