@@ -402,7 +402,15 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
             reqs = [p for p in reqs if p not in no_serve]
             if not reqs:
                 continue
-            served, recs = sc.serve(reqs, so.ROOT, pin)
+            tb = None
+            if SEAT_PROMPT_MAX.get(s):                     # F7b: requested files first, then the repo context
+                prev0 = json.dumps({"findings": final[s]["findings"], "checked": final[s]["checked"]},
+                                   ensure_ascii=False, indent=1)
+                bare = len(PROMPT.format(peer=PEERS[s], role=roles[s], lens=lenses[s], checkpoint=checkpoint,
+                                         stage=STAGES["fetch"], artifact=body, context=att_text,
+                                         extra=known + FETCH.format(served="", previous=prev0)).encode())
+                tb = SEAT_PROMPT_MAX[s] - bare - 2048     # fence overhead per served file
+            served, recs = sc.serve(reqs, so.ROOT, pin, turn_budget=tb)
             spath = os.path.join(rd, "replies", f"{s}-fetch{k}-served.md")
             open(spath, "w", encoding="utf-8").write(served)
             receipt["fetches"].append({"seat": s, "round": k, "served_file": os.path.relpath(spath, rd),

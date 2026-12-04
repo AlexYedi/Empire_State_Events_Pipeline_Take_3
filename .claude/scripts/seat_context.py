@@ -184,10 +184,12 @@ def rebuild(recs: list[dict], repo: str, pin: str) -> str:
     return render(recs, texts, pin)
 
 
-def serve(paths: list[str], repo: str, pin: str, *, gate_fn=None, cap_reached: bool = False) -> tuple[str, list[dict]]:
-    """Returns (text for the seat's next prompt, one record per request with the real reason, for the run record)."""
+def serve(paths: list[str], repo: str, pin: str, *, gate_fn=None, cap_reached: bool = False,
+          turn_budget: int | None = None) -> tuple[str, list[dict]]:
+    """Returns (text for the seat's next prompt, one record per request with the real reason, for the run record).
+    `turn_budget` (bytes): a seat whose CLI cuts long prompts gets at most this much served this turn (F7b)."""
     gate_fn = gate_fn or so.gate
-    budget, recs, texts = MAX_TURN, [], {}
+    budget, recs, texts = MAX_TURN if turn_budget is None else max(0, min(MAX_TURN, turn_budget)), [], {}
     for i, raw in enumerate(paths):
         rec = {"path": _printable(raw), "status": "denied", "reason": None, "sha256": None, "bytes": None,
                "nonce": None}
@@ -494,6 +496,10 @@ def selftest() -> bool:
               and "turn budget" in r6[4]["reason"])
         check("caps: 6th request over the 5-per-turn cap", "over 5" in r6[5]["reason"])
         check("caps: 50 KB per file", "over 51200" in outs["big.md"][1]["reason"])
+        _, rb = serve(["docs/a.md"], repo, pin, gate_fn=gate_fn, turn_budget=5)
+        _, rb2 = serve(["docs/a.md"], repo, pin, gate_fn=gate_fn, turn_budget=10_000_000)
+        check("F7b caps: a capped seat's turn budget denies a file that would not fit; it never raises the 200 KB cap",
+              rb[0]["status"] == "denied" and "turn budget" in rb[0]["reason"] and rb2[0]["status"] == "served")
         _, rc = serve(["docs/a.md"], repo, pin, gate_fn=gate_fn, cap_reached=True)
         check("caps: fetch-round cap denies", rc[0]["status"] == "denied" and "fetch-round" in rc[0]["reason"])
 
