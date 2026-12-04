@@ -73,8 +73,7 @@ through the prompt and the broker.
 | `/event-deep-research` triage plan | Review it in the background while Alex reads it | `run` · `research-triage` |
 | `/event-deep-research` Scan head | Review it; the digest is shown with the brief | `run` · `research-brief` |
 | `/event-deep-research` Deep Read | Review the stitched text; adopted findings re-render that section | `run` · `deep-read` |
-| Pre-event day posts, The Upcoming Week, post-event posts | The full content loop: Claude drafts variants A, B and C (one per reader) and the ledger; both seats edit; Claude integrates; the code check; all three rank the finals | `edit` → `content_ledger.py check` → `rank --edit` → `flags` → `ready` |
-| Speaker deep-dives and other secondary 3-variant posts | The one-call path: each seat's one call returns its edits plus a provisional ranking of the drafts; Claude's ballot is a fresh `claude -p`; Claude integrates; no separate rank (loop spec §7) | `edit --with-rank` → `content_ledger.py check` → `flags` → `ready` on the edit run |
+| Pre-event day posts, The Upcoming Week, post-event posts, speaker deep-dives and other secondary 3-variant posts | The full content loop: Claude drafts variants A, B and C (one per reader) and the ledger; both seats edit; Claude integrates; the code check; all three rank the finals | `edit` → `content_ledger.py check` → `rank --edit` → `flags` → `ready` |
 | A PR | Review the branch as committed | `pr` · `pr-operator` / `pr-internal` |
 
 **Timing.** Nothing waits on Alex for a seat. Triage, Scan head and Deep Read reviews run while Alex reads; adopted
@@ -102,16 +101,8 @@ python3 .claude/scripts/review.py rank $S/finals.json --edit <edit run> --carry 
 # 6. the gate before the Notion write: exit 0 or nothing is written
 python3 .claude/scripts/review.py ready <rank run> --finals $S/finals.json
 # 7. post-event: the first comment (PLAT-03)
-python3 .claude/scripts/content_ledger.py comment --text $S/comment.txt --scheduled yes|no [--verified-callback "..."]
-```
-
-The one-call path (speaker deep-dives, other secondary posts):
-
-```
-python3 .claude/scripts/review.py edit $S/drafts.json --ledger $S/ledger.json --sources $S/sources.md \
-    --format <f> --channel <c> --with-rank --label <slug>
-# Claude integrates, runs content_ledger check, disposes of every flag in <edit run>/flags.json, then:
-python3 .claude/scripts/review.py ready <edit run> --finals $S/finals.json
+python3 .claude/scripts/content_ledger.py comment --text $S/comment.txt --scheduled yes|no \
+    --verified-link <url> (3 to 5) [--hub <url>] [--verified-callback "..."]
 ```
 
 - `edit --format <f> --channel <c>` sends both seats the compiled editor pack for that format and channel
@@ -148,7 +139,7 @@ python3 .claude/scripts/review.py ready <edit run> --finals $S/finals.json
   failing check exits 4 and spends nothing. `ready` binds the check, the edit run and the ballots to the same
   finals (loop spec §4); `--carry <rank run>` after a correction keeps a disposition only where its flag's span
   survives.
-- `edit --with-rank` (the one-call path): the edit schema gains a `ballot`; Gemini and Codex rank the drafts by
+- `edit --with-rank` (the one-call path, retired from the pipeline 4 Dec 2026 by Alex's D7: secondary posts run the full loop; the flag stays until the F12 removal pass): the edit schema gains a `ballot`; Gemini and Codex rank the drafts by
   their keys in the same call, Claude's ballot is a fresh `claude -p` on blind labels, and the edit run gets
   `rank.json`, `rank.md`, `choice.json` and `flags.json`. Three seat calls in total, against five for the full loop.
 

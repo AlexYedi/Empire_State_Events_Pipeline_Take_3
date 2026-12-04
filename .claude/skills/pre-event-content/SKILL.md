@@ -198,7 +198,7 @@ Every variant carries the same `Additional notable events today:` tail. Present 
 - **Day shape:** the Going event is the main post, and the Pending events sit under `Additional notable events today:`
 - **3 variants by reader:** A hiring managers and buyers, B sales and technical leaders, C the general reader; same evidence
 - One thesis with enough support to deliver the research; every metric carries its do-nothing baseline; sources stay in the Notion draft
-- **First comment (≤1,250 chars): the Hub long-read link plus a verified callback to a prior post.** The full 3–5 Learn-More set lives on the Hub. No second Sources comment. Scheduled posts ship with no comment (Alex, 2026-12-02)
+- **First comment (≤1,250 chars): 3–5 verified Learn-More resources, each with a few words on why to click, plus the Hub long-read link once the page exists and a verified callback to a prior post when one fits** (PLAT-03; Alex, 2026-12-02, amended 2026-12-04). No second Sources comment. Scheduled posts ship with no comment
 - One clear insight or question that passes the expert-pause test
 - No words/patterns from the anti-patterns file
 - 2-5 relevant hashtags

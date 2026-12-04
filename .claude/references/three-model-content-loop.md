@@ -83,8 +83,7 @@ Ballots and Borda arithmetic stay out of the page.
 
 | Format | Loop |
 |---|---|
-| Pre-event day posts, The Upcoming Week, post-event posts | the full loop: draft → edit → integrate and check → rank (two calls per Gemini and Codex seat, one fresh Claude ballot; `review.py edit`, then `rank --edit`) |
-| Speaker deep-dives and other secondary 3-variant posts | one call per seat: edits plus a provisional rank of the drafts (`review.py edit --with-rank`; Claude's ballot is a fresh `claude -p`); Claude integrates; no separate rank. `ready` works on the edit run: the check, the edit run and the flags bind to the finals, and the rank stays provisional because it judged the drafts |
+| Pre-event day posts, The Upcoming Week, post-event posts, speaker deep-dives and other secondary 3-variant posts | the full loop: draft → edit → integrate and check → rank (two calls per Gemini and Codex seat, one fresh Claude ballot; `review.py edit`, then `rank --edit`) |
 | Connection notes (2 variants, 200 characters) | code checks, plus one batched seat call per day: "which of these read as templated?" |
 | Carousel briefs | built after ranking, from #1, and inherit the ledger. No separate pass |
 | Prepared questions | Claude only |
@@ -118,7 +117,8 @@ CLAUDE.md §6 changes in PR #454 (stacked after YED-546): "Pre-event day posts s
 All of these now live as rules in `style/registry.yaml` (YED-546), so the editor pack carries them; the list stays here as the record of what was decided:
 - Readers: hiring managers first, then potential future buyers, then sales and technical leaders in AI. They differ mainly in technical awareness. Every post still has to work for a general reader.
 - Variants: A for hiring managers and buyers, B for sales and technical leaders, C for the general reader (§1).
-- One first comment: the Hub link plus a callback to a prior post. The full 3–5 Learn-More set lives on the Hub. No second "Sources" comment. Scheduled posts ship with no comment.
+- One first comment: the Hub link plus a callback to a prior post. No second "Sources" comment. Scheduled posts ship with no comment. **Amended 4 Dec (D6):** the comment carries 3 to 5 verified Learn-More resources, each with a few words on why to click, plus the Hub link once the page exists and a callback when one fits (PLAT-03).
+- **4 Dec (D7):** speaker deep-dives and other secondary posts run the full loop with a separate rank of the finals, not the one-call provisional rank.
 - Livestream talks: no room framing and no connection notes. The receipt is a detail only a close viewer would catch (a slide, an exact quote with its timestamp, a chat question).
 - Confidential or unannounced slides, and hallway conversations: never reproduced exactly (no slide image, no verbatim hallway quote, no name). The information can inform analysis or be cited in paraphrase.
 - Never state which events Alex will attend, except in the pre-event post for an event he is going to.
