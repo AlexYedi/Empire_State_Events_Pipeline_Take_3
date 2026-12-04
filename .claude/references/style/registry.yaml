@@ -8,6 +8,12 @@
 # IDs are stable and never reused. To change a rule, edit its text in place and update `source`. To remove one,
 # set status: "retired" and superseded_by. Precedence lives in `tier`, never in the ID.
 #
+# Fields (what code does with them; G7, 4 Dec): `force` block = for tier 1-2 only, a break is a blocking flag that
+# holds `ready` until disposed; tier 3-6 "block" is guidance to editors and gates nothing. advise = a suggestion.
+# `action` edit = editors may change the span; flag = report, don't rewrite; ask = leave a [... NEEDED] marker for
+# Alex; rank_only = judges weigh it, editors never act on it. `enforced_by` script = a code check (content_ledger,
+# output_checks) enforces it; editor/ranker = a model reading the pack; alex = only Alex can satisfy it.
+#
 # Tiers (top wins): 1 fidelity and consent, 2 platform limits and variant count, 3 Alex's direction for this post
 # (no rules; it overrides tiers 4-6), 4 format, 5 voice, 6 taste (rank only; never a reason to edit).
 # Scope tags: channels [linkedin, x, hub, comment, carousel, connection-note] and formats [day-post, pre-event,
@@ -279,7 +285,7 @@ rules:
     action: "edit"
     enforced_by: "script"
     rule: "One first comment only, at most 1,250 characters: the Hub link plus a verified callback to a prior post; sources stay in the Notion draft and never go in the post body."
-    exception: "Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post."
+    exception: "Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post. A callback is text only (no second link); the Published URL only confirms the prior post exists."
     pass: "Full write-up and resources: <Hub link>. First surfaced at Room #9; here's what changed."
     fail: "A second \"Sources\" comment, or a sources block at the end of the post."
     source: "Alex, one-comment ruling; 2 Dec 2026 (Hub holds the Learn-More set)"
@@ -300,7 +306,7 @@ rules:
 
   - id: "PLAT-05"
     tier: 2
-    scope: [linkedin, connection-note]
+    scope: [linkedin, x, connection-note]
     force: "block"
     action: "flag"
     enforced_by: "script"
@@ -327,7 +333,7 @@ rules:
   # ---------------- Tier 4: format ----------------
   - id: "FMT-01"
     tier: 4
-    scope: [linkedin]
+    scope: [linkedin, x]
     force: "block"
     action: "edit"
     enforced_by: "editor"
@@ -340,7 +346,7 @@ rules:
 
   - id: "FMT-02"
     tier: 4
-    scope: [linkedin]
+    scope: [linkedin, x]
     force: "block"
     action: "edit"
     enforced_by: "editor"
@@ -353,7 +359,7 @@ rules:
 
   - id: "FMT-03"
     tier: 4
-    scope: [linkedin]
+    scope: [linkedin, x]
     force: "block"
     action: "edit"
     enforced_by: "editor"
@@ -366,7 +372,7 @@ rules:
 
   - id: "FMT-04"
     tier: 4
-    scope: [linkedin]
+    scope: [linkedin, x]
     force: "block"
     action: "flag"
     enforced_by: "editor"
@@ -379,7 +385,7 @@ rules:
 
   - id: "FMT-05"
     tier: 4
-    scope: [day-post, pre-event, post-event, livestream, multi-talk, past-present]
+    scope: [linkedin, hub, day-post, pre-event, post-event, livestream, multi-talk, past-present]
     force: "block"
     action: "edit"
     enforced_by: "editor"
@@ -431,7 +437,7 @@ rules:
 
   - id: "FMT-09"
     tier: 4
-    scope: [post-event, multi-talk]
+    scope: [linkedin, hub, post-event, multi-talk]
     force: "block"
     action: "edit"
     enforced_by: "editor"
@@ -444,7 +450,7 @@ rules:
 
   - id: "FMT-10"
     tier: 4
-    scope: [post-event, multi-talk]
+    scope: [linkedin, hub, post-event, multi-talk]
     force: "block"
     action: "flag"
     enforced_by: "editor"

@@ -200,7 +200,17 @@ def _rule_block(r: dict, examples: bool = True) -> str:
     return "\n".join(L)
 
 
-def editor_pack(reg: dict, sha: str, fmt=None, channel=None) -> str:
+def filled_exemplars(guide: str) -> list[str]:
+    """The numbered items under `## Exemplars` in content-style-guide.md that Alex has filled in (TODO slots are
+    skipped). Examples teach a voice faster than rules, so the editors must actually see them (G6, 4 Dec)."""
+    m = re.search(r"^## Exemplars\n(.*?)(?=^## |^<!-- GENERATED:BEGIN|\Z)", guide, re.S | re.M)
+    if not m:
+        return []
+    items = re.split(r"(?m)^\d+\.\s+", m.group(1))[1:]
+    return [i.strip() for i in items if i.strip() and not i.strip().startswith("`TODO")]
+
+
+def editor_pack(reg: dict, sha: str, fmt=None, channel=None, guide: str | None = None) -> str:
     L = [_stamp(sha, "EDITOR PACK", fmt, channel), f"# Editor pack · registry {sha}", "",
          "Cite rule IDs from this pack only. Precedence (top wins):"]
     L += [f"- {p}" for p in reg["precedence"]]
@@ -210,6 +220,12 @@ def editor_pack(reg: dict, sha: str, fmt=None, channel=None) -> str:
         if rs:
             L += ["", f"## Tier {t}: {TIER_NAME[t]}"] + [_rule_block(r) for r in rs]
     L += ["", "## LLM tells (VOX-13)"] + [f"- {x}" for x in reg["llm_tells"]]
+    if guide is None:
+        guide = open(GUIDE, encoding="utf-8").read() if os.path.exists(GUIDE) else ""
+    ex = filled_exemplars(guide)
+    if ex:
+        L += ["", "## Exemplars (Alex-approved posts; match this voice, never copy their facts)"]
+        L += [f"{n}. {e}" for n, e in enumerate(ex, 1)]
     return "\n".join(L) + "\n"
 
 
@@ -421,6 +437,14 @@ rules:
           and "FMT-06" not in editor_pack(real, sha, "post-event", "linkedin"))
     except (RegistryError, OSError) as e:
         c(f"real registry: {e}", False)
+    g = ("## Exemplars\n\nIntro.\n\n1. `TODO(alex-rated)`: slot.\n2. A real post: \"Four rooms later...\" Why: receipts.\n"
+         "\n<!-- GENERATED:BEGIN x -->\n## Rule reference\n1. not an exemplar\n")
+    c("G6: filled exemplars are extracted; TODO slots and the generated section are not",
+      filled_exemplars(g) == ['A real post: "Four rooms later..." Why: receipts.'])
+    reg_ = parse(good) if "parse" in globals() else None
+    if reg_ is not None:
+        c("G6: the editor pack carries filled exemplars", "Four rooms later" in editor_pack(reg_, "s", guide=g))
+        c("G6: no filled exemplar, no exemplar section", "## Exemplars" not in editor_pack(reg_, "s", guide="## Exemplars\n1. `TODO`\n"))
     print("selftest", "PASS" if ok else "FAIL")
     return ok
 
