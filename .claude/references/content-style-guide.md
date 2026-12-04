@@ -49,7 +49,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ be5006d49178)
+## Rule reference (generated from `style/registry.yaml` @ d350b7773b9d)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -139,7 +139,7 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Fail: Cutting the receipt to save 80 characters while the preamble stays.
   Scope: linkedin · advise · enforced by editor · source: Character budget rule, 10 Jun 2026
 - **PLAT-03** (tier 2, edit): One first comment only, at most 1,250 characters: the Hub link plus a verified callback to a prior post; sources stay in the Notion draft and never go in the post body.
-  Exception: Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post.
+  Exception: Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post. A callback is text only (no second link); the Published URL only confirms the prior post exists.
   Pass: Full write-up and resources: <Hub link>. First surfaced at Room #9; here's what changed.
   Fail: A second "Sources" comment, or a sources block at the end of the post.
   Scope: linkedin, comment · block · enforced by script · source: Alex, one-comment ruling; 2 Dec 2026 (Hub holds the Learn-More set)
@@ -151,7 +151,7 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Exception: Livestream talks get no connection notes (FMT-11).
   Pass: A, B and C of the same post, all to Notion needs_review.
   Fail: Four variants, or picking one before Alex sees them.
-  Scope: linkedin, connection-note · block · enforced by script · source: Alex, 2 Dec 2026 (variants by reader); outreach-templates.md
+  Scope: linkedin, x, connection-note · block · enforced by script · source: Alex, 2 Dec 2026 (variants by reader); outreach-templates.md
 - **PLAT-06** (tier 2, edit): Two to five specific hashtags on LinkedIn.
   Pass: #AgenticAI #EvalOps
   Fail: #AI #Tech #Innovation #Future #NYC #Startups
@@ -161,24 +161,24 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
 - **FMT-01** (tier 4, edit): Variant A is written for hiring managers and potential buyers: what this means for a company deciding whom to hire or what to buy, with business-level technical depth and Alex's commercial judgment visible.
   Pass: The cost was four weeks of evals before a pilot; a buyer should ask every vendor for that number.
   Fail: A walk through the eval harness's internals in variant A.
-  Scope: linkedin · block · enforced by editor · source: Alex, 2 Dec 2026 (readers: hiring managers first, then buyers)
+  Scope: linkedin, x · block · enforced by editor · source: Alex, 2 Dec 2026 (readers: hiring managers first, then buyers)
 - **FMT-02** (tier 4, edit): Variant B is written for sales and technical leaders in AI: practitioner depth, the mechanism and the trade-offs, at their level of technical awareness.
   Pass: They versioned the test set alongside the prompt, so a regression showed up as a diff.
   Fail: Explaining what an eval is in variant B.
-  Scope: linkedin · block · enforced by editor · source: Alex, 2 Dec 2026
+  Scope: linkedin, x · block · enforced by editor · source: Alex, 2 Dec 2026
 - **FMT-03** (tier 4, edit): Variant C speaks to the reader who missed the room: plain language, every term explained on first use, the same evidence as A and B.
   Pass: An eval is a test set the agent has to pass before it ships.
   Fail: "Their eval-first SDLC de-risked the pilot" with no explanation.
-  Scope: linkedin · block · enforced by editor · source: Alex, 2 Dec 2026
+  Scope: linkedin, x · block · enforced by editor · source: Alex, 2 Dec 2026
 - **FMT-04** (tier 4, flag): All three variants use the same evidence, and on post-event posts the same framework; they differ in reader and technical altitude, and if two make the same point at the same altitude, one gets redrafted.
   Pass: A and C cite the same 4-of-6-weeks figure at different depths.
   Fail: B introduces a figure A and C never mention.
-  Scope: linkedin · block · enforced by editor · source: Alex, slides-are-the-skeleton ruling; 2 Dec 2026
+  Scope: linkedin, x · block · enforced by editor · source: Alex, slides-are-the-skeleton ruling; 2 Dec 2026
 - **FMT-05** (tier 4, edit): Within the first four lines, one sentence names the event, says its format (panel, webinar, meetup) and names the host and lead presenters; the hook may come first, and the table-set never comes after the thesis.
   Exception: A large panel roster can be woven in later.
   Pass: Line 3: "At Gowanus Agent Builders Night, a four-person panel hosted by Quillmoor Labs..."
   Fail: The reader learns it was a webinar at the closing thank-you.
-  Scope: day-post, pre-event, post-event, livestream, multi-talk, past-present · block · enforced by editor · source: Table-set rule, 9 Sep 2026; voice v2
+  Scope: linkedin, hub, day-post, pre-event, post-event, livestream, multi-talk, past-present · block · enforced by editor · source: Table-set rule, 9 Sep 2026; voice v2
 - **FMT-06** (tier 4, edit): On a day post the event Alex is going to leads, and the day's other events follow under the exact header "Additional notable events today:", shared by all three variants and edited once.
   Exception: If he is approved for nothing that day, all events get equal billing.
   Pass: Main event body, then "Additional notable events today:" and the list.
@@ -196,11 +196,11 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
 - **FMT-09** (tier 4, edit): A post-event post fills each stage from the speakers' slides plus the quote said over them, never from a condensed summary, and cashes the pre-event setup against what happened, including where the room agreed and where it argued.
   Pass: Slide 4 showed the eval board; over it, Ferraine said they tried to keep it to one page.
   Fail: A paragraph paraphrasing the brief's summary of the talk.
-  Scope: post-event, multi-talk · block · enforced by editor · source: Alex, 9 Oct 2026 (slides are the skeleton)
+  Scope: linkedin, hub, post-event, multi-talk · block · enforced by editor · source: Alex, 9 Oct 2026 (slides are the skeleton)
 - **FMT-10** (tier 4, flag): An in-room post carries at least one receipt: a detail only possible from being there (a line of dialogue, a room reaction, a slide that is not online).
   Pass: Half the room raised a hand when she asked who owns evals.
   Fail: A recap that could have been written from the event page.
-  Scope: post-event, multi-talk · block · enforced by editor · source: Three floors, YED-103
+  Scope: linkedin, hub, post-event, multi-talk · block · enforced by editor · source: Three floors, YED-103
 - **FMT-11** (tier 4, edit): A livestream post has no room framing and no connection notes; its receipt is a detail only a close viewer would catch (a slide, an exact quote with its timestamp, a chat question); its angle is bringing NYC-grade AI expertise to people outside NYC.
   Pass: At 41:10 the slide showed the eval budget split; most of the stream missed it.
   Fail: "The room went quiet" about a livestream.
