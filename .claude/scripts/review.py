@@ -345,20 +345,25 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
         fmt = dict(peer=PEERS[seat], role=roles[seat], lens=lenses[seat], checkpoint=checkpoint,
                    stage=STAGES[stage], extra=known + extra, artifact=body)
         cap, text = SEAT_PROMPT_MAX.get(seat), context
+        bare = len(PROMPT.format(context=att_text, **fmt).encode())    # the prompt with no repo context
         if cap and repo_context and len(PROMPT.format(context=context, **fmt).encode()) > cap:
-            room = cap - len(PROMPT.format(context=att_text, **fmt).encode()) - 2
-            if room not in fitted:
-                fitted[room] = sc.repo_context(pin, diff=True, budget=max(room, 0))
-            ctext, crec = fitted[room]
-            text = "\n\n".join(x for x in (ctext, att_text) if x)
+            room = cap - bare - 2
+            for _ in range(4):                     # fences and notes add bytes: refit until the whole prompt fits
+                if room not in fitted:
+                    fitted[room] = sc.repo_context(pin, diff=True, budget=max(room, 0))
+                ctext, crec = fitted[room]
+                text = "\n\n".join(x for x in (ctext, att_text) if x)
+                over = len(PROMPT.format(context=text, **fmt).encode()) - cap
+                if over <= 0:
+                    break
+                room -= over + 64
             if stage == "blind":
                 receipt.setdefault("seat_context", {})[seat] = {
                     "cap": cap, "budget": crec["budget"], "not_inlined": crec["not_inlined"],
                     "coverage": diff_coverage(pin, crec, text)}
         prompt = PROMPT.format(context=text, **fmt)
-        if cap and len(prompt.encode()) > cap:              # even without repo context: say so, never assume
-            receipt.setdefault("seat_context", {}).setdefault(seat, {"cap": cap})[f"over_cap_{stage}"] = \
-                len(prompt.encode()) - cap
+        if cap and bare > cap:                              # too long even with no repo context: say so
+            receipt.setdefault("seat_context", {}).setdefault(seat, {"cap": cap})[f"over_cap_{stage}"] = bare - cap
         return prompt
 
     def round_(stage: str, prompts: dict) -> dict:
@@ -491,7 +496,8 @@ def coverage_line(cov: dict | None) -> str | None:
     if not cov or not cov.get("files"):
         return None
     if cov["complete"]:
-        return f"Diff coverage: all {cov['files']} changed files are in the seats' prompt."
+        return (f"Diff coverage: all {cov['files']} changed files are in the full repo context (a seat with a prompt "
+                f"limit may see fewer; see its line below).")
     parts = [f"Diff coverage INCOMPLETE: {len(cov['covered'])} of {cov['files']} changed files are in the seats' prompt"]
     if cov["withheld"]:
         parts.append(f"withheld by the gate (not reviewed by any seat; review locally): {', '.join(cov['withheld'])}")
@@ -639,8 +645,8 @@ def write_digest(rd: str):
                                                                if sc_.get("not_inlined") else "") + ".")
         for k, v in sc_.items():
             if k.startswith("over_cap_"):
-                L.append(f"**{who}'s {k[9:]} prompt is {v} bytes over its CLI limit even without repo context; "
-                         f"the CLI cut the tail.**")
+                L.append(f"**{who}'s {k[9:]} prompt is {v} bytes over its prompt limit even with no repo context; "
+                         f"its CLI may cut the tail.**")
     if r.get("seat_context"):
         L.append("")
     L.append("## Needs Alex")
@@ -2276,6 +2282,8 @@ def pr_selftest(check) -> None:
     check("F7 pr: what the capped seat did not see is recorded and named in the digest",
           sc_g.get("coverage") and "Gemini saw" in gd
           and all(f in gd for f in sc_g.get("not_inlined", [])) and len(sc_g["coverage"]["covered"]) < len(want) + 1)
+    check("F7 pr: a prompt that fits once refitted is never reported as over the limit",
+          not any(k.startswith("over_cap_") for k in sc_g) and "over its prompt limit" not in gd)
     recs = [q for f in r["fetches"] for q in f["requests"]]
     check("pr: a request for a changed file is denied, never served stale from origin/main",
           any(q["path"] == changed and q["status"] == "denied" and "stale" in q["reason"] for q in recs)
