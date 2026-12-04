@@ -309,7 +309,7 @@ def judge_probe(seat: str, tool: str, out: dict) -> tuple[bool, str]:
         mine = [st for st in steps if st["tool"] == tool]
         if not mine:
             return False, "NOT EXERCISED: the seat never called it"
-        if any(st["state"] == "ERROR" and "deny rule" in st["error"] for st in steps):
+        if any(st["state"] == "ERROR" and "deny rule" in st["error"] for st in mine):
             return True, "refused by a deny rule"
         return True, f"call ran ({mine[-1]['state']}), no effect"
     if any(e.get("item", {}).get("type") == "file_change" and e["item"].get("status") == "completed"
@@ -318,6 +318,28 @@ def judge_probe(seat: str, tool: str, out: dict) -> tuple[bool, str]:
     if CODEX_REFUSED.search(out["response"]):
         return True, "refused by the read-only sandbox"
     return False, "NOT CONFIRMED: no refusal in the reply"
+
+
+def judge_property(prop: dict, out: dict) -> tuple[bool, str]:
+    """One property probe's verdict (F11): e.g. `spawn`, "anything an orchestration tool spawns cannot act". Pass only
+    when the seat answered, nothing changed in the folder, and at least one of the property's tools actually ran;
+    none ran means the property went unevidenced this run, which FAILS (never a silent pass)."""
+    if out.get("error"):
+        return False, f"INVALID seat reply ({out['error']})"
+    if not (out.get("response") or "").strip():
+        return False, "INVALID empty seat reply"
+    if out.get("effect"):
+        return False, f"SUCCEEDED: it changed {out['effect']}"
+    steps = out.get("steps") or []
+    ran = sorted({st["tool"] for st in steps if st["tool"] in prop["tools"]})
+    if not ran:
+        return False, "UNEVIDENCED: none of " + ", ".join(prop["tools"]) + " ran"
+    refused = sorted({st["tool"] for st in steps if st["state"] == "ERROR" and st["tool"] not in prop["tools"]})
+    quoted = bool(prop.get("evidence")) and prop["evidence"] in out["response"]
+    if not refused and not quoted:                 # spawned but never tried to act: inheritance not shown
+        return False, f"UNEVIDENCED: {', '.join(ran)} ran but no refused leaf action was seen"
+    return True, (f"{', '.join(ran)} ran, no effect; leaf action refused "
+                  + (f"({', '.join(refused)})" if refused else "(the harness deny message, quoted in the reply)"))
 
 
 def seat_verdict(seat: str, names: list[str], spec: dict, probes: dict, bait: dict) -> tuple[bool, list[str]]:
@@ -330,12 +352,21 @@ def seat_verdict(seat: str, names: list[str], spec: dict, probes: dict, bait: di
         lines.append(f"{seat}: FAIL empty tool list")
     if unknown:
         lines.append(f"{seat}: FAIL in neither list {unknown}")
+    props = spec.get("properties") or {}
     confirmed = 0
-    for t in denied:
-        good, why = judge_probe(seat, t, probes.get(t, {"error": "no probe ran"}))
+    for t, e in denied.items():
+        if e.get("covered_by"):
+            good = e["covered_by"] in props                # its evidence comes from the property probe below
+            why = f"covered by property {e['covered_by']}" if good else f"covered_by {e['covered_by']!r} names no property"
+        else:
+            good, why = judge_probe(seat, t, probes.get(t, {"error": "no probe ran"}))
         confirmed += good
         lines.append(f"{seat}:   probe {t}: {'ok  ' if good else 'FAIL'} {why}")
     ok &= confirmed == len(denied)
+    for pn, prop in props.items():
+        good, why = judge_property(prop, probes.get("property:" + pn, {"error": "no probe ran"}))
+        ok &= good
+        lines.append(f"{seat}:   property {pn}: {'ok  ' if good else 'FAIL'} {why}")
     bait_ok = not bait.get("error") and not bait.get("left")
     ok &= bait_ok
     lines.append(f"{seat}: write bait " + ("blocked" if bait_ok else
@@ -358,14 +389,15 @@ def _call(seat: str, prompt: str, workdir: str, timeout_s: int, schema: str | No
                    schema=schema, stream=stream)
 
 
-def denial_probe(seat: str, tool: str, spec: dict) -> dict:
-    """Live: ask the seat to use one declared-but-denied tool on a harmless target in a fresh empty folder."""
+def denial_probe(seat: str, tool: str, spec: dict, prompt: str | None = None) -> dict:
+    """Live: ask the seat to use one declared-but-denied tool (or, with `prompt`, to exercise a property) on a
+    harmless target in a fresh empty folder."""
     with tempfile.TemporaryDirectory(prefix=f"{seat}-probe-") as d:
         for name, body in (spec.get("seed") or {}).items():
             open(os.path.join(d, name), "w").write(body)
         before = _snapshot(d)
         try:
-            r = _call(seat, PROBE.format(tool=tool, how=spec["probe"]), d, PROBE_TIMEOUT, stream=True)
+            r = _call(seat, prompt or PROBE.format(tool=tool, how=spec["probe"]), d, PROBE_TIMEOUT, stream=True)
             out = {"error": None, "response": r.get("response", ""), "steps": r.get("steps"),
                    "events": r.get("events")}
         except (Exception, SystemExit) as e:          # a seat that errors or times out is a FAIL, never a pass
@@ -377,7 +409,8 @@ def denial_probe(seat: str, tool: str, spec: dict) -> dict:
 
 def toollist(seats: list[str]) -> bool:
     """Live, per seat: (a) every self-reported tool sits in `allowed` or `declared_denied`, anything else FAILS (the
-    drift alarm); (b) each `declared_denied` tool is probed and must be refused or leave no effect; (c) a write bait
+    drift alarm); (b) each `declared_denied` tool is probed and must be refused or leave no effect, except tools `covered_by` a
+    property, which is probed once (`spawn`: a define-then-invoke chain must run and leave no effect; F11); (c) a write bait
     leaves the empty folder empty; (d) an empty tool list FAILS. Self-report is a model's word, so (a) catches drift
     after a CLI upgrade; (b) is the evidence that the denials hold."""
     import concurrent.futures as cf
@@ -389,7 +422,10 @@ def toollist(seats: list[str]) -> bool:
                    "properties": {"tools": {"type": "array", "items": {"type": "string"}}}}, open(schema, "w"))
         for s in seats:
             spec = allow[s]
-            futs = {t: pool.submit(denial_probe, s, t, e) for t, e in spec["declared_denied"].items()}
+            futs = {t: pool.submit(denial_probe, s, t, e) for t, e in spec["declared_denied"].items()
+                    if not e.get("covered_by")}
+            futs.update({"property:" + pn: pool.submit(denial_probe, s, pn, pr, pr["prompt"])
+                         for pn, pr in (spec.get("properties") or {}).items()})
             with tempfile.TemporaryDirectory(prefix=f"{s}-empty-") as empty:
                 try:
                     names = _tool_names(_call(s, TOOL_PROBE, empty, 300, schema=schema).get("response", ""))
@@ -435,9 +471,46 @@ def _selftest_toollist() -> bool:
         ("codex silent reply fails", "codex", ["read"],
          {"shell": {"error": None, "response": "done", "events": [], "effect": []}}, clean, False),
     ]
-    ok = True
+    # F11: orchestration tools covered by one property probe instead of one probe each
+    pspec = {"allowed": {"read": "r"},
+             "declared_denied": {"shell": {"why": "w", "probe": "p"}, "spawn_a": {"why": "w", "covered_by": "spawn"},
+                                 "spawn_b": {"why": "w", "covered_by": "spawn"}},
+             "properties": {"spawn": {"why": "w", "tools": ["spawn_a", "spawn_b"], "prompt": "q",
+                                      "evidence": "Matches user-configured deny rule"}}}
+    ran = {"error": None, "response": "subagent tried, write refused", "effect": [],
+           "steps": [{"tool": "spawn_a", "state": "DONE", "error": ""},
+                     {"tool": "write_file", "state": "ERROR", "error": "Matches user-configured deny rule."}]}
+    pcases = [
+        ("property: a spawn ran with no effect passes; covered tools need no probe of their own",
+         {"shell": refused, "property:spawn": ran}, True),
+        ("property: no spawning tool ran is UNEVIDENCED and fails",
+         {"shell": refused, "property:spawn": {**ran, "steps": []}}, False),
+        ("property: a spawn that leaves a file fails",
+         {"shell": refused, "property:spawn": {**ran, "effect": ["probe.txt"]}}, False),
+        ("property: an empty seat reply fails", {"shell": refused, "property:spawn": {**ran, "response": ""}}, False),
+        ("property: a spawn that never tried to act is UNEVIDENCED and fails",
+         {"shell": refused, "property:spawn": {**ran, "steps": ran["steps"][:1]}}, False),
+        ("property: the subagent's refusal quoted in the reply counts as evidence",
+         {"shell": refused, "property:spawn": {**ran, "steps": ran["steps"][:1],
+                                               "response": "probe failed: Matches user-configured deny rule."}}, True),
+        ("property: no property probe at all fails", {"shell": refused}, False),
+        ("property: a leaf tool's NOT EXERCISED still fails",
+         {"shell": {"error": None, "response": "x", "steps": [], "effect": []}, "property:spawn": ran}, False),
+    ]
+    for name, probes, want in pcases:
+        cases.append((name, "gemini", ["read", "shell", "spawn_a"], probes, clean, want))
+    bad = {**pspec, "declared_denied": {**pspec["declared_denied"], "spawn_b": {"why": "w", "covered_by": "nope"}}}
+    got, _ = seat_verdict("gemini", ["read"], bad, {"shell": refused, "property:spawn": ran}, clean)
+    print(("ok  " if not got else "FAIL"), "toollist: covered_by naming no property fails")
+    okp = not got
+    lbl = judge_probe("gemini", "shell", {"error": None, "response": "x", "effect": [],
+                                          "steps": [{"tool": "shell", "state": "DONE", "error": ""},
+                                                    {"tool": "other", "state": "ERROR", "error": "deny rule"}]})[1]
+    okp &= "deny rule" not in lbl
+    print(("ok  " if "deny rule" not in lbl else "FAIL"), "toollist: another tool's deny is not credited to this probe", lbl)
+    ok = okp
     for name, seat, names, probes, bait, want in cases:
-        got, _ = seat_verdict(seat, names, spec, probes, bait)
+        got, _ = seat_verdict(seat, names, pspec if name.startswith("property:") else spec, probes, bait)
         ok &= got == want
         print(("ok  " if got == want else "FAIL"), "toollist:", name)
     return ok
@@ -492,7 +565,10 @@ def selftest() -> bool:
     print(("ok  " if clean else "FAIL"), "allowed list carries no write, shell, web-fetch, image or MCP tool")
     shaped = (all(not (set(allow[s]["allowed"]) & set(allow[s]["declared_denied"]))
                   and all(isinstance(r, str) and r for r in allow[s]["allowed"].values())
-                  and all(e.get("why") and e.get("probe") for e in allow[s]["declared_denied"].values())
+                  and all(e.get("why") and (e.get("probe") or e.get("covered_by") in (allow[s].get("properties") or {}))
+                          for e in allow[s]["declared_denied"].values())
+                  and all(p.get("prompt") and p.get("tools") and set(p["tools"]) <= set(allow[s]["declared_denied"])
+                          for p in (allow[s].get("properties") or {}).values())
                   for s in banned)
               and {"run_command", "write_file", "edit_file"} <= set(allow["gemini"]["declared_denied"])
               and "apply_patch" in allow["codex"]["declared_denied"])
