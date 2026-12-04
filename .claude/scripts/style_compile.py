@@ -222,7 +222,7 @@ def editor_pack(reg: dict, sha: str, fmt=None, channel=None, guide: str | None =
     L += ["", "## LLM tells (VOX-13)"] + [f"- {x}" for x in reg["llm_tells"]]
     if guide is None:
         guide = open(GUIDE, encoding="utf-8").read() if os.path.exists(GUIDE) else ""
-    ex = filled_exemplars(guide)
+    ex = filled_exemplars(guide) if channel != "x" else []   # LinkedIn exemplars would teach X long form
     if ex:
         L += ["", "## Exemplars (Alex-approved posts; match this voice, never copy their facts)"]
         L += [f"{n}. {e}" for n, e in enumerate(ex, 1)]
@@ -444,6 +444,8 @@ rules:
     reg_ = parse(good) if "parse" in globals() else None
     if reg_ is not None:
         c("G6: the editor pack carries filled exemplars", "Four rooms later" in editor_pack(reg_, "s", guide=g))
+        c("G6: an X editor pack carries no LinkedIn exemplar",
+          "Four rooms later" not in editor_pack(reg_, "s", channel="x", guide=g))
         c("G6: no filled exemplar, no exemplar section", "## Exemplars" not in editor_pack(reg_, "s", guide="## Exemplars\n1. `TODO`\n"))
     print("selftest", "PASS" if ok else "FAIL")
     return ok
