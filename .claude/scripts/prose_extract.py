@@ -29,7 +29,7 @@ Verbs:
            only; fail-closed (no verdict = dropped). Stage the .llm.selfchecked.json, not the .llm.checked.json.
   batch    --briefs-dir D --out-dir O [--model sonnet] [--concurrency 4]
            prepass -> headless tool-less LLM (the pilot's `claude -p` command) -> check, for every brief dir that has
-           a manifest and a research_brief.md, is not skip_staging, not an interview dossier, and has no ledger claims
+           a manifest and a research_brief.md, is not an interview dossier, and has no ledger claims
            (GET-only prod read). Writes files + O/batch-summary.json, nothing else. Staging is a separate step.
 
 Provenance (decided by the parent, 2026-11-11): URL in the same paragraph -> web_verified @0.55; otherwise
@@ -214,7 +214,7 @@ def prepass_doc(md: str, manifest: dict) -> tuple[dict | None, str]:
     dropped = {"playbook_section": 0, "excluded_section": 0, "outside_known_section": 0, "tiny_or_url_only": 0,
                "imperative": 0}
     title_seen = False                                 # the first H1 is the document title, never a section (YED-394)
-    for line in md.splitlines():                       # YED-389: words never make a line off the record
+    for line in md.splitlines():
         h = HEADING_RE.match(line)
         if h:
             lvl, title = len(h.group(1)), clean_md(h.group(2))
@@ -615,7 +615,7 @@ def batch(briefs_dir: str, out_dir: str, *, model: str = "sonnet", concurrency: 
     """Every eligible brief dir -> <slug>.packet.json, .llm.raw.txt, .llm.claims.json, .llm.checked.json in out_dir,
     plus batch-summary.json. out_dir must be outside any git work tree or git-ignored. A failed extraction is retried
     once, then recorded in `errors` with no checked file (so a rerun tries it again). Skips (counted, never crashing): interview dossiers, no manifest, no research_brief.md,
-    skip_staging (YED-391), no event page id, ledger present (ledger beats prose), already checked, stubs."""
+    no event page id, ledger present (ledger beats prose), already checked, stubs."""
     from concurrent.futures import ThreadPoolExecutor
     from notion_export import ensure_ignored         # realpath + true-case + `git check-ignore` (one guard, reused)
     ensure_ignored(out_dir)                          # packets and replies carry brief text: never into a tracked path
@@ -637,8 +637,6 @@ def batch(briefs_dir: str, out_dir: str, *, model: str = "sonnet", concurrency: 
         if not os.path.exists(os.path.join(d, "research_brief.md")):
             skip("no_research_brief", name); continue
         manifest = json.load(open(os.path.join(d, "manifest.json"), encoding="utf-8"))
-        if (manifest.get("notion_export") or {}).get("skip_staging") is True:
-            skip("skip_staging_otr", name); continue
         pid = (manifest.get("event") or {}).get("notion_page_id")
         if not pid:
             skip("manifest_missing_event_page_id", name); continue
@@ -702,12 +700,12 @@ def selftest() -> bool:
        pk["brief_ref"] == "notion:00000000-0000-4000-8000-00000000d0d0")
     ok("prepass: synthesis sections excluded (Quick Take, Verification Flags, Success, Frame, Threads)",
        not any(s in blob for s in ("QUICKTAKE_", "VERIFLAG_", "SUCCESS_", "FRAME_", "THREADS_")))
-    otr_md = open(os.path.join(FIX, "brief_ok", "research_brief.md"), encoding="utf-8").read().replace(
+    conf_md = open(os.path.join(FIX, "brief_ok", "research_brief.md"), encoding="utf-8").read().replace(
         "opaque across the whole category.", "opaque across the whole category.\n\nA speaker called this line "
         "confidential and said it stays in the room, which keeps nothing out (YED-389).", 1)
-    otr_pk, _ = prepass_doc(otr_md, json.load(open(os.path.join(FIX, "brief_ok", "manifest.json"), encoding="utf-8")))
+    conf_pk, _ = prepass_doc(conf_md, json.load(open(os.path.join(FIX, "brief_ok", "manifest.json"), encoding="utf-8")))
     ok("YED-389: a line saying 'confidential' / 'stays in the room' still reaches the packet",
-       otr_pk is not None and any("stays in the room" in p["text"] for p in otr_pk["paragraphs"]))
+       conf_pk is not None and any("stays in the room" in p["text"] for p in conf_pk["paragraphs"]))
     ok("prepass: endnotes are not paragraphs", "Freight Weekly" not in blob)
     ok("prepass: idx is 0..n-1", [p["idx"] for p in paras] == list(range(len(paras))))
     by_head = {p["heading"]: p for p in paras}
@@ -925,20 +923,17 @@ def _batch_selftest(ok) -> None:
         bd, od = os.path.join(td, "briefs"), os.path.join(td, "out")
         os.makedirs(bd)
 
-        def clone(name, src="brief_ok", pid=None, otr=False, drop=None):
+        def clone(name, src="brief_ok", pid=None, drop=None):
             d = os.path.join(bd, name)
             shutil.copytree(os.path.join(FIX, src), d)
             m = json.load(open(os.path.join(d, "manifest.json")))
             if pid:
                 m["event"]["notion_page_id"] = pid
-            if otr:
-                m.setdefault("notion_export", {})["skip_staging"] = True
             json.dump(m, open(os.path.join(d, "manifest.json"), "w"))
             if drop:
                 os.remove(os.path.join(d, drop))
         clone("2026-10-01-eligible")
         clone("2026-10-02-ledgered", pid="00000000-0000-4000-8000-00000000e1e1")
-        clone("2026-10-03-otr", otr=True)
         clone("2026-10-04-no-manifest", drop="manifest.json")
         clone("2026-10-05-no-brief", drop="research_brief.md")
         clone("2026-10-06-stub", src="brief_stub")
@@ -955,8 +950,8 @@ def _batch_selftest(ok) -> None:
            == ["2026-10-01-eligible"] and res["accepted_total"] > 0)
         ok("batch: no manifest / no research_brief.md skipped + counted, never a FileNotFoundError",
            sc.get("no_manifest") == 1 and sc.get("no_research_brief") == 1 and not res["errors"])
-        ok("batch: skip_staging, interview dossier, ledger present, stub each skipped + counted",
-           sc.get("skip_staging_otr") == 1 and sc.get("interview_dossier") == 1 and sc.get("ledger_present") == 1
+        ok("batch: interview dossier, ledger present, stub each skipped + counted",
+           sc.get("interview_dossier") == 1 and sc.get("ledger_present") == 1
            and sc.get("stub_under_300_words") == 1)
         ok("batch: checked file + summary written", os.path.exists(os.path.join(od, "2026-10-01-eligible.llm.checked.json"))
            and os.path.exists(os.path.join(od, "batch-summary.json")))

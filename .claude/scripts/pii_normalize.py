@@ -110,7 +110,7 @@ WORD_FORM = re.compile(r"(?<![a-z0-9._%+-])([a-z0-9._%+-]+)\s+at\s+([a-z0-9-]+)\
 # ("Lead at You.com", "CTO at Arlene.io", "Blogs at miketoscano.com"). A company named for its domain reads
 # the same as a mailbox here, so this is an accepted gap; `x at y dot z` (WORD_FORM) stays.
 # Unicode dash punctuation (category Pd, generated) plus U+2212 MINUS, folded to '-' in the full copy only:
-# PHONE_RE already takes them as separators, and notion_export's private-title check reads 'Off-the-record'.
+# PHONE_RE already takes them as separators.
 DASHES = {c: '-' for c in range(0x110000) if unicodedata.category(chr(c)) == 'Pd' or c == 0x2212}
 SPACED_AT = re.compile(r"\s{0,3}@\s{0,3}")
 SPACED_DOT = re.compile(r"(?<=\w)\s{1,3}\.\s{0,3}(?=\w)")              # 'fakeco . test' -> 'fakeco.test'

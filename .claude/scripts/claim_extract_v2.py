@@ -36,7 +36,7 @@ Verbs:
           whose call fails twice raises: no judged file is written, so a rerun retries it.
   batch   --briefs-dir D --out-dir O [--model sonnet] [--judge-model claude-fable-5-2] [--concurrency 4]
           prepass -> extract -> check -> judge for every eligible brief (prose_extract.batch's rules: no dossier,
-          manifest + research_brief.md present, not skip_staging, event page id, no ledger). Files only.
+          manifest + research_brief.md present, event page id, no ledger). Files only.
 Staging: `substrate.py stage-v2 --checked O/<brief>.v2.judged.json --manifest D/<brief>/manifest.json [--dry-run]`.
 
 Self-test (offline, fixtures under fixtures/claim_v2/ + fixtures/prose/, LLM stubbed):
@@ -367,8 +367,6 @@ def batch_run(briefs_dir: str, out_dir: str, *, model: str = EXTRACT_MODEL, judg
         if not os.path.exists(os.path.join(d, "research_brief.md")):
             skip("no_research_brief", name); continue
         manifest = json.load(open(os.path.join(d, "manifest.json"), encoding="utf-8"))
-        if (manifest.get("notion_export") or {}).get("skip_staging") is True:
-            skip("skip_staging_otr", name); continue
         pid = (manifest.get("event") or {}).get("notion_page_id")
         if not pid:
             skip("manifest_missing_event_page_id", name); continue
@@ -630,12 +628,10 @@ def selftest() -> bool:
     with tempfile.TemporaryDirectory() as td:
         bd, od = os.path.join(td, "briefs"), os.path.join(td, "out")
         os.makedirs(bd)
-        for name, mut in (("2026-10-01-ok", None), ("2026-10-02-otr", "otr"), ("2026-10-03-ledgered", "ledger")):
+        for name, mut in (("2026-10-01-ok", None), ("2026-10-03-ledgered", "ledger")):
             shutil.copytree(os.path.join(PROSE_FIX, "brief_ok"), os.path.join(bd, name))
             mp = os.path.join(bd, name, "manifest.json")
             m = json.load(open(mp))
-            if mut == "otr":
-                m.setdefault("notion_export", {})["skip_staging"] = True
             if mut == "ledger":
                 m["event"]["notion_page_id"] = "00000000-0000-4000-8000-00000000e1e1"
             json.dump(m, open(mp, "w"))
@@ -649,9 +645,9 @@ def selftest() -> bool:
             return fake(prompt, model)
         res = batch_run(bd, od, model="sonnet-fx", judge_model="judge-fx", ledger_count=lambda k: 2 if k == ledgered else 0,
                         llm=both)
-        ok("batch: only the eligible brief is extracted + judged; OTR and ledger skipped + counted",
+        ok("batch: only the eligible brief is extracted + judged; ledger skipped + counted",
            [x["brief"] for x in res["extracted"]] == ["2026-10-01-ok"] and res["skipped_counts"]
-           == {"ledger_present": 1, "skip_staging_otr": 1} and spent[0] == "sonnet-fx" and "judge-fx" in spent)
+           == {"ledger_present": 1} and spent[0] == "sonnet-fx" and "judge-fx" in spent)
         ok("batch: packet, raw, claims, checked, judged + summary files written",
            all(os.path.exists(os.path.join(od, f"2026-10-01-ok{s}")) for s in
                (".packet.json", ".v2.raw.txt", ".v2.claims.json", ".v2.checked.json", ".v2.judged.json"))
