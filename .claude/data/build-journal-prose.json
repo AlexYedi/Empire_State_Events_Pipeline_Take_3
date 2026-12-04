@@ -1,5 +1,49 @@
 {
   "_note": "Human-owned prose sidecar for the build journal (YED-119). Keyed by build date (YYYY-MM-DD). Each entry: a short headline + a summary of no more than 3 lines answering WHAT was done, WHY, and the VALUE — no fluff. The generator (build_journal.py) merges these over the auto-derived facts (PRs, Linear refs, rigor telemetry). Leave a date out and the entry still renders from facts alone. This is the deliberate low-fluff seed to be revisited later with a fuller voice.",
+  "2026-12-02": {
+    "headline": "Gemini and Codex became permanent co-authors, and my style rules became one registry",
+    "summary": "I stopped treating other models as optional second opinions. Gemini and Codex are now permanent co-authors and judges: a council script has all three models answer a brief blind and then answer each other, and every turn is saved verbatim with a hash, so I can check that nothing was filtered. Content goes through the same loop. Claude drafts three variants, one per reader. Gemini and Codex edit in spans that cite rule IDs. All three rank blind, and a ballot only counts if it quotes the sentence that decided it. Underneath sits style guide v3: 61 rules in one registry, each with an ID, a precedence tier and pass and fail examples, compiled into both the editor pack and the ranking rubric from the same source, with a check that fails if either goes stale."
+  },
+  "2026-11-26": {
+    "headline": "My Notion writer was grading its own homework, so I took the red pen away",
+    "summary": "The Notion writer's read-back used the same model that made the write, which let dropped properties and retyped text through. Properties and body now go in separate calls, and a check with no model in it re-reads every recorded write and fails when a property or the body text doesn't match the payload. It was a short holiday week, spent turning promises into code: claims drawn from email were private by policy, and now a code check keeps them out of every public output, while CI fails if any private working file is tracked."
+  },
+  "2026-11-22": {
+    "headline": "Code flags figures missing from the quotes behind research claims",
+    "summary": "Two days after the quote check, the research agents now write each claim from its quote, and code flags any figure in a claim that the quote doesn't contain. The quote itself is re-taken from page text that code fetched, not text a model says it saw. Three migrations tightened database access: views run with owner rights, new tables stop granting to anonymous roles, and existing anonymous grants are revoked. I also settled what's on the record: public talks are, and no keyword scan decides otherwise. The person-research agent stopped guessing pronouns from names, and my own pages no longer feed my graph as if they were outside evidence."
+  },
+  "2026-11-20": {
+    "headline": "I'd put a truth test where I needed a traceability test",
+    "summary": "I'd added a gate that required a judge's 'supported' verdict before approving a web claim. Nothing was writing verdicts, so every new research claim stalled. My second-fix rule sent it to an architect review, which found the mismatch: the policy asks whether the source says it, not whether it's true. The replacement is deterministic. Every web claim submitted for that approval carries up to 25 words copied verbatim from its page, and code checks the match. I also attacked my own PII guard with disguised and non-ASCII contact details and found four email and phone shapes that slipped through. Each one is now closed and pinned by a mutation-tested selftest, and the guard fails closed if its denylist goes missing."
+  },
+  "2026-11-18": {
+    "headline": "Two machines, one memory, and a rule against two-way sync",
+    "summary": "Private inputs sync one way, from the laptop to the Mac mini. Memory syncs one way too. The mini's notes go to an inbox where I decide what to promote into the laptop's copy, because the research I read on 18 Nov kept pointing at continuous two-way sync as the failure people report. A daily parity check and /freshen tell any session how stale it is. Gotcha of the day: git worktrees skip symlinks, so the private files became hard links. The same day I re-planned down to a few tracks and gave each a cold-start page that every push updates."
+  },
+  "2026-11-14": {
+    "headline": "A 60-PR backtest showed where my merge gate asked for too much review",
+    "summary": "I adopted an agent merge gate, then ran its merged tier policy against the last 60 merged PRs. 53 of 60 would have needed my review, which was mostly right, but one rule fired on any diff that merely mentioned the database client, 25 PRs, even though calling that client is the required write path. I cut it. The mini ran its first scheduled model job, a 05:30 daily theme sweep that can only search and fetch, with the shell doing every write. Graph v2 got its design record in ADR-15 (sources graded for reliability, corroboration counted only across independent sources, a 'disputed' flag and a retraction cascade), and its first two migrations went to prod. And I corrected my own bake-off: the free data stack plus Clay cleared 1 of 3 quality floors, not the 3 I'd reported."
+  },
+  "2026-11-11": {
+    "headline": "I took local file access away from three web-research agents",
+    "summary": "Three web-research agents could read local files while handling untrusted pages and holding an outbound channel: Simon Willison's lethal trifecta. They never needed Read, so now they don't have it. It was one word, and the fix I like best from the biggest build day of the month. Most of the day went into the discovery loop. A sweeper agent reads the web for one theme and returns only JSON; a validator drops bad items instead of the whole batch; and the new Monday Market Brief reads across the graph. The brief tests 'themes moving' against a shuffled baseline. On its first prod run it flagged 1 theme of 31 where the shuffle averaged 2.3, and it said so: no information. The Mac mini also became an always-on job runner."
+  },
+  "2026-11-08": {
+    "headline": "Post-event runs could close green with steps skipped, so now they keep a record",
+    "summary": "A systems analysis of the post-event workflow found that a run could 'close green' with steps silently skipped. Every post-event run now keeps a run record and ends with a close-check against the real graph, so a skipped step shows up as a number. Post-event working files are private by default, because they hold other people's raw speech. On the hub, an 'In Flight' page now tracks projects in progress, and the site moved into the social colourway: dark navy with the acid-green signature."
+  },
+  "2026-11-05": {
+    "headline": "Teaching a write-only graph to link and read",
+    "summary": "The week before, the graph held 4,543 claims with no recorded usage. Every brief now logs which claims it used, so I can measure whether the graph earns its keep. Then came links and inputs. A backfill re-audited 1,946 old topic links, with Claude Fable adjudicating the 783 disputed ones, and lifted the 3,543 research claims linked to a company or person from 55% to 82%. New data lanes started feeding it: weekly job-posting counts from public hiring boards, and trending Hugging Face models with the week's papers. The PII guard learned international phone formats and got a watcher whose failure triggers were registered before it ran."
+  },
+  "2026-11-02": {
+    "headline": "Before removing a column of email addresses, I rehearsed it on a twin",
+    "summary": "My knowledge graph still had a legacy email column. A September scrub had emptied it, but nobody had dropped it, and it was blocking the database backstop that keeps contact details out for good. Dropping a production column is hard to take back, so I wrote the rehearsal as code: the backstop and the drop run end to end against a twin database, and the transcript goes in the repo. Every gate came back green on 2 Nov, and that evidence went to the separate production step. The PII guard also learned to catch US numbers with a leading 1, which it had been missing."
+  },
+  "2026-10-31": {
+    "headline": "I loosened my own rules, and let tests do the policing",
+    "summary": "I audited the process rules from the September reset and cut the ones that slowed work without protecting anything. The size cap on CLAUDE.md became an inclusion test, Linear became the one list for open work, and the guardrails I kept are the ones on irreversible effects. To make that safe, the offline scripts got selftests, and CI runs them whenever a script changes. The public hub added long reads for each room, a themes index, and a public read-only MCP server so other agents can query the rooms. For the job search I shipped /tailor-resume and a mock interviewer that scores seven dimensions and runs failure-path rounds."
+  },
   "2026-10-24": {
     "headline": "I graded my own AI checker, then made the one Notion writer prove itself against the real thing",
     "summary": "I labelled 58 of my output-evaluator's verdicts myself. It agreed with me on 54 of 57, against 37 if I'd had no checker, so it now does the first pass on every public draft. Then I closed the gaps the audit had found. Every Notion write now goes through one writer that a tested validator constrains: known databases only, approved pages only, no contact details I didn't supply. CI now blocks any agent that can both read the web and write. And I cut the skill library from 278 to 189. The lesson of the day came from testing on a real scratch page: Notion silently escapes HTML comments, which would have broken every edit the design depended on. It passed review and failed on contact with the real system."
