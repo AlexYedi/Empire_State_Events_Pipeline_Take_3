@@ -10,8 +10,8 @@ is the `factory-gate` workflow, which runs the shared core from `AlexYedi/alex-f
 | T2 | Everything else, and any guard, gate, PII, writer, spine, SQL or `.github` change; the policy docs (`agent-routing.md`, `factory-merge-tiers.md`, `platform-constraints.md`); and every `.claude/scripts` file a Mac mini job runs | Alex approves and merges |
 
 No tier auto-merges (YED-560, decision 3): every merge to `main` is Alex's click. The gate decides
-whether a PR may merge, not when. The gate decision is the `factory-verdict` check, posted by the factory App. No approval count
-is required, so a code owner's "Request changes" blocks a PR of any tier until that owner approves.
+whether a PR may merge, not when. The gate decision is the `factory-verdict` check, posted by the
+factory App. No approval count is required, so a code owner's "Request changes" blocks a PR of any tier until that owner approves.
 
 Rules for agents opening PRs:
 
