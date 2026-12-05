@@ -48,7 +48,7 @@ Start from the `claims` list in `output_checks.py` output (sentences with figure
 
 1. **Verdict:** `PASS` (no fails) or `FAIL n` with the count per code.
 2. **Findings table:** item · code · evidence (transcript section and speaker, slide photo file, URL, or brief line) · direction for fails (exact words, correct speaker, verify / soften / cut). Fails first.
-3. **Not checked:** inputs you lacked (no slides, no brief, no transcript for a talk) and what that leaves unverified.
+3. **Not checked:** inputs you lacked (no slides, no brief, no transcript for a talk) and what that leaves unverified. When the parent passes `output_checks.py pronouns` JSON (YED-292), each finding is an `UNSOURCED` fail in the table (direction: the stated pronoun, or they/them or the name); `not_checked: true` (exit 5, a brief with no Pronouns field) goes here, never under pass.
 4. **Calibration note:** codes are v0, checked against Alex's 58-item label set (2026-10-24: agreed on 54 of 57 against 37 for no evaluator; fails held up 25 of 28, passes 29 of 29; misses not yet measured). List any item where you were unsure, so it becomes a labeling example.
 
 Then the teaching contract, short:

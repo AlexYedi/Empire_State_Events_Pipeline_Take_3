@@ -11,7 +11,8 @@
            the same checks, but no hook rule (a 200-280 character standalone post is valid). Rules in
            .claude/references/x-content.md. Exit 4 when there is any finding.
   pronouns A draft against a people file (person-researcher return or brief) whose person blocks carry a
-           `Pronouns:` field (YED-292). Flags he/him/his/she/her near a person whose field is `unstated`.
+           `Pronouns:` field (YED-292). Flags he/him/his/she/her near a person whose field is `unstated`, or
+           the opposite of a stated he/she (kind: unstated | mismatch).
            Exit 4 on any finding, 5 when the people file has no Pronouns field (not checked, never a pass).
 
 The output is JSON for the evaluator agent to read. It never edits the draft.
@@ -203,6 +204,7 @@ def cmd_x(args):
 # pronouns — YED-292: a gendered pronoun about a person whose Pronouns field is `unstated`
 # ---------------------------------------------------------------------------
 GENDERED = re.compile(r"\b(he|his|him|himself|she|her|hers|herself)\b", re.I)
+FEMININE = {"she", "her", "hers", "herself"}
 PERSON_HEADING = re.compile(r"^\s*#{2,6}\s+(.+)$")
 PERSON_BOLD = re.compile(r"^\s*(?:[-*]\s+)?\*\*([^*:]+)\*\*")  # "- **Name** — ..." (a "**Label:**" is not a name)
 PRONOUNS_LINE = re.compile(r"^\s*(?:[-*]\s+)?\**Pronouns:\**\s*(.+)$", re.I)  # a field line, not prose about pronouns
@@ -226,7 +228,8 @@ def parse_pronoun_fields(text):
 
 def check_pronouns(draft, people_text):
     """Flag each he/him/his/she/her whose nearest preceding named person (full, first or last name, within
-    PRONOUN_WINDOW chars) has `Pronouns: unstated`. Lists findings; never edits the draft."""
+    PRONOUN_WINDOW chars) has `Pronouns: unstated`, or a stated he/she the pronoun contradicts. Lists findings; never
+    edits the draft."""
     fields = parse_pronoun_fields(people_text)
     if not fields:
         return {"check": "pronouns", "findings": [],
@@ -242,8 +245,12 @@ def check_pronouns(draft, people_text):
     findings = []
     for m in GENDERED.finditer(draft):
         before = [(pos, name) for pos, name in mentions if pos < m.start() and m.start() - pos <= PRONOUN_WINDOW]
-        if before and fields[before[-1][1]].lower().startswith("unstated"):
-            findings.append({"person": before[-1][1], "pronoun": m.group(),
+        field = fields[before[-1][1]].lower() if before else ""
+        stated = re.match(r"(she|he)\b", field)  # a they/… or mixed field is not judged
+        kind = "unstated" if field.startswith("unstated") else \
+            "mismatch" if stated and (m.group().lower() in FEMININE) != (stated.group(1) == "she") else None
+        if kind:
+            findings.append({"person": before[-1][1], "pronoun": m.group(), "kind": kind,
                              "context": draft[max(0, m.start() - 70):m.end() + 30].replace("\n", " ")})
     return {"check": "pronouns", "people": fields, "findings": findings,
             "summary": {"people": len(fields), "findings": len(findings), "not_checked": False}}
@@ -455,6 +462,13 @@ def pronouns_selftest(ck, td):
        len(check_pronouns("Dessa opened the night. She argued for evals.", people)["findings"]) == 1)
     ck("pronouns: they/them for the unstated person and he for the stated person pass",
        check_pronouns("Dessa said their team ships weekly. Raj Patel said his did not.", people)["findings"] == [])
+    stated = people + "#### Mira Okafor — VP, Gamma (speaker)\n- **Pronouns:** she/her — https://gamma.example/mira\n"
+    ck("pronouns: a stated he/him person written as 'her' is flagged mismatch",
+       [f["kind"] for f in check_pronouns("Raj Patel opened. Her keynote ran long.", stated)["findings"]]
+       == ["mismatch"])
+    ck("pronouns: a stated she/her person written as 'his' is flagged mismatch; 'her' passes",
+       [f["kind"] for f in check_pronouns("Okafor gave his talk. Okafor thanked her team.", stated)["findings"]]
+       == ["mismatch"])
     live = "#### Tanny Kang — COO, Vibranium Labs (host)\n- **Pronouns:** `unstated`. Both pages returned HTTP 403.\n"
     ck("pronouns: a backticked `unstated` with a trailing note (live run, 5 Dec) still counts as unstated",
        len(check_pronouns("Kang hosted. His company makes Vibe AI.", live)["findings"]) == 1)
