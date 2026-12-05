@@ -294,6 +294,13 @@ def semantic_audit(attempts: list[tuple[str, object]], rows: list | None) -> str
     return f"semantic: RETRIED (rpc {trail}) n={n}"
 
 
+def degraded_banner(tokens_: list[str]) -> str | None:
+    """Pure. The pack's first line when any semantic pull FAILED (dense-only fallback or nothing). RETRIED is not
+    degraded: the keyword half still ran. Exit code is unchanged; the banner is the signal."""
+    bad = [t for t in tokens_ if t.startswith("semantic: FAILED")]
+    return f"> ⚠ Graph search degraded: {'; '.join(bad)}. Treat this pack as partial." if bad else None
+
+
 def semantic_claims(text: str, ids: list[str], n: int) -> tuple[list[dict], str]:
     from dockb_common import embed_query, vec_literal
     rows, attempts = hybrid(vec_literal(embed_query(text)), text, {"match_count": n, "filter_entity_ids": None})
@@ -493,6 +500,9 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
             lines.insert(2, "> ⚠️ **RETRIEVAL FAILURE** — the graph holds claims for these entities but this pack "
                             "kept none. Do not proceed as if there were no prior knowledge; investigate "
                             "(embedding model mismatch? RPC error? budget too small?).\n")
+    banner = degraded_banner([sem_line])
+    if banner:
+        lines[:0] = [banner, ""]
     return "\n".join(lines), {**audit, "audit_line": audit_line}, rc
 
 
@@ -726,7 +736,9 @@ def ask(question: str, before: str | None, exclude_events: list[str], budget: in
             "rooms": by_event(room), "web": web,
             "audit": {"tries": t, "kept_room": len(room), "kept_web": len(web), "cut": cut, "tokens": used,
                       "budget": budget, "audit_line": audit_line}}
-    return render_ask(question, filt, room, web, cov, audit_line), data
+    md = render_ask(question, filt, room, web, cov, audit_line)
+    banner = degraded_banner([x["semantic"] for x in t])
+    return (f"{banner}\n\n{md}" if banner else md), data
 
 
 # ---- usage logging (YED-262)-------------------------------------------------------------------
@@ -1011,6 +1023,12 @@ def selftest() -> bool:
          and semantic_audit(a2, r2) == "semantic: FAILED (rpc 500 ×2, dense-only fallback n=2) "
                                        "[kw12→500, kw6→500, dense-only→200]"
          and semantic_audit(a3, r3) == "semantic: FAILED (rpc kw12→500, kw6→500, dense-only→500) n=0, no semantic half"),
+        ("banner: FAILED (dense-only or none) -> one partial-pack line carrying the token; ok / RETRIED -> none",
+         degraded_banner([semantic_audit(a2, r2)]) == "> ⚠ Graph search degraded: " + semantic_audit(a2, r2)
+         + ". Treat this pack as partial."
+         and degraded_banner(["semantic: ok (rpc kw12→200) n=200", semantic_audit(a3, r3)]).count("FAILED") == 1
+         and degraded_banner([semantic_audit(a1, r1), "semantic: ok (rpc kw12→200) n=30"]) is None
+         and degraded_banner(["semantic: skipped (no seed text)"]) is None),
     ]
     checks += [_main_sidecar_check()]
     for name, good in checks:
