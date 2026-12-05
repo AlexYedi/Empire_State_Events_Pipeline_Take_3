@@ -1,5 +1,6 @@
 ---
 description: "Pull events from the 'Going to Events' Google Calendar (next 14 days), find new ones (parsed from a PIPELINE block in the description, else from the raw organizer description), and run /event-deep-research + pre-event-content on each — one event at a time with continue-or-quit control between events."
+argument-hint: "[--no-graph]"
 ---
 
 # /check-new-events
@@ -23,6 +24,8 @@ This command runs when:
 ## Required inputs
 
 None. The calendar ID and time window are hardcoded; the PIPELINE block is the structured input when present; the raw organizer description is the fallback.
+
+**(Optional) `--no-graph`**, anywhere in the arguments: the pilot's control arm (YED-567). It is passed through unchanged to every event's `/event-deep-research` (Step 6a) and `pre-event-content` (Step 6b) run in this batch. Name it in the Step 5 summary and the Step 7 summary.
 
 ## Step 1 — Query Google Calendar
 
@@ -152,6 +155,8 @@ URL: [URL parsed in Step 3]
 
 The Google Calendar Event ID line is the deterministic join key for downstream `/post-event-content` runs against Granola. `/event-deep-research` writes it (inline, Step 4) to the Events DB `Google Calendar Event ID` text property.
 
+If this batch was started with `--no-graph`, append `--no-graph` on its own line after the URL line.
+
 This is the format `/event-deep-research` already accepts (per its required-inputs spec: "natural-language description with cues like 'Speaker: Jane Smith, CTO at Acme; Topics: agentic systems, enterprise AI'").
 
 Follow **all** steps of `/event-deep-research` exactly — Steps 1 through 6 **and Step 4.5 (Render + append the Deep Read)**, which sits between Steps 4 and 5. Step 4.5 is easy to skip precisely because it is not an integer step, but it is **mandatory**: it renders the Deep Read body (the ~40-min field-guide commute read) beneath the Scan head. A run that commits the Scan head but leaves the Event page's `## Deep Read` marker at pending (`⟦deep-read: pending⟧`, or legacy `\<!-- deep\_read\_rendered: pending -->`) is **incomplete, not done** — the brief will look thin. Track any such event and surface it in the Step 7 summary (see the "Deep Read PENDING" block below). Include the three human-in-the-loop checkpoints (entity confirm, triage approval, brief approval); do NOT bypass any approval gate.
@@ -162,7 +167,7 @@ When Step 1 (entity confirm) runs, the entities will largely already be in the i
 
 ### 6b. Run pre-event-content
 
-After `/event-deep-research` completes (Notion + HubSpot writes done), invoke the `pre-event-content` skill for the same event. It pulls the research brief from Notion automatically.
+After `/event-deep-research` completes (Notion + HubSpot writes done), invoke the `pre-event-content` skill for the same event. It pulls the research brief from Notion automatically. If the batch was started with `--no-graph`, invoke it with `--no-graph` too.
 
 Output: LinkedIn post drafts + speaker/host DMs in Notion Content Drafts (`needs_review` status).
 
