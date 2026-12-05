@@ -386,10 +386,27 @@ def list_host(v: str) -> str:
     return v
 
 
+def single_sender(raw: str) -> tuple[str, str]:
+    """(display name, address) only when From names exactly one well-formed address, else ("", "").
+
+    parseaddr alone differs by interpreter: CVE-2023-27043-patched builds return ("", "") for
+    "a@x, b@y", older ones return the first address, so a multi-address From was read on one
+    machine and dropped on another. getaddresses() splits the list on every version; we accept
+    one entry with one "@" and nothing else. Empty = unparsable = dropped by classify()."""
+    pairs = [(n, a) for n, a in email.utils.getaddresses([raw or ""]) if n or a]
+    if len(pairs) != 1:
+        return "", ""
+    name, addr = pairs[0]
+    local, at, domain = (addr or "").strip().partition("@")
+    if not at or not local or not domain or "@" in domain or any(c.isspace() for c in addr.strip()):
+        return "", ""
+    return name, addr.strip()
+
+
 def record(msg: dict, labels_by_id: dict) -> dict:
     """The metadata record kept for one message. Never the sender's address: display name + domain only."""
     h = headers_of(msg)
-    name, addr = email.utils.parseaddr(h.get("from", ""))
+    name, addr = single_sender(h.get("from", ""))
     local_part, _, domain = (addr or "").strip().lower().partition("@")
     lid = list_host(h.get("list-id", ""))
     return {
@@ -520,7 +537,7 @@ def fetch_context(today: dt.date) -> dict:
             if st == 200:
                 ctx[key] = sorted({clip(r["name"], 60) for r in rows if r.get("name")})
         ctx["sources"]["graph"] = "ok"
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         ctx["sources"]["graph"] = f"failed ({type(e).__name__})"
     return ctx
 
@@ -1106,7 +1123,7 @@ def citations_by_sender() -> dict:
         for r in rows:
             c[(r.get("metadata") or {}).get("sender_key")] += len(r.get("claim_usage") or [])
         return dict(c)
-    except Exception:
+    except (Exception, SystemExit):
         return {}
 
 
@@ -1340,7 +1357,7 @@ def info_citations(days: int) -> int | None:
         since = iso(now_utc() - dt.timedelta(days=days))
         st, rows = req("GET", f"/claim_usage?select=id,claim!inner(lane)&claim.lane=eq.email_channel&used_at=gte.{since}")
         return len(rows) if st == 200 else None
-    except Exception:
+    except (Exception, SystemExit):      # spine_client exits when the key is missing
         return None
 
 
@@ -1381,7 +1398,7 @@ def sweep_hosts(days: int = 28) -> collections.Counter:
     return c
 
 
-def diagnostic_card(trigs: list[dict], today: dt.date) -> dict:
+def diagnostic_card(trigs: list[dict], today: dt.date, cites=None) -> dict:
     """Sources, extraction, consumption, then options with a recommendation (YED-569, 5 Dec)."""
     ledger = load(path("senders.json"), {}) or {}
     since = (today - dt.timedelta(days=28)).isoformat()
@@ -1389,7 +1406,6 @@ def diagnostic_card(trigs: list[dict], today: dt.date) -> dict:
     known = set(ledger)
     missing = [h for h, n in sweep_hosts().most_common(40) if not any(domain_in(k, (h,)) or domain_in(h, (k,)) for k in known)][:8]
     written = sum(1 for r in window_log(28, today) if r["stage"] == "reader" and "graph" in (r.get("route") or ""))
-    cites = info_citations(28)
     context = [t["why"] for t in trigs] + [
         f"Sources: {len(demoted)} sender demotion(s) in 28 days" + (": " + "; ".join(demoted[:5]) if demoted else "") + ".",
         "Publishers the theme sweeps cite that don't reach the inbox: " + (", ".join(missing) or "none found") + ".",
@@ -1422,7 +1438,7 @@ def cmd_revisit(a) -> int:
     if not trigs:
         print("EMAIL revisit: no trigger")
         return EXIT_SILENT
-    doc = diagnostic_card(trigs, today)
+    doc = diagnostic_card(trigs, today, info_citations(28))
     cid = f"em-revisit-{today.isoformat()}"
     dump({"id": cid, "doc": doc}, path("cards", f"{cid}.json"))
     for t in trigs:
@@ -1507,6 +1523,11 @@ def selftest() -> bool:
     t("denylist label applies even when From doesn't parse", classify(bad, deny, allow, {}, set()) == (None, "denylist"))
     t("unparsable From without a denylisted label is dropped, never read",
       classify(record(msg("21", "a@x.example, b@y.example", "Hi"), lab), deny, allow, {}, set()) == (None, "no_sender"))
+    t("single_sender: one address parses, name kept",
+      single_sender("Ben <ben@stratechery.com>") == ("Ben", "ben@stratechery.com"))
+    t("single_sender: two addresses, group syntax, bare name, empty all refuse (any Python version)",
+      all(single_sender(v) == ("", "") for v in
+          ("a@x.example, b@y.example", "Undisclosed recipients:;", "Just A Name", "", "a@@x.example")))
     r8 = record(cases[7][0], lab)
     t("record: sender_key from List-Id, no address kept", r8["sender_key"] == "news.a16z.news"
       and "@" not in json.dumps({k: v for k, v in r8.items() if k != "_local"}))
@@ -1615,7 +1636,7 @@ def selftest() -> bool:
           {x["key"] for x in tr} == {"info", "hiring", "card"})
         t("revisit: nothing fires before the window has run", triggers(dt.date(2026, 12, 9), "2026-12-07", 0, []) == [])
         t("revisit: unknown citations (None) never fire info", all(x["key"] != "info" for x in triggers(dt.date(2027, 1, 6), "2026-12-07", None, eng)))
-        doc = diagnostic_card(tr, dt.date(2027, 1, 6))
+        doc = diagnostic_card(tr, dt.date(2027, 1, 6), cites=0)
         t("revisit: diagnostic card has sources, extraction, consumption and a kill option that stays Alex's",
           doc["kind"] == "decision" and any("Sources" in c for c in doc["context"]) and any("Extraction" in c for c in doc["context"])
           and any("Consumption" in c for c in doc["context"]) and any(o["key"] == "kill" for o in doc["options"])
