@@ -1624,6 +1624,8 @@ def selftest() -> bool:
         t("heartbeat: stale after 2h inside the window", stale(ny(12, 0), iso(ny(9, 30))))
         t("heartbeat: fresh run is fine", not stale(ny(12, 0), iso(ny(11, 0))))
         t("heartbeat: quiet overnight", not stale(ny(23, 0), iso(ny(17, 30))))
+        t("heartbeat 19:15: healthy 17:30 close-out is fine", not stale(ny(19, 15), iso(ny(17, 30))))
+        t("heartbeat 19:15: a missed 17:30 close-out (last run 17:00) alerts", stale(ny(19, 15), iso(ny(17, 0))))
         # pings dedupe (dry run)
         os.environ["EMAIL_DRY_RUN"] = "1"
         w1 = ping("urgent", "x1", "t", "b")

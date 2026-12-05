@@ -12,7 +12,7 @@ set -u
 PY="${PY:-.venv/bin/python}"
 EC=.claude/scripts/email_channel.py
 BUDGET="${EMAIL_BUDGET_USD:-4}"
-MODE="${1:-auto}"
+MODE="${EMAIL_MODE:-${1:-auto}}"   # EMAIL_MODE=catchup forces the card path (dry runs)
 FAIL=0
 
 OUT="$("$PY" "$EC" fetch --mode "$MODE")"; RC=$?
@@ -37,7 +37,9 @@ if [[ $RC -eq 0 ]]; then
 fi
 
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
-if [[ "$M" == "catchup" || "$M" == "closeout" ]]; then
+if [[ $FAIL -ne 0 && ( "$M" == "catchup" || "$M" == "closeout" ) ]]; then
+  echo "   reader/check/route failed: no card, prune or revisit this run; the card waits for the next clean batch"
+elif [[ "$M" == "catchup" || "$M" == "closeout" ]]; then
   # The daily card goes out at the catch-up (or at the close-out if the mini missed the morning; `card` sends at most
   # one a day). Mondays: prune first (so the hygiene list is on the card), then the weekly recall audit; the first
   # Monday of the month adds the 5-item spot-check. prune/audit/revisit each run at most once per their period.

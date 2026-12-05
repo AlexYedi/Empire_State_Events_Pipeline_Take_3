@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- YED-571: email-channel heartbeat, its own job so a dead email job can't silence its own alarm. Hourly at :45,
-     08:45-19:45 local; exits 11 (one alert a day through alert.py) when no email run landed in the last 2 hours. -->
+<!-- YED-571: email-channel heartbeat, its own job so a dead email job can't silence its own alarm. Hourly at :45
+     08:45-18:45, plus 19:15 (catches a missed 17:30 close-out: 2h15 after a 17:00 poll); exits 11 (one alert a day through alert.py) when no email run landed in the last 2 hours. -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.esep.email-heartbeat</string>
@@ -24,7 +24,7 @@
     <dict><key>Hour</key><integer>16</integer><key>Minute</key><integer>45</integer></dict>
     <dict><key>Hour</key><integer>17</integer><key>Minute</key><integer>45</integer></dict>
     <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>45</integer></dict>
-    <dict><key>Hour</key><integer>19</integer><key>Minute</key><integer>45</integer></dict>
+    <dict><key>Hour</key><integer>19</integer><key>Minute</key><integer>15</integer></dict>
   </array>
   <key>RunAtLoad</key><false/>
   <key>StandardOutPath</key><string>/Users/sameoldexpressions/Library/Logs/esep-runner/launchd-email-heartbeat.log</string>

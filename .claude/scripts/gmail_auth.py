@@ -99,6 +99,10 @@ def wait_for_code(state: str, port: int, timeout_s: int = 300) -> str:
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            if not ({"code", "error", "state"} & set(q)):      # /favicon.ico and other stray hits: ignore
+                self.send_response(404)
+                self.end_headers()
+                return
             if q.get("state", [""])[0] != state:
                 box["error"] = "state mismatch"
             elif "error" in q:
