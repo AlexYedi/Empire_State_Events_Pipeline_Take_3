@@ -38,6 +38,7 @@
       ".claude/scripts/substrate.py",
       ".claude/scripts/market_brief.py",
       ".claude/scripts/inbox_refresh.py",
+      ".claude/scripts/email_channel.py",
       ".claude/scripts/sweep_*.py",
       "supabase/**",
       "**/*.sql"
