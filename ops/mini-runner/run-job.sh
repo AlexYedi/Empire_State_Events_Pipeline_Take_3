@@ -74,7 +74,7 @@ load_claude_token() {
   done < .env
   [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]] && echo "auth: long-lived token from .env" || echo "auth: no CLAUDE_CODE_OAUTH_TOKEN in .env; keychain login"
 }
-[[ "$JOB" == (smoke|sweep|brief|inbox) ]] && load_claude_token
+[[ "$JOB" == (smoke|sweep|brief|inbox|email) ]] && load_claude_token
 
 # YED-411 step 2: one-way sync of private inputs, laptop -> mini. The laptop is the source; nothing is ever deleted.
 # Lands in PRIVATE (outside every git work tree), then installs into the runner checkout only where git ignores the
@@ -191,6 +191,21 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
       PY="$PY" zsh ops/mini-runner/inbox-refresh.sh
     RC=$?
     ;;
+  email)
+    # YED-571 / ADR-18: email channel, slice one (hiring + information). launchd wakes it at 06:30, every 30 min, and
+    # 17:30; email_channel.py decides the mode (catch-up, close-out or a code-only poll). Gmail is read with the
+    # read-only token in $ESEP_PRIVATE (gmail_auth.py), never through a connector. The reader run holds no tools.
+    # Watch cards (event topics for calendar weighting) come from the laptop mirror, like the inbox job.
+    sync_inputs >/dev/null 2>&1 && echo "pre-email sync OK" || echo "WARN: pre-email sync failed; using last mirror"
+    INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" ESEP_PRIVATE="$PRIVATE" PY="$PY" zsh ops/mini-runner/email-channel.sh auto
+    RC=$?
+    ;;
+  email-heartbeat)
+    # YED-571: alerts when no email run has landed for 2 hours inside 07:00-19:30 ET. Runs from its own plist, so a
+    # dead email job can't silence its own alarm. No model, no Gmail call; reads the cursor file only.
+    "$PY" .claude/scripts/email_channel.py heartbeat
+    RC=$?
+    ;;
   export)
     # YED-384 plan B3: incremental Notion export of brief bodies from the last run's cursor. Read-only against Notion
     # (notion_export.py only GETs); writes only the gitignored OUT folder and notion-export.watermark.json.
@@ -262,12 +277,12 @@ PYEOF
     RC=$?
     ;;
   *)
-    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, export, brief, parity)"; RC=64 ;;
+    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, export, brief, parity)"; RC=64 ;;
 esac
 echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
 # Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus a notification and ALERTS.txt; once per job per day),
 # and a login check after every model job. alert.py never changes the exit code.
 "$PY" ops/mini-runner/alert.py job "$JOB" "$RC" "$LOG"
 # brief runs no model, but it is the one job sure to run every Monday: a weekly early warning before sweeps start failing.
-[[ "$JOB" == (sweep|smoke|brief|inbox) ]] && "$PY" ops/mini-runner/alert.py login
+[[ "$JOB" == (sweep|smoke|brief|inbox|email) ]] && "$PY" ops/mini-runner/alert.py login
 exit $RC
