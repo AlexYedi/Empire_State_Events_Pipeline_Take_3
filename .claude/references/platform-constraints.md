@@ -25,6 +25,7 @@
 | `Stop` hooks fire at the end of every TURN, not at session close | harness | a Stop-hook gate must stay silent while a run is in progress (key it on the live event claim) and evaluate at claim release/expiry. Never wait on background work by ending turns: a blocking Stop hook re-invokes the model with full context and burns tokens in a loop. Use `run_in_background` + its completion notification, or Monitor | 2026-09-27 |
 | ~10% of fresh TCP connects stall on the SYN (every host: Supabase, Notion, Linear, Google) | local Wi-Fi/router/ISP, not a vendor | reuse one keep-alive connection: new REST code goes through `spine_client.req`; never a per-call `urlopen` loop. A "mysteriously slow" script or `urlopen … timed out` → suspect this first (YED-149, PR #151) | 2026-09-27 |
 | Two live sessions on one checkout churn HEAD / drop commits | shared working tree | one worktree per workstream; `reconciliation-terminal-charter.md` | 2026-08-21 |
+| Headless `claude -p` cannot reach the Command Center artifact (init event lists no artifact tools, claude.ai connectors on or off) | the artifacts server is attached to interactive clients only | unattended jobs write the card document to a file and deliver to Linear; a session posts it with the artifacts `db_write` tool (`email_channel.py cc-ops`, YED-571) | 2026-12-05 |
 
 ## Notion
 | Constraint | Cause | Workaround | Since |
