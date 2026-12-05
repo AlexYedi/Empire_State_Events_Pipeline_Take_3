@@ -1,19 +1,22 @@
 #!/bin/zsh
-# Email channel, slice one (YED-571, ADR-18). Called by run-job.sh `email` on the mini (launchd: 06:30, every 30 min,
-# 17:30), or by hand:  zsh ops/mini-runner/email-channel.sh [auto|poll|catchup|closeout]
+# Email channel (YED-571, ADR-18; delivery v2 YED-584, ADR-19). Called by run-job.sh `email` on the mini (launchd:
+# every 30 min 06:30-19:30, which includes the 06:30 / 12:00 / 17:00 digest slots), or by hand:
+#   zsh ops/mini-runner/email-channel.sh [auto|poll|catchup|midday|closeout]
 #
 # The fetch is code only (email_channel.py, read-only Gmail token, no model). The ONE model step is the reader:
 #   reader   email-triager, sonnet, --tools "" (no tools at all), no MCP (--strict-mcp-config, and run-job.sh turns
 #            claude.ai connectors off), project settings only, dontAsk. Prompt on stdin; output = one JSON manifest
 #            that email_channel.py `check` validates before anything is written.
-# Every write happens in email_channel.py (the parent): private email_signal claims through spine_client, the
-# card file, Linear pings. Email text is never echoed into this log; only counts are.
+# Every write happens in email_channel.py (the parent), never in a model: private email_signal claims through
+# spine_client, HubSpot tasks (tasks only; contacts and companies are refused in code), Slack DMs with the bot token
+# (no model holds it). Email text is never echoed into this log; only counts are.
 set -u
 PY="${PY:-.venv/bin/python}"
 EC=.claude/scripts/email_channel.py
 BUDGET="${EMAIL_BUDGET_USD:-4}"
-MODE="${EMAIL_MODE:-${1:-auto}}"   # EMAIL_MODE=catchup forces the card path (dry runs)
-FAIL=0
+MODE="${EMAIL_MODE:-${1:-auto}}"   # EMAIL_MODE=catchup forces a digest batch (dry runs)
+FAIL=0       # reader / check / route / digest
+TFAIL=0      # HubSpot tasks, kept apart so a task failure can't mask a failed reader batch
 
 OUT="$("$PY" "$EC" fetch --mode "$MODE")"; RC=$?
 RUN="${OUT##*$'\n'}"
@@ -36,19 +39,31 @@ if [[ $RC -eq 0 ]]; then
   fi
 fi
 
+# Hiring -> HubSpot tasks on every run (a failed write stays queued and retries here next run).
+"$PY" "$EC" tasks; TRC=$?
+[[ $TRC -ne 0 && $TRC -ne 10 ]] && { echo "   tasks failed (exit $TRC); hiring stays queued"; TFAIL=9; }
+
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
-if [[ $FAIL -ne 0 && ( "$M" == "catchup" || "$M" == "closeout" ) ]]; then
-  echo "   reader/check/route failed: no card, prune or revisit this run; the card waits for the next clean batch"
-elif [[ "$M" == "catchup" || "$M" == "closeout" ]]; then
-  # The daily card goes out at the catch-up (or at the close-out if the mini missed the morning; `card` sends at most
-  # one a day). Mondays: prune first (so the hygiene list is on the card), then the weekly recall audit; the first
-  # Monday of the month adds the 5-item spot-check. prune/audit/revisit each run at most once per their period.
-  # Audits never fail the job.
-  if [[ "$(date +%u)" == "1" ]]; then
+if [[ "$M" == (catchup|midday|closeout) ]]; then
+  # Digest runs read Alex's reactions on the last 3 days of digest messages first (✅ act / 👀 knew it / 🔇 noise).
+  "$PY" "$EC" reactions; XRC=$?; [[ $XRC -ne 0 && $XRC -ne 10 ]] && echo "   reactions failed (exit $XRC)"
+  # Mondays' catch-up prunes first, so the hygiene list is in that morning's digest.
+  if [[ "$M" == "catchup" && "$(date +%u)" == "1" ]]; then
     "$PY" "$EC" prune; PRC=$?; [[ $PRC -ne 0 && $PRC -ne 10 ]] && echo "   prune failed (exit $PRC)"
   fi
-  "$PY" "$EC" card --deliver "${EMAIL_CARD_DELIVER:-linear}"; CRC=$?
-  [[ $CRC -ne 0 && $CRC -ne 10 ]] && { echo "   card failed (exit $CRC)"; FAIL=8; }
+fi
+if [[ $FAIL -ne 0 && "$M" == (catchup|midday|closeout) ]]; then
+  "$PY" "$EC" reopen --run "$RUN"
+  echo "   reader/check/route failed: no digest this run; slot reopened, the next wake reruns the batch"
+else
+  # The digest goes out once per slot (06:30, 12:00, 17:00). It runs on every wake, so a failed send retries on the
+  # next one; `digest` decides whether the current slot is still owed.
+  if [[ "$M" == (catchup|midday|closeout) ]]; then "$PY" "$EC" digest --slot "$M"; else "$PY" "$EC" digest; fi; DRC=$?
+  [[ $DRC -ne 0 && $DRC -ne 10 ]] && { echo "   digest failed (exit $DRC)"; FAIL=8; }
+fi
+if [[ "$M" == "catchup" ]]; then
+  # Mondays: the weekly recall audit; the first Monday of the month adds the 5-item spot-check. Audits never fail
+  # the job. prune/audit/revisit each run at most once per their period.
   if [[ "$(date +%u)" == "1" ]]; then
     "$PY" "$EC" audit; ARC=$?; [[ $ARC -ne 0 && $ARC -ne 10 ]] && echo "   audit did not complete (exit $ARC)"
     if [[ "$(date +%d)" -le 7 ]]; then
@@ -58,5 +73,6 @@ elif [[ "$M" == "catchup" || "$M" == "closeout" ]]; then
   "$PY" "$EC" revisit; RRC=$?
   [[ $RRC -ne 0 && $RRC -ne 10 ]] && echo "   revisit failed (exit $RRC)"
 fi
+[[ $FAIL -eq 0 ]] && FAIL=$TFAIL
 echo "EMAIL: done ($M), exit $FAIL"
 exit $FAIL

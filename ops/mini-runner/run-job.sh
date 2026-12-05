@@ -192,9 +192,10 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     RC=$?
     ;;
   email)
-    # YED-571 / ADR-18: email channel, slice one (hiring + information). launchd wakes it at 06:30, every 30 min, and
-    # 17:30; email_channel.py decides the mode (catch-up, close-out or a code-only poll). Gmail is read with the
-    # read-only token in $ESEP_PRIVATE (gmail_auth.py), never through a connector. The reader run holds no tools.
+    # YED-571 / ADR-18, delivery v2 YED-584 / ADR-19: email channel (hiring + information). launchd wakes it every 30
+    # min 06:30-19:30; email_channel.py decides the mode (06:30 / 12:00 / 17:00 digest batches, else a code-only poll).
+    # Gmail is read with the read-only token in $ESEP_PRIVATE (gmail_auth.py), never through a connector; the Slack
+    # bot token and slack.json live there too. The reader run holds no tools. Hiring -> HubSpot tasks, news -> Slack DM.
     # Watch cards (event topics for calendar weighting) come from the laptop mirror, like the inbox job.
     sync_inputs >/dev/null 2>&1 && echo "pre-email sync OK" || echo "WARN: pre-email sync failed; using last mirror"
     INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" ESEP_PRIVATE="$PRIVATE" PY="$PY" zsh ops/mini-runner/email-channel.sh auto
