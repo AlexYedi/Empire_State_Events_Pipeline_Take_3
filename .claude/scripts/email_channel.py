@@ -86,6 +86,7 @@ MAX_READER_RETRIES = 2
 DIGESTS = (("catchup", dt.time(6, 30)), ("midday", dt.time(12, 0)), ("closeout", dt.time(17, 0)))
 DIGEST_MODES = tuple(m for m, _ in DIGESTS)
 WEEK_DAYS = 6                # the coming week = today + 6 days
+CONTEXT_VERSION = "v2"       # bump when fetch_context's shape changes: an older day's cache is then refetched
 ACTIVE = (dt.time(7, 0), dt.time(19, 30))
 HEARTBEAT_GAP = dt.timedelta(hours=2)
 EXIT_SILENT = 10
@@ -562,7 +563,7 @@ def fetch_context(today: dt.date) -> dict:
                 host = (urllib.parse.urlsplit(url).hostname or "").lower().removeprefix("www.")
                 if host:
                     ctx["role_domains"].append(host)
-                ctx["interviews"].append({"id": p["id"].replace("-", "")[:12], "company": comp,
+                ctx["interviews"].append({"id": p["id"].replace("-", "")[:12], "company": comp, "domain": host,
                                           "role": clip(_title(p, "Role Title"), 100),
                                           "status": ((props.get("Status") or {}).get("select") or {}).get("name", "")})
             ctx["sources"]["notion"] = "ok"
@@ -605,7 +606,7 @@ def fetch_context(today: dt.date) -> dict:
 
 
 def context_for(today: dt.date, refresh=False) -> dict:
-    p = path("context", f"{today.isoformat()}.json")
+    p = path("context", f"{today.isoformat()}.{CONTEXT_VERSION}.json")
     c = None if refresh else load(p)
     if c is None or (c.get("sources") or {}).get("notion") not in ("ok", "no NOTION_TOKEN"):
         c = fetch_context(today)
@@ -1169,12 +1170,13 @@ def task_domain(from_domain: str) -> str:
     return "" if not d or domain_in(d, ATS_DOMAINS) or domain_in(d, FREEMAIL) else d
 
 
-def role_for(h: dict, roles: list[dict], role_domains: list[str]) -> dict | None:
+def role_for(h: dict, roles: list[dict]) -> dict | None:
     """The live Roles DB process this hiring email belongs to: sender domain matches the role's company URL, or the
     role's company name appears in the subject or headline."""
     dom = (h.get("from_domain") or "").lower()
     text = f"{h.get('subject', '')} {h.get('headline', '')}".lower()
-    for r, host in zip(roles, role_domains + [""] * len(roles)):
+    for r in roles:                   # each role carries its own domain (a role without a Company URL has "")
+        host = r.get("domain") or ""
         if (host and domain_in(dom, (host,))) or (len(r.get("company") or "") >= 3 and r["company"].lower() in text):
             return r
     return None
@@ -1258,7 +1260,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     if not hq:
         return EXIT_SILENT
     ctx = context_for(local(now).date())
-    roles, rdom = ctx.get("interviews") or [], ctx.get("role_domains") or []
+    roles = ctx.get("interviews") or []
     tasks = load(path("hubspot-tasks.json"), {}) or {}
     by_thread = collections.OrderedDict()
     for h in hq:
@@ -1279,10 +1281,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
         entries = rec["entries"] + [{k: x.get(k) for k in ("id", "headline", "summary", "act", "from_name",
                                                             "from_domain", "subject", "date", "thread_id")}
                                     for x in new if x["id"] not in known]
-        role = role_for(new[-1], roles, rdom)
-        if role:
-            i = roles.index(role)
-            role = {**role, "domain": rdom[i] if i < len(rdom) else ""}
+        role = role_for(new[-1], roles)
         try:
             if dry_run():
                 links, named = (find_links(hs, new[-1], role) if hs else ([], ["(dry run: no HubSpot search)"]))
@@ -2204,7 +2203,7 @@ def selftest() -> bool:
         ib.load_denylist = lambda *a_, **k_: deny
         dump({"week_events": [], "interviews": [], "graph_topics": [], "graph_companies": [], "role_domains": [],
               "sources": {"notion": "ok"}},
-             path("context", f"{local(ny(12, 0)).date().isoformat()}.json"))
+             path("context", f"{local(ny(12, 0)).date().isoformat()}.{CONTEXT_VERSION}.json"))
         fa = argparse.Namespace(mode="poll", run=os.path.join(tmp, "run1"), now=iso(ny(12, 0)))
         rc = cmd_fetch(fa, g=FakeGmail(), now=ny(12, 0))
         b = load(os.path.join(tmp, "run1", "batch.json"))
@@ -2259,7 +2258,7 @@ def selftest() -> bool:
         w = ping("urgent", "y2", "Alert <!here>", "see https://x.example/a", slack=FakeSlack())
         t("ping: delivered once to Slack, recorded", w.startswith("Slack 17000") and "y2" in load(path("pings.json")))
         dump(q[:3], path("digest-queue.json"))
-        dump(ctxd, path("context", "2026-12-08.json"))
+        dump(ctxd, path("context", f"2026-12-08.{CONTEXT_VERSION}.json"))
         rc = cmd_digest(argparse.Namespace(now=None, slot=None, force=False), slack=FakeSlack(fail_after=2), now=ny(6, 35).replace(day=8))
         t("digest: failed post exits 8, keeps the queue and leaves the slot open",
           rc == 8 and len(load(path("digest-queue.json"))) == 3 and cursor().get("digest_sent") != "2026-12-08:catchup")
@@ -2306,7 +2305,13 @@ def selftest() -> bool:
             def call(self, method, p, body=None):
                 self.writes.append((method, p, body))
                 return {"id": "T1"} if method == "POST" else {}
-        dump(ctxd | {"role_domains": ["modal.com"]}, path("context", "2026-12-08.json"))
+        # A live role with no Company URL comes first: before this fix, roles and role_domains were paired by
+        # index, so Acme took modal.com and the task named the wrong process (and could link the wrong company).
+        dump(ctxd | {"role_domains": ["modal.com"],
+                     "interviews": [{"id": "r0", "company": "Acme", "domain": "", "role": "AE", "status": "applied"},
+                                    {"id": "r1", "company": "Modal", "domain": "modal.com", "role": "AM",
+                                     "status": "interviewing"}]},
+             path("context", f"2026-12-08.{CONTEXT_VERSION}.json"))
         h1 = {"id": "h1", "lane": "hiring", "timing": "time_sensitive", "headline": "Modal recruiter <b>", "summary": "Wants a call",
               "act": "Reply with times", "thread_id": "18c2f0a1b2c3d4e5", "from_name": "Jane Doe", "from_domain": "modal.com",
               "subject": "Next steps", "date": "2026-12-08T14:00:00Z", "sender_key": "modal.com", "day": "2026-12-08"}
@@ -2317,6 +2322,8 @@ def selftest() -> bool:
         t("tasks: one task, owner Alex, linked to the one matching company and the contact whose email domain matches",
           rc == 0 and m == "POST" and p_ == "/crm/v3/objects/tasks" and body["properties"]["hubspot_owner_id"] == HUBSPOT_OWNER
           and sorted(x["to"]["id"] for x in body["associations"]) == ["C1", "P1"])
+        t("tasks: a role without a Company URL doesn't shift the others (each role carries its own domain)",
+          "Live process: Modal" in body["properties"]["hs_task_body"] and "Acme" not in body["properties"]["hs_task_body"])
         t("tasks: body HTML-escaped, names the live process, links the Gmail thread",
           "&lt;b&gt;" in body["properties"]["hs_task_body"] and "Live process: Modal" in body["properties"]["hs_task_body"]
           and "#all/18c2f0a1b2c3d4e5" in body["properties"]["hs_task_body"])
