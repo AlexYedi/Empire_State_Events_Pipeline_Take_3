@@ -28,25 +28,30 @@ if [[ $RC -eq 0 ]]; then
       --permission-mode dontAsk --no-session-persistence --max-budget-usd "$BUDGET" --output-format json \
       < "$P" > "$RUN/reader-$N.json" 2> "$RUN/reader-$N.stderr" || echo "   reader $N exit $?"
   done
-  if "$PY" "$EC" check --run "$RUN"; then
+  if "$PY" "$EC" check --run "$RUN"; then :; CK=0; else CK=$?; fi
+  if [[ $CK -eq 0 ]]; then
     "$PY" "$EC" route --run "$RUN" || { echo "   route failed"; FAIL=7; }
   else
-    echo "   check: no valid items (exit $?); queue kept for the next run"; FAIL=6
+    echo "   check: no valid items (exit $CK); queue kept for the next run"; FAIL=6
   fi
 fi
 
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
-if [[ "$M" == "catchup" ]]; then
-  # The daily card goes out at the catch-up. Mondays: prune first (so the hygiene list is on the card), then the
-  # weekly recall audit; the first Monday of the month adds the 5-item spot-check. Audits never fail the job.
+if [[ "$M" == "catchup" || "$M" == "closeout" ]]; then
+  # The daily card goes out at the catch-up (or at the close-out if the mini missed the morning; `card` sends at most
+  # one a day). Mondays: prune first (so the hygiene list is on the card), then the weekly recall audit; the first
+  # Monday of the month adds the 5-item spot-check. prune/audit/revisit each run at most once per their period.
+  # Audits never fail the job.
   if [[ "$(date +%u)" == "1" ]]; then
-    "$PY" "$EC" prune || echo "   prune failed"
+    "$PY" "$EC" prune; PRC=$?; [[ $PRC -ne 0 && $PRC -ne 10 ]] && echo "   prune failed (exit $PRC)"
   fi
   "$PY" "$EC" card --deliver "${EMAIL_CARD_DELIVER:-linear}"; CRC=$?
   [[ $CRC -ne 0 && $CRC -ne 10 ]] && { echo "   card failed (exit $CRC)"; FAIL=8; }
   if [[ "$(date +%u)" == "1" ]]; then
-    "$PY" "$EC" audit || echo "   audit did not complete (exit $?)"
-    [[ "$(date +%d)" -le 7 ]] && { "$PY" "$EC" spot-check || echo "   spot-check did not complete (exit $?)"; }
+    "$PY" "$EC" audit; ARC=$?; [[ $ARC -ne 0 && $ARC -ne 10 ]] && echo "   audit did not complete (exit $ARC)"
+    if [[ "$(date +%d)" -le 7 ]]; then
+      "$PY" "$EC" spot-check; SRC=$?; [[ $SRC -ne 0 && $SRC -ne 10 ]] && echo "   spot-check did not complete (exit $SRC)"
+    fi
   fi
   "$PY" "$EC" revisit; RRC=$?
   [[ $RRC -ne 0 && $RRC -ne 10 ]] && echo "   revisit failed (exit $RRC)"

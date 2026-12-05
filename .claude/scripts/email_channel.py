@@ -107,7 +107,10 @@ WEBINAR_RE = re.compile(r"\b(webinar|livestream|live stream|virtual (event|summi
 HIRING_RE = re.compile(r"\b(interview|recruit\w*|opportunit\w*|role at|the role|position|application|candidacy|"
                        r"offer letter|next steps|phone screen|hiring manager|your background|open role|"
                        r"compensation|referr\w*)\b", re.I)
-URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.I)
+URL_RE = re.compile(r"(?:https?://|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*", re.I)
+MAX_URGENT_PINGS_PER_DAY = 6
+MAX_CHUNKS_PER_RUN = 6     # ~360k tokens; the rest stays queued for the next run
+REVISIT_EVERY = dt.timedelta(days=14)
 
 
 # ---------------------------------------------------------------- small helpers
@@ -178,7 +181,7 @@ def scrub(s: str) -> str:
 
 
 def has_pii(s: str) -> bool:
-    return bool(EMAIL_RE.search(s or "") or PHONE_RE.search(s or ""))
+    return bool(EMAIL_RE.search(s or "") or PHONE_RE.search(s or "") or URL_RE.search(s or ""))
 
 
 def sha(s: str) -> str:
@@ -251,6 +254,8 @@ class Gmail:
                 tok = json.load(r)
         except urllib.error.HTTPError as e:
             raise GmailError(e.code, "token refresh failed (revoked grant, or app still in testing status?)") from None
+        if tok.get("scope") and set(tok["scope"].split()) != {SCOPE}:
+            raise GmailError(0, "refreshed token carries a scope other than gmail.readonly; refusing")
         self._at, self._exp = tok["access_token"], time.time() + int(tok.get("expires_in", 3600))
         return self._at
 
@@ -408,9 +413,11 @@ def classify(r: dict, deny, allow, ledger: dict, role_domains: set) -> tuple[str
     if labels & SKIP_LABELS:
         return None, "own_or_spam"
     sender = f"{r['_local']}@{r['from_domain']}" if r["_local"] else ""
-    if sender and (sender in deny.senders or ib.domain_matches(r["from_domain"], deny.domains, deny.globs)
-                   or ib.label_matches(r["labels"], deny.labels)):
+    if ib.label_matches(r["labels"], deny.labels) or (sender and sender in deny.senders) \
+            or ib.domain_matches(r["from_domain"], deny.domains, deny.globs):
         return None, "denylist"
+    if not r["from_domain"]:
+        return None, "no_sender"      # unparsable From: treated like the denylist (never read, logged as id + date)
     if r["github_reason"] or domain_in(r["from_domain"], TOOLING_DOMAINS):
         return None, "ci_tooling"
     li = domain_in(r["from_domain"], ("linkedin.com",))
@@ -521,7 +528,7 @@ def fetch_context(today: dt.date) -> dict:
 def context_for(today: dt.date, refresh=False) -> dict:
     p = path("context", f"{today.isoformat()}.json")
     c = None if refresh else load(p)
-    if c is None:
+    if c is None or (c.get("sources") or {}).get("notion") not in ("ok", "no NOTION_TOKEN"):
         c = fetch_context(today)
         dump(c, p)
     return c
@@ -567,19 +574,29 @@ def cmd_fetch(a, g=None, now=None) -> int:
     seen = set(load(path("seen.json"), []) or [])
     ids = [i for i in ids if i not in seen]
     deny, allow = ib.load_denylist(), ib.load_allowlist()
+    if not deny.accepted:     # fail closed (ADR-9 tier 0): no accepted denylist, no mail is classified
+        raise SystemExit(f"FAIL: inbox-denylist.md is {deny.status}, not ACCEPTED; refusing to read mail (sync the private inputs)")
     ledger = load(path("senders.json"), {}) or {}
     ctx = context_for(local(now).date())
     role_domains = set(ctx.get("role_domains") or [])
     survivors, dropped, counts = [], [], collections.Counter()
+    gone = []
     for mid in ids:
-        r = record(g.meta(mid), labels)
+        try:
+            m = g.meta(mid)
+        except GmailError as e:
+            if e.status != 404:
+                raise
+            gone.append(mid)          # deleted since it was listed (draft autosaves do this): skip, never stall
+            continue
+        r = record(m, labels)
         lane, why = classify(r, deny, allow, ledger, role_domains)
         counts[why] += 1
         if lane:
             r.pop("_local", None)
             r["lane_hint"], r["why"] = lane, why
             survivors.append(r)
-        elif why == "denylist":
+        elif why in ("denylist", "no_sender"):
             dropped.append({"id": mid, "reason": why, "date": r["date"]})     # never subject, sender or snippet
         elif why != "own_or_spam":
             r.pop("_local", None)
@@ -589,9 +606,21 @@ def cmd_fetch(a, g=None, now=None) -> int:
     queued = {q["id"] for q in queue}
     queue += [s for s in survivors if s["lane_hint"] == "information" and s["id"] not in queued]
     hiring = [s for s in survivors if s["lane_hint"] == "hiring"]
-    batch = [dict(x) for x in hiring + (queue if mode in ("catchup", "closeout") else [])]   # copies: bodies never enter queue.json
-    for b in batch:
-        b["body"] = body_text((g.full(b["id"]).get("payload")) or {})
+    # hiring waiting from a failed reader run retries on every run (poll included); queued info waits for a batch.
+    # Copies: bodies never enter queue.json.
+    retry_hiring = [q for q in queue if q["lane_hint"] == "hiring" and q["id"] not in {h["id"] for h in hiring}]
+    queued_info = [q for q in queue if q["lane_hint"] == "information"]
+    batch = [dict(x) for x in hiring + retry_hiring + (queued_info if mode in ("catchup", "closeout") else [])]
+    for b in list(batch):
+        try:
+            b["body"] = body_text((g.full(b["id"]).get("payload")) or {})
+        except GmailError as e:
+            if e.status != 404:
+                raise
+            batch.remove(b)
+            gone.append(b["id"])
+    if gone:
+        queue = [q for q in queue if q["id"] not in gone]
     day = local(now).date().isoformat()
     append_jsonl(path("log", f"{day}.jsonl"),
                  [{"stage": "code", "id": d["id"], **{k: v for k, v in d.items() if k != "id"}} for d in dropped])
@@ -606,7 +635,8 @@ def cmd_fetch(a, g=None, now=None) -> int:
     cur.setdefault("first_run", day)
     save_cursor(cur)
     info = sum(1 for b in batch if b["lane_hint"] == "information")
-    run_meta = {"mode": mode, "how": how, "new": len(ids), "dropped": dict(counts), "survivors": len(survivors),
+    hiring = [b for b in batch if b["lane_hint"] == "hiring"]
+    run_meta = {"mode": mode, "how": how, "new": len(ids), "gone": len(gone), "dropped": dict(counts), "survivors": len(survivors),
                 "reader_hiring": len(hiring), "reader_info": info, "queued_info": len(queue), "gmail_calls": g.calls,
                 "context": ctx.get("sources")}
     dump(run_meta, os.path.join(run, "run.json"))
@@ -647,7 +677,11 @@ def cmd_plan(a, ctx=None) -> int:
     # hiring first: if a budget cap ever cuts a run short, the urgent lane is already read
     items.sort(key=lambda x: x["lane_hint"] != "hiring")
     files = []
-    for n, ch in enumerate(chunks(items)):
+    parts = chunks(items)
+    if len(parts) > MAX_CHUNKS_PER_RUN:
+        print(f"  plan: {len(parts)} chunks, reading {MAX_CHUNKS_PER_RUN}; the rest stays queued", file=sys.stderr)
+        parts = parts[:MAX_CHUNKS_PER_RUN]
+    for n, ch in enumerate(parts):
         f = os.path.join(a.run, f"prompt-{n}.json")
         dump({"today": today.isoformat(), "context": model_ctx, "items": ch}, f)
         files.append(f)
@@ -724,7 +758,7 @@ def reader_output(run: str, n: int):
 def cmd_check(a) -> int:
     batch = {b["id"]: b for b in load(os.path.join(a.run, "batch.json"), []) or []}
     ctx = context_for(local(now_utc()).date())
-    items, problems, usage = [], [], collections.Counter()
+    items, problems, usage, unread = [], [], collections.Counter(), set()
     n = 0
     while os.path.exists(os.path.join(a.run, f"prompt-{n}.json")):
         p = load(os.path.join(a.run, f"prompt-{n}.json"))
@@ -736,6 +770,11 @@ def cmd_check(a) -> int:
                 + int(u.get("cache_creation_input_tokens") or 0)
             usage["output_tokens"] += int(u.get("output_tokens") or 0)
             usage["cost_usd_equiv"] += float(raw.get("total_cost_usd") or 0)
+        if obj is None:
+            problems.append(f"chunk {n}: no manifest (reader run failed); its items stay queued, no retry counted")
+            unread |= ids
+            n += 1
+            continue
         got, pr = check_manifest(obj, ids, ctx)
         items += got
         problems += [f"chunk {n}: {x}" for x in pr]
@@ -744,7 +783,16 @@ def cmd_check(a) -> int:
     retry = load(path("retries.json"), {}) or {}
     queue = load(path("queue.json"), []) or []
     requeue, gave_up = [], []
+    planned = set()
+    k = 0
+    while os.path.exists(os.path.join(a.run, f"prompt-{k}.json")):
+        planned |= {x["id"] for x in load(os.path.join(a.run, f"prompt-{k}.json"))["items"]}
+        k += 1
     for mid in set(batch) - done:
+        if mid in unread or mid not in planned:      # reader never ran on it: keep it, count nothing
+            if batch[mid]["lane_hint"] == "hiring":
+                requeue.append({kk: v for kk, v in batch[mid].items() if kk != "body"})
+            continue
         retry[mid] = retry.get(mid, 0) + 1
         if retry[mid] > MAX_READER_RETRIES:
             gave_up.append(mid)
@@ -754,7 +802,12 @@ def cmd_check(a) -> int:
     queued = {q["id"] for q in queue}
     queue += [r for r in requeue if r["id"] not in queued]
     dump(queue, path("queue.json"))
-    dump({k: v for k, v in retry.items() if k not in done and k not in gave_up}, path("retries.json"))
+    dump({kk: v for kk, v in retry.items() if kk not in done and kk not in gave_up}, path("retries.json"))
+    for m in gave_up:
+        if batch[m]["lane_hint"] == "hiring":     # never drop hiring mail silently
+            ping("hiring_unread", f"unread-{m}", "Email: a hiring email could not be classified",
+                 f"The reader returned {MAX_READER_RETRIES + 1} manifests without it. Open your inbox for the email "
+                 f"from {batch[m]['from_domain']} received {batch[m]['date'][:16]}Z (message id {m[:16]}).")
     day = local(now_utc()).date().isoformat()
     append_jsonl(path("log", f"{day}.jsonl"), [{"stage": "reader_missing", "id": m, "date": batch[m]["date"],
                                                  "from_name": batch[m]["from_name"], "from_domain": batch[m]["from_domain"],
@@ -765,7 +818,7 @@ def cmd_check(a) -> int:
         print("  check:", x, file=sys.stderr)
     print(f"EMAIL check: {len(items)} item(s) valid, {len(set(batch) - done)} missing "
           f"({len(gave_up)} given up), tokens in {usage['input_tokens']} out {usage['output_tokens']}", file=sys.stderr)
-    return 0 if items else 6
+    return 0 if items else (6 if not unread else 5)
 
 
 # ---------------------------------------------------------------- route + writes
@@ -800,10 +853,16 @@ def write_claims(rows: list[dict]) -> tuple[int, str]:
 
 
 def ping(kind: str, key: str, title: str, body: str) -> str:
-    """Same-day pings: one Linear issue per key, ever (pings.json), plus a line in the run log. EMAIL_DRY_RUN=1 skips."""
+    """Same-day pings: one Linear issue per key. Only a delivered ping is recorded, so a failed one retries next run.
+    Urgent item pings are capped per day (the card still carries the rest). EMAIL_DRY_RUN=1 skips sending."""
     pings = load(path("pings.json"), {}) or {}
     if key in pings:
         return "already pinged"
+    day = local(now_utc()).date().isoformat()
+    if kind == "urgent" and sum(1 for v in pings.values()
+                                if v.get("kind") == "urgent" and v.get("at", "")[:10] >= day) >= MAX_URGENT_PINGS_PER_DAY:
+        return "daily ping cap reached (on the card)"
+    body = scrub(body) if kind not in ("card",) else body
     if os.environ.get("EMAIL_DRY_RUN") or os.environ.get("ALERT_DRY_RUN"):
         where = "dry run"
     else:
@@ -813,9 +872,14 @@ def ping(kind: str, key: str, title: str, body: str) -> str:
             where = alert.linear_issue(title, body)
         except Exception as e:
             where = f"ping failed ({type(e).__name__})"
-    pings[key] = {"kind": kind, "at": iso(now_utc()), "where": where}
-    dump(pings, path("pings.json"))
+    if where == "dry run" or (where.startswith("Linear ") and "error" not in where.lower()):
+        pings[key] = {"kind": kind, "at": iso(now_utc()), "where": where}
+        dump(pings, path("pings.json"))
     return where
+
+
+def delivered(where: str) -> bool:
+    return where in ("dry run", "already pinged") or (where.startswith("Linear ") and "error" not in where.lower())
 
 
 def item_line(it: dict) -> str:
@@ -863,7 +927,7 @@ def cmd_route(a) -> int:
         if "card" in route:
             cardq.append({**it, "day": day, "urgent": urgent(it), "sender_key": sk})
             L["carded"] += 1
-        if "card" in route and urgent(it) and it["strength"] >= 2:
+        if "card" in route and urgent(it):
             who = "Hiring" if it["lane"] == "hiring" else "Calendar"
             where = ping("urgent", it["id"], f"Email ({who}): {clip(it['headline'], 90)}",
                          f"{item_line(it)}\n\nFrom the email channel (YED-571). Tag it on today's card: act / knew it / noise.")
@@ -943,6 +1007,9 @@ def card_markdown(card: dict) -> str:
 
 def cmd_card(a) -> int:
     now = parse_iso(a.now) if a.now else now_utc()
+    if cursor().get("card_on") == local(now).date().isoformat() and not a.force:
+        print("EMAIL card: already sent today", file=sys.stderr)
+        return EXIT_SILENT
     card = build_card(now)
     if not card:
         print("EMAIL card: nothing to show", file=sys.stderr)
@@ -956,6 +1023,9 @@ def cmd_card(a) -> int:
     where = "file only"
     if a.deliver == "linear":
         where = ping("card", card["id"], card["doc"]["question"], card_markdown(card))
+        if not delivered(where):
+            print(f"EMAIL card {card['id']}: delivery failed ({where}); queue kept, next run retries", file=sys.stderr)
+            return 8
     dump([], path("card-queue.json"))
     cur = cursor()
     cur["card_on"] = local(now).date().isoformat()
@@ -1041,10 +1111,17 @@ def citations_by_sender() -> dict:
 
 
 def cmd_prune(a) -> int:
+    wk = local(now_utc()).strftime("%G-W%V")
+    cur = cursor()
+    if cur.get("prune_week") == wk and not a.dry_run:
+        print("EMAIL prune: already ran this week")
+        return EXIT_SILENT
     ledger = load(path("senders.json"), {}) or {}
     moves = prune(ledger, local(now_utc()).date(), citations_by_sender())
     if not a.dry_run:
         dump(ledger, path("senders.json"))
+        cur["prune_week"] = wk
+        save_cursor(cur)
     print("\n".join(moves) or "EMAIL prune: no change")
     return 0
 
@@ -1128,7 +1205,13 @@ def run_auditor(brief_file: str, seat: str = "gemini") -> str:
 
 def grade(sample: list[dict], response: str) -> dict:
     obj = final_json(response) or {}
-    g = {int(x.get("n", 0)): x for x in obj.get("grades") or [] if isinstance(x, dict)}
+    g = {}
+    for x in obj.get("grades") or []:
+        if isinstance(x, dict):
+            try:
+                g[int(x.get("n", 0))] = x
+            except (TypeError, ValueError):
+                pass
     misses = {"hiring": [], "info": [], "calendar": []}
     graded = 0
     for i, r in enumerate(sample, 1):
@@ -1143,14 +1226,20 @@ def grade(sample: list[dict], response: str) -> dict:
             misses["info"].append(r)
             if x.get("calendar_linked"):
                 misses["calendar"].append(r)
-    return {"graded": graded, "sampled": len(sample), "misses": {k: [m["id"] for m in v] for k, v in misses.items()},
+    return {"graded": graded, "graded_ns": [str(i) for i in range(1, len(sample) + 1) if g.get(i)],
+            "sampled": len(sample), "misses": {k: [m["id"] for m in v] for k, v in misses.items()},
             "miss_rows": misses}
 
 
 def recall(weeks: list[dict]) -> float | None:
-    """Info recall over the weeks given: kept / (kept + estimated missed), estimated missed = sample miss rate x dropped."""
+    """Info recall: kept / (kept + estimated missed). Missed is estimated per stratum (code drops, reader drops):
+    that stratum's sample miss rate x that stratum's population, so the half/half sample isn't over-weighted."""
     kept = sum(w["kept_info"] for w in weeks)
-    est = sum((len(w["misses"]["info"]) / w["graded"]) * w["dropped_pop"] if w["graded"] else 0 for w in weeks)
+    est = 0.0
+    for w in weeks:
+        for st in (w.get("strata") or {}).values():
+            if st.get("graded"):
+                est += st["info_misses"] / st["graded"] * st["pop"]
     return None if kept + est == 0 else kept / (kept + est)
 
 
@@ -1158,6 +1247,9 @@ def cmd_audit(a) -> int:
     end = local(now_utc()).date() - dt.timedelta(days=1)
     week = end.strftime("%G-W%V")
     out = path("audit", week)
+    if os.path.exists(os.path.join(out, "grade.json")) and not a.response:
+        print(f"EMAIL audit {week}: already graded")
+        return EXIT_SILENT
     log = window_log(7, end)
     dropped, kept = audit_population(log)
     sample = audit_sample(dropped, 20, seed=int(sha(week)[:8], 16))
@@ -1173,7 +1265,13 @@ def cmd_audit(a) -> int:
     open(os.path.join(out, "response.md"), "w", encoding="utf-8").write(resp)
     res = grade(sample, resp)
     rows = res.pop("miss_rows")
-    res.update({"week": week, "seat": a.seat, "dropped_pop": len(dropped),
+    strata = {}
+    for name, pred in (("code", lambda r: r["stage"] == "code"), ("reader", lambda r: r["stage"] != "code")):
+        ids_s = {r["id"] for r in sample if pred(r)}
+        graded_s = sum(1 for i, r in enumerate(sample, 1) if pred(r) and str(i) in res.get("graded_ns", []))
+        strata[name] = {"pop": sum(1 for r in dropped if pred(r)), "graded": graded_s,
+                        "info_misses": sum(1 for m in rows["info"] if m["id"] in ids_s)}
+    res.update({"week": week, "seat": a.seat, "dropped_pop": len(dropped), "strata": strata,
                 "kept_info": sum(1 for r in kept if r.get("lane") == "information"),
                 "kept_hiring": sum(1 for r in kept if r.get("lane") == "hiring")})
     dump(res, os.path.join(out, "grade.json"))
@@ -1184,9 +1282,11 @@ def cmd_audit(a) -> int:
     urgent_miss = rows["hiring"] + rows["calendar"]
     if urgent_miss:
         ping("audit_urgent", f"audit-{week}", f"Email audit: {len(urgent_miss)} hiring/calendar miss(es) in week {week}",
-             "The recall auditor says the channel dropped:\n" + "\n".join(
-                 f"- {r.get('from_name')} ({r.get('from_domain')}): {r.get('subject')} [dropped: {r.get('reason') or r.get('lane')}]"
-                 for r in urgent_miss) + "\n\nCheck these by hand today; a session fixes the filter that dropped them.")
+             "The recall auditor says the channel dropped these (no email text here; details on the mini in "
+             f".claude/.state/email/audit/{week}/grade.json):\n" + "\n".join(
+                 f"- sender domain {r.get('from_domain')}, received {str(r.get('date'))[:10]}, dropped as "
+                 f"{r.get('reason') or r.get('lane')} (id {str(r.get('id'))[:16]})" for r in urgent_miss)
+             + "\n\nCheck these by hand today; a session fixes the filter that dropped them.")
     if rc is not None and rc < 0.85 and len(hist) >= 1:
         ping("audit_recall", f"recall-{week}", f"Email audit: information recall {rc:.0%} (4-week rolling, floor 85%)",
              f"Weeks: {', '.join(h['week'] for h in hist[-4:])}. Misses this week: {len(rows['info'])} of {res['graded']} graded.")
@@ -1209,6 +1309,9 @@ def cmd_spot_check(a) -> int:
             for i, x in enumerate(pick)]
     month = local(now_utc()).strftime("%Y-%m")
     out = path("audit", f"spot-{month}")
+    if os.path.exists(os.path.join(out, "grade.json")) and not a.response:
+        print(f"EMAIL spot-check {month}: already done")
+        return EXIT_SILENT
     os.makedirs(out, exist_ok=True)
     brief = ("visibility: public\nYou spot-check an email triage system's KEPT items for an enterprise AI sales leader "
              "who is job-searching. For each item judge whether its lane (hiring/information) and timing "
@@ -1313,12 +1416,18 @@ def diagnostic_card(trigs: list[dict], today: dt.date) -> dict:
 def cmd_revisit(a) -> int:
     today = local(now_utc()).date()
     trigs = triggers(today, cursor().get("first_run"), info_citations(7), read_jsonl(path("engagement.jsonl")))
+    last = load(path("revisits.json"), {}) or {}
+    trigs = [t for t in trigs if not last.get(t["key"])
+             or today - dt.date.fromisoformat(last[t["key"]]) >= REVISIT_EVERY]
     if not trigs:
         print("EMAIL revisit: no trigger")
         return EXIT_SILENT
     doc = diagnostic_card(trigs, today)
     cid = f"em-revisit-{today.isoformat()}"
     dump({"id": cid, "doc": doc}, path("cards", f"{cid}.json"))
+    for t in trigs:
+        last[t["key"]] = today.isoformat()
+    dump(last, path("revisits.json"))
     ping("revisit", cid, doc["question"], "\n".join(f"- {c}" for c in doc["context"])
          + f"\n\nRecommendation: {doc['recommend']}. {doc['recommendWhy']}")
     print(f"EMAIL revisit: {', '.join(t['key'] for t in trigs)} -> {cid}")
@@ -1394,6 +1503,10 @@ def selftest() -> bool:
         r = record(m, lab)
         got = classify(r, deny, allow, {}, {"modal.com"})
         t(f"filter {m['id']:>2} {why}", got == (lane, why))
+    bad = record(msg("20", "Undisclosed recipients:;", "Lab results", ["L2"]), lab)
+    t("denylist label applies even when From doesn't parse", classify(bad, deny, allow, {}, set()) == (None, "denylist"))
+    t("unparsable From without a denylisted label is dropped, never read",
+      classify(record(msg("21", "a@x.example, b@y.example", "Hi"), lab), deny, allow, {}, set()) == (None, "no_sender"))
     r8 = record(cases[7][0], lab)
     t("record: sender_key from List-Id, no address kept", r8["sender_key"] == "news.a16z.news"
       and "@" not in json.dumps({k: v for k, v in r8.items() if k != "_local"}))
@@ -1432,6 +1545,8 @@ def selftest() -> bool:
     t("check: calendar_linked without a valid ref -> time_sensitive", by["b"]["timing"] == "time_sensitive")
     t("check: bad lane -> noise, noise timing -> evergreen, strength clamped",
       by["c"]["lane"] == "noise" and by["c"]["timing"] == "evergreen" and by["c"]["strength"] == 3)
+    it2, _ = check_manifest({"items": [{"id": "z", "lane": "hiring", "headline": "h", "act": "apply at evil.example/x now"}]}, {"z"}, ctx)
+    t("check: bare links in reader text scrubbed", "evil.example" not in it2[0]["act"] and "[link]" in it2[0]["act"])
     t("check: PII in reader text scrubbed + reported", "[email]" in by["a"]["summary"] and any("contact detail" in p for p in probs))
     t("check: repeated id and foreign id dropped, missing id reported",
       len(items) == 3 and any("not in this batch" in p for p in probs) and any("repeated" in p for p in probs)
@@ -1489,8 +1604,10 @@ def selftest() -> bool:
                                             {"n": 3, "verdict": "correct_drop"}]}))
         t("audit: grades parsed, calendar-linked info miss counted as urgent", g["graded"] == 3
           and len(g["misses"]["hiring"]) == 1 and len(g["misses"]["calendar"]) == 1)
-        t("recall: kept / (kept + estimated missed)",
-          abs(recall([{"kept_info": 30, "graded": 20, "dropped_pop": 100, "misses": {"info": [1, 2]}}]) - 0.75) < 1e-9)
+        # code stratum: 1 miss in 10 graded of 90 -> 9 est.; reader stratum: 1 miss in 10 of 10 -> 1 est.; 30 kept
+        t("recall: stratified estimate, kept / (kept + sum of stratum miss rate x stratum population)",
+          abs(recall([{"kept_info": 30, "strata": {"code": {"pop": 90, "graded": 10, "info_misses": 1},
+                                                     "reader": {"pop": 10, "graded": 10, "info_misses": 1}}}]) - 0.75) < 1e-9)
         # triggers
         eng = [{"date": "2026-12-20", "tag": "noise", "lane": "information"}]
         tr = triggers(dt.date(2027, 1, 6), "2026-12-07", 0, eng)
@@ -1535,6 +1652,14 @@ def selftest() -> bool:
                 return {"payload": {"mimeType": "text/plain", "body": {"data": b64(f"body {mid} write me at z@z.com")}}}
 
         os.environ["INBOX_WATCH_DIR"] = tmp
+        real_load = ib.load_denylist
+        ib.load_denylist = lambda *a_, **k_: ib.Denylist(status="MISSING")
+        try:
+            cmd_fetch(argparse.Namespace(mode="poll", run=os.path.join(tmp, "run0"), now=None), g=FakeGmail(), now=ny(12, 0))
+            t("fetch: fails closed without an ACCEPTED denylist", False)
+        except SystemExit as e:
+            t("fetch: fails closed without an ACCEPTED denylist", "refusing" in str(e))
+        ib.load_denylist = lambda *a_, **k_: deny
         dump({"week_events": [], "interviews": [], "graph_topics": [], "graph_companies": [], "role_domains": [], "sources": {}},
              path("context", f"{local(ny(12, 0)).date().isoformat()}.json"))
         fa = argparse.Namespace(mode="poll", run=os.path.join(tmp, "run1"), now=iso(ny(12, 0)))
@@ -1551,9 +1676,43 @@ def selftest() -> bool:
         b2 = load(os.path.join(tmp, "run2", "batch.json"))
         t("fetch close-out: queued info joins the batch; seen ids not refetched", [x["id"] for x in b2] == ["8"])
         t("fetch: bodies never written to the queue", all("body" not in q for q in load(path("queue.json"))))
+        dump(load(path("queue.json")) + [{"id": "5", "lane_hint": "hiring", "from_name": "x", "from_domain": "greenhouse.io",
+                                          "sender_key": "greenhouse.io", "subject": "s", "snippet": "", "date": "2026-12-07T15:00:00Z",
+                                          "bulk": True, "list_id": "", "list_post_host": "", "why": "ats_or_inmail"}], path("queue.json"))
+        cmd_fetch(argparse.Namespace(mode="poll", run=os.path.join(tmp, "run3"), now=None), g=FakeGmail(), now=ny(18, 0))
+        t("fetch poll: a hiring item from a failed reader run retries on the next poll, info still waits",
+          [x["id"] for x in load(os.path.join(tmp, "run3", "batch.json"))] == ["5"])
         t("cursor: history id advanced, close-out stamped", cursor().get("history_id") == "201"
           and cursor().get("closeout_on") == "2026-12-07")
+        # a message deleted between history and get (draft autosave) is skipped, never stalls the cursor
+        class GoneGmail(FakeGmail):
+            def history(self, start):
+                return ["gone1", "6"], "300"
+
+            def meta(self, mid):
+                if mid == "gone1":
+                    raise GmailError(404, "Not Found")
+                return FakeGmail.meta(self, mid)
+        rc = cmd_fetch(argparse.Namespace(mode="poll", run=os.path.join(tmp, "run4"), now=None), g=GoneGmail(), now=ny(13, 0))
+        t("fetch: a 404 message is skipped, cursor advances, the rest is processed",
+          rc == 0 and cursor().get("history_id") == "300" and load(os.path.join(tmp, "run4", "run.json"))["gone"] == 1)
+        ib.load_denylist = real_load
+        # pings: a failed delivery is not recorded (retries), the card queue survives a failed delivery
         os.environ.pop("EMAIL_DRY_RUN", None)
+        sys.modules["alert"] = type(sys)("alert")
+        sys.modules["alert"].linear_issue = lambda title, body: "Linear error: boom"
+        w = ping("urgent", "y1", "t", "b")
+        t("ping: failed delivery not recorded, retried later", w.startswith("Linear error") and "y1" not in (load(path("pings.json")) or {}))
+        dump([{"id": "q1", "lane": "hiring", "timing": "time_sensitive", "strength": 2, "urgent": True, "headline": "h",
+               "summary": "s", "act": "", "publisher": "", "day": "2026-12-08", "sender_key": "k"}], path("card-queue.json"))
+        rc = cmd_card(argparse.Namespace(now=iso(ny(6, 31)), deliver="linear", force=True))
+        t("card: failed delivery keeps the queue and exits 8", rc == 8 and len(load(path("card-queue.json"))) == 1)
+        sys.modules["alert"].linear_issue = lambda title, body: "Linear YED-999"
+        rc = cmd_card(argparse.Namespace(now=iso(ny(6, 32)), deliver="linear", force=False))
+        rc2 = cmd_card(argparse.Namespace(now=iso(ny(7, 0)), deliver="linear", force=False))
+        t("card: delivered once, queue cleared, second card that day skipped",
+          rc == 0 and load(path("card-queue.json")) == [] and rc2 == EXIT_SILENT)
+        del sys.modules["alert"]
         os.environ.pop("INBOX_WATCH_DIR", None)
     print("selftest", "PASS" if ok else "FAIL")
     return ok
@@ -1574,6 +1733,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("card")
     c.add_argument("--deliver", choices=("linear", "file"), default="file")
     c.add_argument("--now")
+    c.add_argument("--force", action="store_true")
     sub.add_parser("cc-ops").add_argument("--date", required=True)
     e = sub.add_parser("engage")
     e.add_argument("--date", required=True)

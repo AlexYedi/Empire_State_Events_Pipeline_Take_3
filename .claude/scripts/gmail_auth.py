@@ -29,6 +29,7 @@ import http.server
 import json
 import os
 import secrets
+import shlex
 import socket
 import subprocess
 import sys
@@ -50,7 +51,8 @@ def read_client(spec: str) -> dict:
     """`host:path` reads over ssh (stdout only, nothing lands on this disk); a bare path reads a local file."""
     if ":" in spec and not os.path.exists(spec):
         host, path = spec.split(":", 1)
-        raw = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, f"cat {path}"],
+        rpath = path if path.startswith("~/") and shlex.quote(path[2:]) == path[2:] else shlex.quote(path)
+        raw = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, f"cat {rpath}"],
                              capture_output=True, text=True, timeout=60)
         if raw.returncode != 0:
             raise SystemExit(f"could not read the client JSON on {host} (exit {raw.returncode}): {raw.stderr.strip()[:200]}")
@@ -242,11 +244,13 @@ def main(argv=None) -> int:
     p.add_argument("--client", default=DEFAULT_CLIENT, help=f"client JSON, local path or host:path (default {DEFAULT_CLIENT})")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--push", metavar="HOST", help="stream the token to HOST:~/Developer/esep-private over ssh")
-    g.add_argument("--out", default=f"{MINI_PRIVATE}/{TOKEN_NAME}", help="local token path (when not pushing)")
+    g.add_argument("--out", help="write the token to this local path instead (only when running ON the machine that uses it)")
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args(argv)
     if a.selftest:
         return 0 if selftest() else 1
+    if not a.push and not a.out:
+        p.error("give --push HOST (normal: the token goes to the mini) or an explicit --out PATH")
     return run(a)
 
 
