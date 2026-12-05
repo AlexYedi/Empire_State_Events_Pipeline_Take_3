@@ -93,3 +93,5 @@ and `/rpc/` calls are unguarded. `spine_client.py --selftest` is the living acce
 `reject-claims --reasons-file`, which writes `rejected_reason`, `rejected_at` and `prior_status`, so the
 rejection keeps its reason and `--revert` can undo it. On 2026-11-12, inline PATCHes skipped those keys on 65
 rows, and YED-417 backfilled them.
+
+**Claim tier changes go through `substrate.py retier-claims` only** (YED-576): it keeps the prior tier, reason and stamp under `metadata.retiered_*` and `--revert` restores it; never PATCH `claim.provenance_tier` by hand.

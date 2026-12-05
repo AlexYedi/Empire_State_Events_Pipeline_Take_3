@@ -12,7 +12,7 @@ Prior-Context Pack's graph pull; it is ADR-10 D4's one retrieval path (Amendment
     .venv/bin/python .claude/scripts/retrieve.py --ask "<question>" [--before YYYY-MM-DD] [--exclude-event UUID]...
                      [--exclude-document UUID]... [--budget-tokens 6000] [--json]
                      [--log-usage brief|content --usage-document <documents.uuid>]
-                     (YED-567: no seeds; Rooms vs Web says; usage logs the room claims printed, nothing else)
+                     (YED-567: no seeds; Rooms vs Web and earlier analysis; usage logs the room claims printed, nothing else)
     .venv/bin/python .claude/scripts/retrieve.py --selftest      (offline: job-lens isolation + company lens + usage, YED-149/260/262)
 
 seed.json: {"entities": [{"type": "person|company|topic", "name": "...", "notion_page_id": "..."}],
@@ -620,7 +620,8 @@ def ask_search(question: str, before: str | None, exclude_events: set[str],
 
 def hydrate(claims: list[dict], events: dict[str, dict]) -> list[dict]:
     """Network (3 batched GETs at most). Event title/date, the asserted_by speaker and their company. No link ->
-    'speaker unlinked', with the locator's speaker text beside it when the extractor recorded one."""
+    'speaker unlinked' beside the locator's speaker text when the extractor recorded one, else 'unattributed (room)'
+    (YED-576: a room fact or slide line nobody was credited with)."""
     ab = chunked_get("claim_entity", "claim_id", {c["id"] for c in claims}, "claim_id,entity_id",
                      "&role=eq.asserted_by&entity_type=eq.person")
     speaker_of: dict[str, str] = {}
@@ -650,8 +651,7 @@ def hydrate(claims: list[dict], events: dict[str, dict]) -> list[dict]:
 def who(h: dict) -> str:
     if h["speaker"]:
         return f"{h['speaker']} ({h['company'] or 'company unlinked'})"
-    hint = f" (locator: {h['speaker_hint']})" if h["speaker_hint"] else ""
-    return f"speaker unlinked{hint}"
+    return f"speaker unlinked (locator: {h['speaker_hint']})" if h["speaker_hint"] else "unattributed (room)"
 
 
 def ask_line(h: dict, room: bool) -> str:
@@ -660,7 +660,8 @@ def ask_line(h: dict, room: bool) -> str:
     if room:
         return f"- [{h['status']}] {who(h)}: {h['text']}{q_} c:{h['id'][:8]}{flags}"
     where = f" ({h['event_title'][:40]}, {h['event_date']})" if h["event_title"] else ""
-    return f"- [{h['status']} · {h['tier']}] {h['text']}{q_}{where} c:{h['id'][:8]}{flags}"
+    tier = f"{h['tier']} · our earlier analysis" if h["tier"] == "model_inferred" else h["tier"]   # YED-576
+    return f"- [{h['status']} · {tier}] {h['text']}{q_}{where} c:{h['id'][:8]}{flags}"
 
 
 def coverage(room: list[dict]) -> dict:
@@ -708,7 +709,8 @@ def by_event(room: list[dict]) -> list[dict]:
 
 
 def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov: dict, audit_line: str) -> str:
-    """Pure. Markdown: header, Coverage, Rooms (by event, best-ranked event first; rank order inside), Web says,
+    """Pure. Markdown: header, Coverage, Rooms (by event, best-ranked event first; rank order inside), Web and
+    earlier analysis (YED-576: model_inferred = our own earlier synthesis, labelled as such),
     audit."""
     excl, excl_d = len(filt["exclude_events"]), len(filt.get("exclude_documents") or [])
     head = (f"# Ask: \"{question}\" · before {filt['before'] or 'any date'} · {excl} event{'s' if excl != 1 else ''} "
@@ -721,7 +723,7 @@ def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov
         lines += [ask_line(h, True) for h in g["claims"]] + [""]
     if not room:
         lines += ["- (no room claims)", ""]
-    lines += ["## Web says", ""] + ([ask_line(h, False) for h in web] or ["- (none)"]) + ["", f"_{audit_line}_"]
+    lines += ["## Web and earlier analysis", ""] + ([ask_line(h, False) for h in web] or ["- (none)"]) + ["", f"_{audit_line}_"]
     return "\n".join(lines)
 
 
@@ -1005,6 +1007,10 @@ def selftest() -> bool:
             return e.code == 2
         return False
     md_ = render_ask("q", {"before": None, "exclude_events": []}, rm, [], coverage(rm), "AUDIT")
+    mi_r, mi_w = partition([d("mi", tier="model_inferred"), d("f9")])           # YED-576: retiered analysis
+    md_mi = render_ask("q", {"before": None, "exclude_events": []}, rm,
+                       [hyd("m", "e1", "2026-11-02", tier="model_inferred"), hyd("v", None, None, tier="web_verified")],
+                       coverage(rm), "AUDIT")
     many_w = [hyd(f"w{i}", None, None, tier="web_verified") for i in range(30)]
     fr, fw, fcut = ask_fill(rm, many_w, 6000)
     checks += [
@@ -1028,6 +1034,16 @@ def selftest() -> bool:
          md_.index("### Event e1 · 2026-11-02") < md_.index("### Event e3 · 2026-09-01")
          < md_.index("### Event e2 · 2026-11-10")
          and "speaker unlinked (locator: Bo)" in md_ and "Ana (Visdom): claim a" in md_),
+        ("ask labels (YED-576): no speaker and no locator hint -> 'unattributed (room)'; 'speaker unlinked' is gone "
+         "from that case",
+         "] unattributed (room): claim d" in md_ and "speaker unlinked:" not in md_),
+        ("ask (YED-576): a model_inferred claim leaves Rooms, renders under 'Web and earlier analysis' with an honest "
+         "tier label; web tiers unchanged; no 'Web says' heading",
+         [c["id"] for c in mi_r] == ["f9"] and [c["id"] for c in mi_w] == ["mi"]
+         and "## Web and earlier analysis" in md_mi and "## Web says" not in md_mi
+         and "[approved · model_inferred · our earlier analysis] claim m" in md_mi
+         and "[approved · web_verified] claim v" in md_mi
+         and md_mi.index("## Rooms") < md_mi.index("## Web and earlier analysis") < md_mi.index("claim m")),
         ("ask ordering: claims inside a group in rank order; group best_rank carried in JSON",
          [h["id"][0] for h in by_event(rm)[0]["claims"]] == ["c", "a"]
          and [g["best_rank"] for g in by_event(rm)] == [1, 2, 5]
