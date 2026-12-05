@@ -733,30 +733,41 @@ _WRITE_TABLES = (r"(topic|event|company|person|event_entity|documents|doc_chunks
                  r"company_segment_history|lane_run|lane_registry|entity_alias|sweep_query)")
 _PROSE_CURL_RE = re.compile(r"\bcurl\b[^\n]*(-X\s*(POST|PATCH)|--data|-d\s)")
 _PROSE_VERB_RE = re.compile(r"`(POST|PATCH) /" + _WRITE_TABLES)
+# YED-346: a raw write whose URL never spells `rest/v1` (SUPABASE_URL + a path, 'rest/' + 'v1'). A script that
+# names the project AND carries an explicit write verb AND never imports spine_client is a writer.
+_SUPABASE_REF_RE = re.compile(r"SUPABASE_URL|" + REF)
+_HTTP_WRITE_RE = re.compile(r"requests\.(post|patch|put|delete)\(|\bmethod\s*[=:]\s*[\"'](POST|PATCH|PUT|DELETE)[\"']"
+                            r"|-X\s*(POST|PATCH|PUT|DELETE)\b")
+_SPINE_IMPORT_RE = re.compile(r"(from|import)\s+spine_client\b")
 
 
-def check_writers() -> tuple[list[str], list[str]]:
+def check_writers(root: str = ROOT) -> tuple[list[str], list[str]]:
     offenders, prose = [], []
     exempt = {SELF, os.path.join(os.path.dirname(SELF), "spine_write.py")}
-    for dirpath, _, files in os.walk(os.path.join(ROOT, ".claude")):
-        if any(x in dirpath for x in ("/artifacts", "/.state", "/evals", "/proposals", "/notes")):
-            continue                       # specs, notes and telemetry describe writes; they don't perform them
-        for fn in files:
-            p = os.path.join(dirpath, fn)
-            if p in exempt:
-                continue
-            try:
-                s = open(p, encoding="utf-8", errors="ignore").read()
-            except OSError:
-                continue
-            if "rest/v1" not in s:
-                continue
-            if fn.endswith((".py", ".sh", ".mjs", ".js", ".ts")):
-                if _SCRIPT_WRITE_RE.search(s):
-                    offenders.append(os.path.relpath(p, ROOT))
-            elif fn.endswith(".md"):
-                if _PROSE_CURL_RE.search(s) or _PROSE_VERB_RE.search(s):
-                    prose.append(os.path.relpath(p, ROOT))
+    for top in (".claude", "docs", "scripts"):
+        for dirpath, dirnames, files in os.walk(os.path.join(root, top)):
+            # YED-470: worktree copies are other checkouts, not this tree. Prune .claude/worktrees/ and any
+            # nested git worktree (a directory whose `.git` is a FILE pointing back at the main repo).
+            dirnames[:] = [d for d in dirnames
+                           if not (dirpath == os.path.join(root, ".claude") and d == "worktrees")
+                           and not os.path.isfile(os.path.join(dirpath, d, ".git"))]
+            if any(x in dirpath for x in ("/artifacts", "/.state", "/evals", "/proposals", "/notes")):
+                continue                       # specs, notes and telemetry describe writes; they don't perform them
+            for fn in files:
+                p = os.path.join(dirpath, fn)
+                if p in exempt:
+                    continue
+                try:
+                    s = open(p, encoding="utf-8", errors="ignore").read()
+                except OSError:
+                    continue
+                if fn.endswith((".py", ".sh", ".mjs", ".js", ".ts")):
+                    if ("rest/v1" in s and _SCRIPT_WRITE_RE.search(s)) or (
+                            _SUPABASE_REF_RE.search(s) and _HTTP_WRITE_RE.search(s) and not _SPINE_IMPORT_RE.search(s)):
+                        offenders.append(os.path.relpath(p, root))
+                elif fn.endswith(".md") and "rest/v1" in s:
+                    if _PROSE_CURL_RE.search(s) or _PROSE_VERB_RE.search(s):
+                        prose.append(os.path.relpath(p, root))
     return sorted(offenders), sorted(prose)
 
 
@@ -1170,6 +1181,43 @@ def selftest() -> bool:
         lambda: (_ for _ in ()).throw(PIIViolation("bypass param present")) if any("guard" in k for k in inspect.signature(req).parameters) else None, False)
     add("writer scan catches a JS fetch() POST to rest/v1",
         lambda: None if _SCRIPT_WRITE_RE.search('fetch("https://x.supabase.co/rest/v1/person", {method: "POST"})') else (_ for _ in ()).throw(PIIViolation("miss")), False)
+
+    # YED-470 / YED-346: check_writers() over a fixture tree — worktree copies pruned, raw writes caught.
+    def _writer_tree() -> list[str]:
+        t = tempfile.mkdtemp(prefix="spine_writers_")
+        raw = 'import os, urllib.request\nu = os.environ["SUPABASE_URL"] + "/rest/" + "v1/person"\n' \
+              'urllib.request.urlopen(urllib.request.Request(u, data=b"{}", method="POST"))\n'
+        literal = 'import urllib.request\nurllib.request.urlopen("https://x.supabase.co/rest/v1/person", data=b"{}")\n'
+        files = {".claude/worktrees/copy/.git": "gitdir: /elsewhere\n",              # (a) worktree copy
+                 ".claude/worktrees/copy/.claude/scripts/w.py": literal,
+                 ".claude/worktrees/stale/.claude/scripts/w.py": literal,              # (a) copy with no .git file
+                 ".claude/nested/.git": "gitdir: /elsewhere\n",                       # (a) nested worktree elsewhere
+                 ".claude/nested/w.py": literal,
+                 ".claude/scripts/raw.py": raw,                                        # (b) no literal rest/v1
+                 ".claude/scripts/reader.py": 'import os, urllib.request\n'             # GET only: clean
+                                              'urllib.request.urlopen(os.environ["SUPABASE_URL"] + "/x")\n',
+                 ".claude/scripts/routed.py": "from spine_client import req\nimport os\nSUPABASE_URL = os.environ['SUPABASE_URL']\n"
+                                              "req('POST', '/topic', {'name': 'x'})  # method='POST'\n",
+                 "docs/w.py": literal}                                                 # (c) docs/ writer
+        for rel, body in files.items():
+            os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True)
+            with open(os.path.join(t, rel), "w") as f:
+                f.write(body)
+        return check_writers(t)[0]
+
+    def _expect_writers(check):
+        def run():
+            got = _writer_tree()
+            if not check(got):
+                raise PIIViolation(f"check_writers offenders {got}")
+        return run
+    add("check-writers (a): skips .claude/worktrees/ copies and any nested worktree (dir with a .git file)",
+        _expect_writers(lambda got: not any("worktrees/" in p or "nested/" in p for p in got)), False)
+    add("check-writers (b): catches a raw SUPABASE_URL write with no literal rest/v1; GET-only + spine_client callers clean",
+        _expect_writers(lambda got: ".claude/scripts/raw.py" in got
+                        and not {".claude/scripts/reader.py", ".claude/scripts/routed.py"} & set(got)), False)
+    add("check-writers (c): walks docs/ and catches a writer there",
+        _expect_writers(lambda got: "docs/w.py" in got), False)
 
     # Transient retry (2026-09-27): the rule is pinned, and the loop is exercised against a stubbed socket.
     add("retry rule: GET / PATCH / upsert-POST retry; plain POST and /rpc/ do not",
