@@ -206,6 +206,13 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     "$PY" .claude/scripts/email_channel.py heartbeat
     RC=$?
     ;;
+  gate-watch)
+    # YED-561: Slack DM when a factory-gate run never starts (startup_failure) or an open PR has no factory-verdict
+    # 20 min after its last push. Public GitHub reads only, no model, no repo writes. Each finding alerts once
+    # (state file below). Exit 12 = GitHub unreadable, which alerts through alert.py like any failed job.
+    "$PY" ops/mini-runner/gate_watch.py check --state "$HOME/Library/Logs/esep-runner/.gate-watch.json"
+    RC=$?
+    ;;
   export)
     # YED-384 plan B3: incremental Notion export of brief bodies from the last run's cursor. Read-only against Notion
     # (notion_export.py only GETs); writes only the gitignored OUT folder and notion-export.watermark.json.
@@ -277,7 +284,7 @@ PYEOF
     RC=$?
     ;;
   *)
-    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, export, brief, parity)"; RC=64 ;;
+    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, export, brief, parity)"; RC=64 ;;
 esac
 echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
 # Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus a notification and ALERTS.txt; once per job per day),
