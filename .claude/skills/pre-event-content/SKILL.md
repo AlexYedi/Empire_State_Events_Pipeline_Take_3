@@ -35,7 +35,7 @@ Alex provides one of:
 - A pasted research brief (if generating outside the Notion workflow)
 - A list of events for The Upcoming Week post
 
-Optional: **`--no-graph`** skips the room block (Step 1.3c) and the follow-up question search (Step 1.9). It is the pilot's control arm (YED-567).
+Optional: **`--no-graph`** skips the room block (Step 1.3c), the follow-up question search (Step 1.9) and the Step 6 room-claim usage logging. It is the pilot's control arm (YED-567). `/check-new-events --no-graph` passes it here.
 
 ---
 
@@ -616,12 +616,28 @@ text into `notion-create-pages` by hand.
 
 > **Visual carousel persistence rule (revised 2026-05-12):** Every LinkedIn post Content Draft (`linkedin_post_pre`, `linkedin_post_post`, `linkedin_post_synthesis`) MUST include the Step 3b carousel brief in the same page body, appended below the post copy under a `## Visual Brief — N-slide carousel` H2. The brief is one 3-5 slide carousel, not three single-image briefs — see `.claude/skills/content-patterns/visual-briefs.md` for the canonical shape. The carousel brief lives with the post it supports so Alex has both the copy and the per-slide prompts in one place. Step 3b.5 renders the carousel with Claude design (Gemini for pictorial imagery). The brief remains in the page body for human reference and for later iteration. If Step 3b was skipped for a given post, that's a Step 3b execution gap, not a Step 6 schema gap — go back and run it.
 
-**Room-claim usage (YED-567), after the write, unless `--no-graph`.** List the room `c:` ids cited in the
-shipped variants (from `ledger.json`). They are logged as `claim_usage` with consumer `content` once the shipped
-draft has a graph document to attach to: `retrieve.py --log-usage content --usage-document <documents.uuid>`.
-No writer creates a `documents` row for a content draft today, so record the ids in the draft's audit toggle and
-report `rooms usage: NOT LOGGED (no content document row) · cited c:<…>` in Step 7. Never log against the
-research brief's document: its (claim, document) pairs are already the brief's.
+**Room-claim usage (YED-567, YED-577), after `notion_readback.py` prints `PASS`, unless `--no-graph`.** A
+`--no-graph` run registers and logs nothing.
+1. **Register each shipped page as a graph document.** Run this once per day-post page (one per day post, not per
+   variant: the variants live on that page), plus once per carousel or connection-note page that has its own Notion
+   page:
+   `.venv/bin/python .claude/scripts/substrate.py register-content-doc --source-type linkedin_post|carousel|connection_note --title "<page title>" --notion-page-id <page id> --event-id <Going event's Notion page id> --doc-date <post date> --produced-by pre-event-content`.
+   It prints the document id. A re-run returns the same id.
+2. **Log only what the post cited.** The cited ids are the `c:` tokens in `ledger.json`'s sources, because the
+   ledger lists every claim in the shipped variants. Author Steer ids that never reached the ledger were offered,
+   not cited, so don't log them.
+   `.venv/bin/python .claude/scripts/substrate.py log-cited --document <post doc id> --ids-file ledger.json --consumer content`.
+   Log a carousel's own cited ids against the carousel's document, the same way.
+   - Exit 2 means a prefix was missing, ambiguous or malformed, and nothing was written. Fix the ledger entry, or
+     pass the full uuid with `--ids`.
+   - `email_signal` claims are skipped and named in the line.
+   - Never use `retrieve.py --log-usage content` here: it logs every claim a call printed, not what the post cited.
+   - Never log against the research brief's document: its (claim, document) pairs are already the brief's.
+3. **Report** `rooms usage: logged N cited claims → doc <id>` in Step 7, with one line per document.
+
+**Published (manual, later):** when Alex reports the post went live, run
+`substrate.py log-cited --document <post doc id> --ids-file ledger.json --consumer published`. It upgrades those
+pairs from `content` to `published` in place. Don't automate this step.
 
 ### Content pages to create:
 
@@ -721,7 +737,7 @@ Page body: the compiled question list from Step 5
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled
-- Rooms (YED-567): [n room lines read · forks grounded in them · follow-up --ask yes/no · cited c: ids] or `skipped (--no-graph)`; `rooms usage:` line
+- Rooms (YED-567): [n room lines read · forks grounded in them · follow-up --ask yes/no · cited c: ids] or `skipped (--no-graph)`; `rooms usage: logged N cited claims → doc <id>` per registered page (or `skipped (--no-graph)`)
 
 ### Written to Notion
 - Content Drafts: [count] pages created
