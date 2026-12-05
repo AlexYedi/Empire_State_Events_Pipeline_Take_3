@@ -10,7 +10,7 @@
       "docs/adr/*.md",
       "docs/specs/*.md",
       "docs/proposals/*.md",
-      "docs/bakeoff/**",
+      "docs/bakeoff/**/*.md",
       "docs/history.md"
     ],
     "t1": [
@@ -32,13 +32,22 @@
       ".claude/scripts/inbox_boundary.py",
       ".claude/scripts/output_checks.py",
       ".claude/scripts/vault.py",
+      ".claude/references/agent-routing.md",
+      ".claude/references/factory-merge-tiers.md",
+      ".claude/references/platform-constraints.md",
+      ".claude/scripts/substrate.py",
+      ".claude/scripts/market_brief.py",
+      ".claude/scripts/inbox_refresh.py",
+      ".claude/scripts/sweep_*.py",
       "supabase/**",
       "**/*.sql"
     ]
   },
   "t2_new_file_globs": [
     ".claude/scripts/**",
-    ".claude/skills/**"
+    ".claude/skills/**",
+    ".claude/references/**",
+    ".claude/commands/**"
   ],
   "t2_if_diff_contains": [
     "service_role",
