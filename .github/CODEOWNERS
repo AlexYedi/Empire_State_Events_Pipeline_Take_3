@@ -35,6 +35,7 @@
 /.claude/scripts/substrate.py      @AlexYedi
 /.claude/scripts/market_brief.py   @AlexYedi
 /.claude/scripts/inbox_refresh.py  @AlexYedi
+/.claude/scripts/email_channel.py  @AlexYedi
 /.claude/scripts/sweep_*.py        @AlexYedi
 /supabase/                          @AlexYedi
 **/*.sql                            @AlexYedi
