@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = []
+# dependencies = ["certifi"]
 # ///
 """gmail_auth — one-time read-only Gmail consent for the email channel (YED-571, ADR-18).
 
@@ -31,12 +31,19 @@ import os
 import secrets
 import shlex
 import socket
+import ssl
 import subprocess
 import sys
 import threading
 import urllib.parse
 import urllib.request
 import webbrowser
+
+try:  # python.org macOS builds ship without root certificates; certifi's bundle makes the token exchange verify
+    import certifi
+    _TLS = ssl.create_default_context(cafile=certifi.where())
+except ImportError:
+    _TLS = ssl.create_default_context()
 
 SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -134,7 +141,7 @@ def post_form(url: str, data: dict) -> dict:
     req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(),
                                  headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=30, context=_TLS) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         try:
@@ -186,7 +193,7 @@ def run(a) -> int:
     if not tok.get("refresh_token"):
         raise SystemExit("Google returned no refresh token; revoke the old grant and rerun (prompt=consent was sent)")
     req = urllib.request.Request(PROFILE, headers={"Authorization": f"Bearer {tok['access_token']}"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with urllib.request.urlopen(req, timeout=30, context=_TLS) as r:
         prof = json.load(r)
     if not prof.get("historyId"):
         raise SystemExit("profile read returned no historyId; the grant does not work")
