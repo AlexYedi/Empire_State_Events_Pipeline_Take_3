@@ -56,7 +56,7 @@ if [[ $FAIL -ne 0 && $FAIL -ne 9 && "$M" == (catchup|midday|closeout) ]]; then
 else
   # The digest goes out once per slot (06:30, 12:00, 17:00). It runs on every wake, so a failed send retries on the
   # next one; `digest` decides whether the current slot is still owed.
-  "$PY" "$EC" digest; DRC=$?
+  if [[ "$M" == (catchup|midday|closeout) ]]; then "$PY" "$EC" digest --slot "$M"; else "$PY" "$EC" digest; fi; DRC=$?
   [[ $DRC -ne 0 && $DRC -ne 10 ]] && { echo "   digest failed (exit $DRC)"; FAIL=8; }
 fi
 if [[ "$M" == "catchup" ]]; then
