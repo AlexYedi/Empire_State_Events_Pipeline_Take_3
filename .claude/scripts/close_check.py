@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """close_check.py: /post-event-content Step 6.5, real-state verdict on the unenforced steps (YED-372).
 
-Read-only, never blocks: exit 0 always (`--strict` exits 1 on FAIL, for tests only). It turns "a skipped graph
-write closes green" into a counted line. Each check is PASS / FAIL / SKIPPED (with reason) / SELF-REPORTED
-(read from run-state meta because the fact lives in Notion, which a script can't reach: MCP only).
+Read-only, never blocks on FAIL: exit 0 (`--strict` exits 1 on FAIL, for tests only). It turns "a skipped graph
+write closes green" into a counted line. Each check is PASS / FAIL / SKIPPED (deliberate, with a stated reason) /
+ERROR (the read raised) / SELF-REPORTED (read from run-state meta because the fact lives in Notion, which a script
+can't reach: MCP only).
+
+Verdict: PASS, FAIL (n), or INCOMPLETE (n) when any graph check hit ERROR. INCOMPLETE exits 2 with or without
+--strict: a check that could not run is not evidence the step happened (YED-542, where an import error under the
+system python3 printed SKIPPED rows and then PASS). A deliberate skip with a reason in run-state is still allowed.
 
   graph-event    the event row exists in the MI graph (substrate.Graph read path, GET only)
   claims         claims under substrate.source_key_for_event(notion_id) > 0, or run-state `claims` skipped+reason
@@ -69,7 +74,7 @@ def run(event: str, notion_id: str, reader=None, state_dir: str | None = None) -
         e = step(sid)
         return e.get("reason") if e.get("status") == "skipped" and e.get("reason") else None
 
-    # --- graph reads (all GET; any failure becomes SKIPPED with the reason, never a crash) ---
+    # --- graph reads (all GET; any failure becomes ERROR with the reason, never a crash, never a PASS) ---
     ev, graph_err = None, None
     try:
         reader = reader or GraphReader()
@@ -78,7 +83,7 @@ def run(event: str, notion_id: str, reader=None, state_dir: str | None = None) -
         graph_err = f"graph unreachable: {str(e)[:160]}"
 
     if graph_err:
-        results.append(_r("graph-event", "SKIPPED", graph_err))
+        results.append(_r("graph-event", "ERROR", graph_err))
     elif ev:
         results.append(_r("graph-event", "PASS", f"event {ev.get('id')} \"{ev.get('title')}\""))
     elif skipped_reason("graph-event"):
@@ -89,7 +94,7 @@ def run(event: str, notion_id: str, reader=None, state_dir: str | None = None) -
     if skipped_reason("claims"):
         results.append(_r("claims", "SKIPPED", f"run-state: {skipped_reason('claims')}"))
     elif graph_err:
-        results.append(_r("claims", "SKIPPED", graph_err))
+        results.append(_r("claims", "ERROR", graph_err))
     else:
         try:
             sk = reader.source_key(notion_id)
@@ -97,12 +102,14 @@ def run(event: str, notion_id: str, reader=None, state_dir: str | None = None) -
             results.append(_r("claims", "PASS" if n > 0 else "FAIL",
                               f"{n} claims under source_key {sk[:12]}…" + ("" if n else " (3.8c)")))
         except (Exception, SystemExit) as e:
-            results.append(_r("claims", "SKIPPED", f"claim read failed: {str(e)[:160]}"))
+            results.append(_r("claims", "ERROR", f"claim read failed: {str(e)[:160]}"))
 
     if skipped_reason("themes"):
         results.append(_r("themes", "SKIPPED", f"run-state: {skipped_reason('themes')}"))
-    elif graph_err or not ev:
-        results.append(_r("themes", "SKIPPED", graph_err or "no graph event row, so no linked topics to check"))
+    elif graph_err:
+        results.append(_r("themes", "ERROR", graph_err))
+    elif not ev:
+        results.append(_r("themes", "SKIPPED", "no graph event row, so no linked topics to check"))
     else:
         try:
             tops = reader.topics(ev["id"])
@@ -120,7 +127,7 @@ def run(event: str, notion_id: str, reader=None, state_dir: str | None = None) -
                 names = ", ".join(t.get("name", "?") for t in bare[:5]) + (" …" if len(bare) > 5 else "")
                 results.append(_r("themes", "FAIL", f"{len(bare)} of {len(tops)} linked topics unthemed (3.8d): {names}"))
         except (Exception, SystemExit) as e:
-            results.append(_r("themes", "SKIPPED", f"topic read failed: {str(e)[:160]}"))
+            results.append(_r("themes", "ERROR", f"topic read failed: {str(e)[:160]}"))
 
     # --- Notion facts: self-reported from run-state meta ---
     nw = step("notion-write")
@@ -155,11 +162,19 @@ def run(event: str, notion_id: str, reader=None, state_dir: str | None = None) -
         results.append(_r("run-state", "PASS", "every canonical step done or skipped"))
 
     fails = [r["check"] for r in results if r["status"] == "FAIL"]
-    verdict = "CLOSE-CHECK: PASS" if not fails else f"CLOSE-CHECK: FAIL ({len(fails)}) — {', '.join(fails)}"
-    run_state.mark(event, "close-check", "done", state_dir=state_dir,
-                   meta={"result": "PASS" if not fails else f"FAIL {len(fails)}", "items": ",".join(fails) or "-"})
+    errors = [r["check"] for r in results if r["status"] == "ERROR"]
+    if errors:
+        verdict = f"CLOSE-CHECK: INCOMPLETE ({len(errors)}) — errored: {', '.join(errors)}" + \
+            (f"; also FAIL ({len(fails)}) — {', '.join(fails)}" if fails else "")
+        meta = {"result": f"INCOMPLETE {len(errors)}", "items": ",".join(errors + fails)}
+    elif fails:
+        verdict = f"CLOSE-CHECK: FAIL ({len(fails)}) — {', '.join(fails)}"
+        meta = {"result": f"FAIL {len(fails)}", "items": ",".join(fails)}
+    else:
+        verdict, meta = "CLOSE-CHECK: PASS", {"result": "PASS", "items": "-"}
+    run_state.mark(event, "close-check", "done", state_dir=state_dir, meta=meta)
     return {"event": event, "slug": run_state.slugify(event), "notion_event_id": notion_id,
-            "results": results, "fails": fails, "verdict": verdict}
+            "results": results, "fails": fails, "errors": errors, "verdict": verdict}
 
 
 def render(out: dict) -> str:
@@ -178,6 +193,8 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     out = run(a.event, a.notion_event_id)
     print(json.dumps(out, indent=1) if a.json else render(out))
+    if out["errors"]:
+        return 2   # INCOMPLETE: a required check errored, so the run is unverified (YED-542)
     return 1 if (a.strict and out["fails"]) else 0
 
 

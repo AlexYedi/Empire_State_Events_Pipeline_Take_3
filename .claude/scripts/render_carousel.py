@@ -4,6 +4,9 @@
 The deterministic half of carousel work, so a render can't "look done" and still be wrong:
   1. overflow check — loads the page in headless Chrome with a small probe script and reports, per
      slide, any element that spills past the 1080x1350 frame or any slide whose content overflows;
+     footer collision check — any visible text or media that overlaps the text or media of a pinned
+     (absolutely positioned) footer or source box such as .foot or .srcline. That overlap stays inside the frame,
+     so the overflow check alone missed it (YED-302);
   2. PDF render — headless Chrome --print-to-pdf (method in content-patterns/visual-briefs.md);
   3. verify — page count equals the number of .slide elements and every page is 810x1013 pt;
   4. preview — optional PNG of the stacked slides for a visual check;
@@ -25,8 +28,53 @@ import tempfile
 PROBE = """
 <script>
 window.addEventListener('load', () => {
-  const out = [];
+  const out = [], hits = [];
+  const label = el => el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '');
+  // Pinned footer/source boxes (YED-302): absolutely positioned and named like a footer. The house
+  // carousels use .foot, .srcline, .src-line, .src, .footer, .credit and <footer>.
+  const FOOT = /^(foot|footer|footnote|fnote|src|srcline|src-line|source|sources|credit|credits)$/;
+  const pinned = el => (el.tagName === 'FOOTER' || Array.from(el.classList).some(c => FOOT.test(c)))
+    && ['absolute', 'fixed'].includes(getComputedStyle(el).position);
+  const visible = el => { for (; el; el = el.parentElement) { const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none' || cs.opacity === '0') return false; } return true; };
+  const overlap = (a, b) => [Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)];
   document.querySelectorAll('.slide').forEach((s, i) => {
+    // "Ink": the line boxes of visible text, plus media elements. Both sides of the test are ink, not
+    // element boxes: a full-width .foot holding only a right-aligned page number shares its band with
+    // a .src-line by design, and a block's empty width overlaps nothing a reader sees. Media covering
+    // over half the slide is a background and is left out.
+    const ink = [];
+    const tw = document.createTreeWalker(s, NodeFilter.SHOW_TEXT);
+    for (let t; (t = tw.nextNode());) {
+      if (!t.textContent.trim() || !visible(t.parentElement)) continue;
+      const rg = document.createRange(); rg.selectNodeContents(t);
+      Array.from(rg.getClientRects()).forEach(r => ink.push({el: t.parentElement, r, text: t.textContent.trim().slice(0, 60)}));
+    }
+    s.querySelectorAll('img, svg, canvas, video').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height < 0.5 * s.clientWidth * s.clientHeight && visible(el)) ink.push({el, r, text: el.getAttribute('alt') || ''});
+    });
+    const feet = Array.from(s.querySelectorAll('*')).filter(pinned);
+    const seen = new Map(), ids = new Map();
+    const id = el => { if (!ids.has(el)) ids.set(el, ids.size); return ids.get(el); };
+    feet.forEach(f => {
+      const fink = ink.filter(k => f.contains(k.el)).map(k => k.r);
+      ink.forEach(({el, r, text}) => {
+        if (f.contains(el) || el.contains(f)) return;
+        let w = 0, h = 0;
+        fink.forEach(fr => { const [ow, oh] = overlap(r, fr); if (ow > 2 && oh > h) { w = ow; h = oh; } });
+        if (w <= 2 || h <= 2) return;
+        // one finding per (element, footer), carrying its deepest line; two pinned boxes overlapping
+        // each other count once
+        const other = feet.find(g => g.contains(el));
+        const key = other ? [id(other), id(f)].sort().join('~') : id(el) + '>' + id(f);
+        const prev = seen.get(key);
+        if (prev && prev.overlap_px[1] >= Math.round(h)) return;
+        if (prev) { prev.overlap_px = [Math.round(w), Math.round(h)]; prev.text = text; return; }
+        const hit = {slide: i + 1, issue: 'content collides with pinned footer', el: label(el), footer: label(f), overlap_px: [Math.round(w), Math.round(h)], text};
+        seen.set(key, hit); hits.push(hit);
+      });
+    });
     const r = s.getBoundingClientRect();
     if (s.scrollHeight > s.clientHeight + 1 || s.scrollWidth > s.clientWidth + 1)
       out.push({slide: i + 1, issue: 'content overflows slide', over_px: Math.max(s.scrollHeight - s.clientHeight, s.scrollWidth - s.clientWidth)});
@@ -38,7 +86,7 @@ window.addEventListener('load', () => {
     });
   });
   const m = document.createElement('meta'); m.name = 'render-probe';
-  m.content = JSON.stringify({slides: document.querySelectorAll('.slide').length, problems: out.slice(0, 40)});
+  m.content = JSON.stringify({slides: document.querySelectorAll('.slide').length, problems: out.slice(0, 40), collisions: hits.slice(0, 40)});
   document.head.appendChild(m);
 });
 </script>
@@ -96,12 +144,13 @@ def parse_probe(dom: str) -> dict:
 
 
 def pdf_verify(probe: dict, pdf: bytes) -> dict:
-    """The three render checks: no overflow findings, page count matches the .slide count,
-    every page is the 4:5 810x1013pt box."""
+    """The four render checks: no overflow findings, no content colliding with a pinned footer,
+    page count matches the .slide count, every page is the 4:5 810x1013pt box."""
     pages = pdf_page_count(pdf)
     sizes = pdf_page_sizes_pt(pdf)
     return {"pdf_pages": pages, "page_sizes_pt": sizes,
             "checks": {"no_overflow": not probe["problems"],
+                       "no_footer_collision": not probe.get("collisions"),
                        "page_count_matches_slides": probe["slides"] is not None and pages == probe["slides"],
                        "pages_are_4x5": sizes == ["810x1013"]}}
 
@@ -163,6 +212,7 @@ def selftest():
        pdf_page_sizes_pt(pages3) == ["810x1013"])
     ck("verify: three pages, three slides, no findings -> all checks pass",
        pdf_verify(ok_probe, pages3)["checks"] == {"no_overflow": True,
+                                                  "no_footer_collision": True,
                                                   "page_count_matches_slides": True,
                                                   "pages_are_4x5": True})
 
@@ -178,6 +228,11 @@ def selftest():
     ck("overflow: any probe finding trips no_overflow",
        pdf_verify({"slides": 1, "problems": [{"slide": 1, "issue": "content overflows slide", "over_px": 12}]},
                   short_pdf)["checks"]["no_overflow"] is False)
+    collided = pdf_verify({"slides": 1, "problems": [], "collisions": [
+        {"slide": 1, "issue": "content collides with pinned footer", "el": "div.matrix-note",
+         "footer": "div.srcline", "overlap_px": [846, 30]}]}, short_pdf)["checks"]
+    ck("footer collision (YED-302): a collision fails its own check even with no overflow",
+       collided["no_footer_collision"] is False and collided["no_overflow"] is True)
 
     dom = '<html><head><meta name="render-probe" content="{&quot;slides&quot;: 3, ' \
           '&quot;problems&quot;: [{&quot;slide&quot;: 2, &quot;issue&quot;: &quot;element outside frame&quot;, &quot;over_px&quot;: 5}]}"></head></html>'
@@ -246,6 +301,7 @@ def main():
     probe = parse_probe(dom)
     report["slides"] = probe["slides"]
     report["overflow"] = probe["problems"]
+    report["footer_collision"] = probe.get("collisions", [])
 
     # 2. render the original file
     r = run(bin_, ["--print-to-pdf=" + out, file_url(src)])

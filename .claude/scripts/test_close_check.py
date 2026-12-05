@@ -2,7 +2,8 @@
 """test_close_check.py — offline regression for close_check.py (YED-372). No network: the graph reader is a fake.
 
 Pins: PASS on a complete run, FAIL on zero claims, PASS when claims were skipped with a reason, no Rooms check
-(cut 2026-11-11, YED-374), unreachable graph → SKIPPED (never a crash), unthemed topics → FAIL unless covered by none_fits,
+(cut 2026-11-11, YED-374), unreachable graph → ERROR rows and an INCOMPLETE verdict with a non-zero exit, never PASS
+(YED-542), a deliberate run-state skip still allowed, unthemed topics → FAIL unless covered by none_fits,
 the close-check step written back into run-state, and exit 0 always without --strict.
 
 Usage: python3 .claude/scripts/test_close_check.py [--selftest]
@@ -28,21 +29,26 @@ def load(name, path):
 
 
 class FakeReader:
-    def __init__(self, event=True, claims=118, topics=None, boom=None):
+    def __init__(self, event=True, claims=118, topics=None, boom=None, claims_boom=None):
         self.ev = {"id": "ev-1", "title": "Fictional Builders Night", "event_date": "2026-11-04T23:00:00Z"} if event else None
         self.n = claims
         self.tops = topics if topics is not None else [{"id": "t1", "name": "Agent identity", "cluster_id": "c1"}]
         self.boom = boom
+        self.claims_boom = claims_boom
 
     def source_key(self, nid):
         return "e4825821a997" + "0" * 52
 
     def event_row(self, nid):
+        if isinstance(self.boom, BaseException):
+            raise self.boom
         if self.boom:
             raise SystemExit(self.boom)
         return self.ev
 
     def claim_count(self, sk):
+        if self.claims_boom:
+            raise self.claims_boom
         return self.n
 
     def topics(self, eid):
@@ -114,8 +120,40 @@ def run():
            and status(out, "claims") == "SKIPPED", out)
 
         out = cc.run(EVENT, NID, reader=FakeReader(boom="GET /event -> 401"), state_dir=sd)
-        ck("unreachable graph → graph checks SKIPPED, no crash",
-           status(out, "graph-event") == "SKIPPED" and status(out, "themes") == "SKIPPED", out)
+        ck("unreachable graph → graph checks ERROR, no crash, deliberate claims skip kept",
+           status(out, "graph-event") == "ERROR" and status(out, "themes") == "ERROR"
+           and status(out, "claims") == "SKIPPED", out)
+        ck("unreachable graph → verdict INCOMPLETE, never PASS (YED-542)",
+           out["verdict"].startswith("CLOSE-CHECK: INCOMPLETE (2)") and out["errors"] == ["graph-event", "themes"], out)
+
+    # YED-542: on 2026-12-02 an import-time TypeError under the system python3 printed SKIPPED rows then PASS
+    with tempfile.TemporaryDirectory() as d:
+        sd = os.path.join(d, "state")
+        complete(rs, sd)
+        boom = TypeError("unsupported operand type(s) for |: 'type' and 'NoneType'")
+        out = cc.run(EVENT, NID, reader=FakeReader(boom=boom), state_dir=sd)
+        ck("graph call raises → verdict not PASS", out["verdict"] != "CLOSE-CHECK: PASS"
+           and out["verdict"].startswith("CLOSE-CHECK: INCOMPLETE (3) — errored: graph-event, claims, themes"), out)
+        ck("INCOMPLETE recorded in run-state meta", rs.load(EVENT, sd)["steps"]["close-check"]["meta"]
+           == {"result": "INCOMPLETE 3", "items": "graph-event,claims,themes"})
+
+        out = cc.run(EVENT, NID, reader=FakeReader(claims_boom=RuntimeError("timeout")), state_dir=sd)
+        ck("claim read raises alone → INCOMPLETE naming claims",
+           status(out, "claims") == "ERROR" and out["errors"] == ["claims"]
+           and out["verdict"].startswith("CLOSE-CHECK: INCOMPLETE (1) — errored: claims"), out)
+
+        out = cc.run(EVENT, NID, reader=FakeReader(claims=0, claims_boom=None,
+                     topics=[{"id": "t1", "name": "X", "cluster_id": None}],
+                     boom=None), state_dir=sd)
+        ck("FAILs without errors stay FAIL, not INCOMPLETE", out["verdict"].startswith("CLOSE-CHECK: FAIL (2)")
+           and out["errors"] == [], out)
+
+        def raising_reader():
+            raise boom
+        with mock.patch.object(cc, "GraphReader", raising_reader), \
+                mock.patch.object(rs, "STATE_DIR", sd), mock.patch("sys.stdout"):
+            ck("main exits 2 on INCOMPLETE even without --strict", cc.main([EVENT, "--notion-event-id", NID]) == 2)
+            ck("main exits 2 on INCOMPLETE with --strict", cc.main([EVENT, "--notion-event-id", NID, "--strict"]) == 2)
 
     with tempfile.TemporaryDirectory() as d:
         sd = os.path.join(d, "state")
