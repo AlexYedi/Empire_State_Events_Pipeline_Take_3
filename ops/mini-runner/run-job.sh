@@ -35,11 +35,13 @@ PY=.venv/bin/python
 # --delete only ever touches INPUTS (a pure mirror). *.PRIVATE.* files are never copied (reconcile skips them anyway).
 INPUTS="$HOME/Developer/esep-inputs"
 LAPTOP="${ESEP_LAPTOP:-alexs-macbook-pro-2}"
+INPUTS_SYNCED="$HOME/Developer/esep-inputs.synced-at"   # YED-442: last good sync; beside the mirror so --delete never touches it
 sync_inputs() {
   mkdir -p "$INPUTS"
   # Media is excluded: reconcile classifies by file NAME and returns no evidence class for MEDIA_EXT
   # (reconcile.py), so copying recordings/slides would move gigabytes for zero signal. Keep this list in step with MEDIA_EXT.
   local media=(png jpg jpeg gif pdf html m4a mp3 mp4 mov wav docx pptx svg webp zip)
+  # YED-442: never add -m/--prune-empty-dirs: a carousel-only event folder must still arrive (empty) or the brief loses the room.
   local ex=(--exclude='*.PRIVATE.*' --exclude='.DS_Store')
   for e in $media; do ex+=(--exclude="*.$e" --exclude="*.${(U)e}"); done
   /opt/homebrew/bin/rsync -a --delete --delete-excluded --relative "${ex[@]}" \
@@ -49,7 +51,8 @@ sync_inputs() {
     "$INPUTS/"
   local rc=$?
   # 23/24 = partial transfer (e.g. one source dir doesn't exist on the laptop yet): keep what arrived, don't fail the job.
-  [[ $rc -eq 23 || $rc -eq 24 ]] && { echo "WARN: partial sync rc=$rc (a source path is missing on the laptop)"; return 0; }
+  [[ $rc -eq 23 || $rc -eq 24 ]] && { echo "WARN: partial sync rc=$rc (a source path is missing on the laptop)"; rc=0; }
+  [[ $rc -eq 0 ]] && touch "$INPUTS_SYNCED"
   return $rc
 }
 
@@ -221,7 +224,13 @@ PYEOF
     # YED-384: Monday Market Brief for the current ISO week. Deterministic (market_brief.py is the whole render step
     # of /market-brief; no model). GET-only spine reads through spine_client; writes only the gitignored
     # .claude/.state/market-briefs/market-brief-<week>.md. No Notion publish, no spine writes.
-    sync_inputs && echo "pre-brief sync OK" || echo "WARN: pre-brief sync failed; using last mirror"
+    # YED-442: a failed sync still ships the brief (exit unchanged), but the brief itself says its inputs may be stale.
+    STALE=()
+    if sync_inputs; then echo "pre-brief sync OK"; else
+      echo "WARN: pre-brief sync failed; using last mirror"
+      STALE=(--sync-failed-at "$(date -u +%FT%TZ)")
+      [[ -f "$INPUTS_SYNCED" ]] && STALE+=(--mirror-from "$(date -u -r "$INPUTS_SYNCED" +%FT%TZ)")
+    fi
     ROOT="$REAL"; [[ -d "$INPUTS/Event Content" ]] && ROOT="$INPUTS"
     WEEK="${BRIEF_WEEK:-$(date +%G-W%V)}"
     echo "week: $WEEK · inventory root: $ROOT"
@@ -231,7 +240,7 @@ PYEOF
     SW="$(mktemp -d)"
     for f in .claude/.state/sweeps/*/*.raw.json(N.mw-2); do ln -s "$PWD/$f" "$SW/${${f:h}:t}-${f:t}"; done
     echo "sweep manifests linked: $(ls "$SW" | wc -l | tr -d ' ')"
-    "$PY" .claude/scripts/market_brief.py --week "$WEEK" --root "$ROOT" --sweeps "$SW"
+    "$PY" .claude/scripts/market_brief.py --week "$WEEK" --root "$ROOT" --sweeps "$SW" "${STALE[@]}"
     RC=$?
     rm -rf "$SW"
     ;;
