@@ -35,6 +35,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -193,8 +194,15 @@ def run(a) -> int:
     if not tok.get("refresh_token"):
         raise SystemExit("Google returned no refresh token; revoke the old grant and rerun (prompt=consent was sent)")
     req = urllib.request.Request(PROFILE, headers={"Authorization": f"Bearer {tok['access_token']}"})
-    with urllib.request.urlopen(req, timeout=30, context=_TLS) as r:
-        prof = json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=30, context=_TLS) as r:
+            prof = json.load(r)
+    except urllib.error.HTTPError as e:  # Google's reason (e.g. Gmail API not enabled), never the token
+        try:
+            msg = json.load(e).get("error", {}).get("message", "")
+        except Exception:
+            msg = ""
+        raise SystemExit(f"profile read failed: HTTP {e.code}. {msg}".strip())
     if not prof.get("historyId"):
         raise SystemExit("profile read returned no historyId; the grant does not work")
     print("profile OK (read-only grant works)")
