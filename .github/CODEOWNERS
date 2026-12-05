@@ -10,7 +10,7 @@
 /docs/adr/*.md
 /docs/specs/*.md
 /docs/proposals/*.md
-/docs/bakeoff/
+/docs/bakeoff/**/*.md
 /docs/history.md
 /.claude/scripts/
 /.claude/skills/
@@ -29,6 +29,13 @@
 /.claude/scripts/inbox_boundary.py  @AlexYedi
 /.claude/scripts/output_checks.py   @AlexYedi
 /.claude/scripts/vault.py           @AlexYedi
+/.claude/references/agent-routing.md       @AlexYedi
+/.claude/references/factory-merge-tiers.md @AlexYedi
+/.claude/references/platform-constraints.md @AlexYedi
+/.claude/scripts/substrate.py      @AlexYedi
+/.claude/scripts/market_brief.py   @AlexYedi
+/.claude/scripts/inbox_refresh.py  @AlexYedi
+/.claude/scripts/sweep_*.py        @AlexYedi
 /supabase/                          @AlexYedi
 **/*.sql                            @AlexYedi
 **/.github/**                       @AlexYedi

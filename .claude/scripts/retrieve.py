@@ -10,7 +10,9 @@ Prior-Context Pack's graph pull; it is ADR-10 D4's one retrieval path (Amendment
     .venv/bin/python .claude/scripts/retrieve.py --lens event --seed seed.json [--budget-tokens 6000]
                      [--out pack.md] [--json] [--log-usage event --usage-document <documents.uuid>]
     .venv/bin/python .claude/scripts/retrieve.py --ask "<question>" [--before YYYY-MM-DD] [--exclude-event UUID]...
-                     [--budget-tokens 6000] [--json]     (YED-567: no seeds; Rooms vs Web says; read-only)
+                     [--exclude-document UUID]... [--budget-tokens 6000] [--json]
+                     [--log-usage brief|content --usage-document <documents.uuid>]
+                     (YED-567: no seeds; Rooms vs Web and earlier analysis; usage logs the room claims printed, nothing else)
     .venv/bin/python .claude/scripts/retrieve.py --selftest      (offline: job-lens isolation + company lens + usage, YED-149/260/262)
 
 seed.json: {"entities": [{"type": "person|company|topic", "name": "...", "notion_page_id": "..."}],
@@ -71,8 +73,8 @@ LENSES = {  # the weights ARE the lens. w_use is 0 everywhere until >=20 outcome
 PROV = {"first_hand": 1.0, "web_verified": .9, "email_signal": .7, "notion_prior": .6, "reference": .5,
         "model_inferred": .3}
 HALF_LIFE_DAYS = 90
-# claim_usage.consumer — pinned to migration 0009's check constraint (--selftest asserts the tuple)
-USAGE_CONSUMERS = ("event", "content", "job", "ideation", "dev")
+# claim_usage.consumer — pinned to the check constraint (0009, widened by 0022; --selftest asserts the tuple)
+USAGE_CONSUMERS = ("event", "content", "job", "ideation", "dev", "brief", "published")
 USAGE_BATCH = 80
 
 
@@ -238,11 +240,73 @@ def company_hop(found: list[dict], nb: dict) -> tuple[list[dict], set[str], list
     return list(extra.values()), direct | set(extra), [p for p in people if p.get("id")]
 
 
-def semantic_claims(text: str, ids: list[str], n: int) -> list[dict]:
+# YED-572: match_claims_hybrid feeds query_text to websearch_to_tsquery as a parameter, and the function is not
+# inlinable (SET search_path), so the tsquery is re-parsed for every candidate row. Cost grows with text length:
+# ~0.8 s at <=90 chars, 7-8 s for a 2,376-char seed, then Postgres 57014 (statement timeout) -> HTTP 500. The
+# embedding keeps the full text; only the keyword half gets a short, operator-free word list.
+KW_STOP = frozenset(("a an and are as at be but by for from has have how in into is it its of on or our so that the "
+                     "their them they this to was we were what when where which who why will with you your not no "
+                     "can do does about over than then there these those i me my").split())   # "or" is an operator
+KW_WORDS = (12, 6)                 # first try, then the retry; the last rung is dense-only (query_text null)
+
+
+def keyword_text(text: str, n: int) -> str | None:
+    """Pure. First n distinct content words, lowercased, no punctuation (so no websearch operators: quotes, a
+    leading '-', 'or'). None when nothing is left, which the RPC treats as no keyword branch."""
+    out: list[str] = []
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if len(w) > 1 and w not in KW_STOP and w not in out:
+            out.append(w)
+            if len(out) == n:
+                break
+    return " ".join(out) or None
+
+
+def hybrid(vec: str, text: str, args: dict, rpc_fn=None) -> tuple[list[dict] | None, list[tuple[str, object]]]:
+    """Network (via rpc_fn). The retry ladder: keyword text at KW_WORDS[0] words, then KW_WORDS[1], then dense-only.
+    Returns (rows or None if every rung failed, [(rung, status)] per attempt) so callers can print every status."""
+    rpc_fn = rpc_fn or rpc
+    rungs = [(f"kw{n}", keyword_text(text, n)) for n in KW_WORDS] + [("dense-only", None)]
+    attempts: list[tuple[str, object]] = []
+    for rung, qt in rungs:
+        try:
+            st, body = rpc_fn("match_claims_hybrid", {**args, "query_embedding": vec, "query_text": qt})
+        except Exception as e:                      # spine_client raises after its own transient retries
+            st, body = type(e).__name__, None
+        attempts.append((rung, st))
+        if st == 200 and isinstance(body, list):
+            return body, attempts
+        sys.stderr.write(f"retrieve: match_claims_hybrid {rung} -> {st} {str(body)[:160]}\n")
+    return None, attempts
+
+
+def semantic_audit(attempts: list[tuple[str, object]], rows: list | None) -> str:
+    """Pure. One audit token: ok on the first rung; RETRIED when a keyword retry worked; FAILED when only the
+    dense-only rung (or nothing) answered, because the pack then lacks its keyword half or its whole semantic half."""
+    trail = ", ".join(f"{r}→{s}" for r, s in attempts)
+    n = len(rows) if rows is not None else 0
+    if rows is None:
+        return f"semantic: FAILED (rpc {trail}) n=0, no semantic half"
+    if len(attempts) == 1:
+        return f"semantic: ok (rpc {trail}) n={n}"
+    if attempts[-1][0] == "dense-only":
+        fails = [str(s) for _, s in attempts[:-1]]
+        what = f"{fails[0]} ×{len(fails)}" if len(set(fails)) == 1 else ", ".join(fails)
+        return f"semantic: FAILED (rpc {what}, dense-only fallback n={n}) [{trail}]"
+    return f"semantic: RETRIED (rpc {trail}) n={n}"
+
+
+def degraded_banner(tokens_: list[str]) -> str | None:
+    """Pure. The pack's first line when any semantic pull FAILED (dense-only fallback or nothing). RETRIED is not
+    degraded: the keyword half still ran. Exit code is unchanged; the banner is the signal."""
+    bad = [t for t in tokens_ if t.startswith("semantic: FAILED")]
+    return f"> ⚠ Graph search degraded: {'; '.join(bad)}. Treat this pack as partial." if bad else None
+
+
+def semantic_claims(text: str, ids: list[str], n: int) -> tuple[list[dict], str]:
     from dockb_common import embed_query, vec_literal
-    st, body = rpc("match_claims_hybrid", {"query_embedding": vec_literal(embed_query(text)), "query_text": text,
-                                           "match_count": n, "filter_entity_ids": None})
-    return body if st == 200 and isinstance(body, list) else []
+    rows, attempts = hybrid(vec_literal(embed_query(text)), text, {"match_count": n, "filter_entity_ids": None})
+    return rows or [], semantic_audit(attempts, rows)
 
 
 def score_claims(claims: list[dict], seed_ids: set[str], nb_event_ids: set[str], w: dict) -> list[dict]:
@@ -316,8 +380,10 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
         extra, company_specific, company_people = company_hop(found, nb)
         for c in extra:
             claims.setdefault(c["id"], c)
+    sem_line = "semantic: skipped (" + ("no seed text" if live else "claims layer not live") + ")"
     if live and seed.get("text"):
-        for r, c in enumerate(semantic_claims(seed["text"], ids, 30), 1):
+        sem_rows, sem_line = semantic_claims(seed["text"], ids, 30)
+        for r, c in enumerate(sem_rows, 1):
             claims.setdefault(c["id"], c)["_sem_rank"] = r     # its own hybrid rank, kept on a neighbourhood claim too
     nb_ev = {e["id"] for e in nb["events"]}
     ranked = score_claims(list(claims.values()), set(ids), nb_ev, w)
@@ -407,14 +473,15 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
              "seeds_resolved": len(found), "seeds_unresolved": missing, "events": len(nb["events"]),
              "edges": len(nb["edges"]), "claims_candidates": len(ranked), "claims_kept": len(kept),
              "claims_cut": len(cut), "tokens": used, "budget": budget,
-             "hiring_companies": len(hiring), "job_lens_filter": job_path, "kept_claim_ids": kept_ids}
+             "hiring_companies": len(hiring), "job_lens_filter": job_path, "kept_claim_ids": kept_ids,
+             "semantic": sem_line}
     if lens == "company":
         audit["company_specific"] = len(company_specific)
         audit["company_people"] = len(company_people)
     audit_line = (f"AUDIT · lens={lens} · seeds={len(found)} resolved/{len(missing)} unresolved · "
                   f"events={audit['events']} · claims {len(kept)} kept/{len(cut)} cut · docs={len(nb.get('documents', []))} · "
                   f"tokens {used}/{budget} · graph={mode} · claims-layer={audit['claims_layer']} · "
-                  f"job-lens filter={job_path}")
+                  f"job-lens filter={job_path} · {sem_line}")
     if lens == "company":
         audit_line += f" · company-specific={len(company_specific)} · company-people={len(company_people)}"
     lines += [f"_{audit_line}_", ""]
@@ -435,19 +502,24 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
             lines.insert(2, "> ⚠️ **RETRIEVAL FAILURE** — the graph holds claims for these entities but this pack "
                             "kept none. Do not proceed as if there were no prior knowledge; investigate "
                             "(embedding model mismatch? RPC error? budget too small?).\n")
+    banner = degraded_banner([sem_line])
+    if banner:
+        lines[:0] = [banner, ""]
     return "\n".join(lines), {**audit, "audit_line": audit_line}, rc
 
 
 # ---- ask mode (YED-567): a question, no entity seeds ----------------------------------------------
 # Content and build questions have no seed, so the event/company lenses can't serve them. --ask runs one unscoped
 # match_claims_hybrid pull, splits it into what was said in a room (first_hand) and what the web says (every other
-# tier, PROV order), and hydrates each kept claim with its event, speaker and quote. Read-only: no writes, no usage
-# rows. Recency weight is 0 here: the order is match_claims_hybrid's own fused rank.
+# tier, PROV order), and hydrates each kept claim with its event, speaker and quote. Read-only unless the caller
+# passes --log-usage: then one claim_usage row per ROOM claim printed (the block the workflows consume), through the
+# same log_usage loop as the lenses. Recency weight is 0 here: the order is match_claims_hybrid's own fused rank.
+ASK_TOP_ROOM = 8               # relevance cut-off per block, after the filters: top N room claims by fused rank
+                               # (Alex, 2026-12-05: every claim he ticked in the replay gate sat in its pack's top 5)
 ASK_COUNTS = (200, 400)        # match_count, then one retry when too few room claims survive the filters
-ASK_MIN_ROOM = 10
+ASK_MIN_ROOM = ASK_TOP_ROOM    # retry only when the room block did not fill; above the cut a retry adds nothing
 ASK_ROOM_SHARE = .75           # the room block may spend this share of the budget; web gets the rest
 ASK_WEB_MAX = 10               # the web block stays short
-ASK_TOP_ROOM = 25              # relevance cut-off per block, after the filters: top N room claims by fused rank
 ASK_TOP_WEB = 30               # ... and top N web claims (before the ASK_WEB_MAX render cap). Per block so web
                                # volume can't crowd room claims out of a shared window
 
@@ -458,15 +530,19 @@ def claim_day(c: dict) -> str:
 
 
 def ask_filter(rows: list[dict], before: str | None, exclude_events: set[str],
-               job_events: set[str]) -> tuple[list[dict], dict]:
-    """Pure. Drop rejected claims, excluded events, job-lens events (YED-149) and, with --before, anything said on
-    or after that day (leak-free replays). A claim with no date at all fails --before closed. Returns (kept, drops)."""
-    kept, drops = [], {"rejected": 0, "excluded_event": 0, "job_lens": 0, "not_before": 0}
+               job_events: set[str], exclude_docs: frozenset[str] | set[str] = frozenset()) -> tuple[list[dict], dict]:
+    """Pure. Drop rejected claims, excluded events, excluded documents, job-lens events (YED-149) and, with --before,
+    anything said on or after that day (leak-free replays). A claim with no date at all fails --before closed.
+    --exclude-document exists because a pre-event brief's claims are staged with no event row (ADR-10 D9), so
+    --exclude-event cannot stop a brief's own claims echoing back into its re-run. Returns (kept, drops)."""
+    kept, drops = [], {"rejected": 0, "excluded_event": 0, "excluded_document": 0, "job_lens": 0, "not_before": 0}
     for c in rows:
         if c.get("status") == "rejected":
             drops["rejected"] += 1
         elif c.get("event_id") in exclude_events:
             drops["excluded_event"] += 1
+        elif c.get("document_id") and str(c["document_id"]) in exclude_docs:
+            drops["excluded_document"] += 1
         elif c.get("event_id") in job_events:
             drops["job_lens"] += 1
         elif before and not (claim_day(c) and claim_day(c) < before):
@@ -508,7 +584,8 @@ def chunked_get(table: str, col: str, ids, select: str, extra: str = "") -> list
     return out
 
 
-def ask_search(question: str, before: str | None, exclude_events: set[str]) -> tuple[list[dict], dict, dict]:
+def ask_search(question: str, before: str | None, exclude_events: set[str],
+               exclude_docs: frozenset[str] | set[str] = frozenset()) -> tuple[list[dict], dict, dict]:
     """Network. Pull, filter, retry once if the room block is thin. Returns (kept rows in rank order, events by id,
     search audit). created_at + source_quote are not in the RPC's return shape, so one batched GET adds them."""
     from dockb_common import embed_query, vec_literal
@@ -518,9 +595,9 @@ def ask_search(question: str, before: str | None, exclude_events: set[str]) -> t
     tries = []
     for n in ASK_COUNTS:
         # candidate_n caps BOTH the dense and keyword lists (default 40), so it rises with match_count
-        st, body = rpc("match_claims_hybrid", {"query_embedding": vec, "query_text": question, "match_count": n,
-                                               "candidate_n": n, "filter_entity_ids": None})
-        hits = body if st == 200 and isinstance(body, list) else []
+        body, attempts = hybrid(vec, question, {"match_count": n, "candidate_n": n, "filter_entity_ids": None})
+        hits = body or []
+        st = 200 if body is not None else attempts[-1][1]
         for r in chunked_get("claim", "id", {h["id"] for h in hits} - set(extra), "id,created_at,source_quote"):
             extra[r["id"]] = r
         for e in chunked_get("event", "id", {h.get("event_id") for h in hits} - set(events),
@@ -528,13 +605,14 @@ def ask_search(question: str, before: str | None, exclude_events: set[str]) -> t
             events[e["id"]] = e
         rows = [{**h, **extra.get(h["id"], {}), "_sem_rank": i} for i, h in enumerate(hits, 1)]
         job = {i for i, e in events.items() if e.get("kind") in JOB_LENS_KINDS}
-        kept, drops = ask_filter(rows, before, exclude_events, job)
+        kept, drops = ask_filter(rows, before, exclude_events, job, exclude_docs)
         room_c, web_c = partition(kept)
         room_c, drops["cut_room"] = relevance_cut(room_c, ASK_TOP_ROOM)
         web_c, drops["cut_web"] = relevance_cut(web_c, ASK_TOP_WEB)
         kept = sorted(room_c + web_c, key=lambda c: c["_sem_rank"])
         room = len(room_c)                                 # the retry counts room claims after the room cut
-        tries.append({"match_count": n, "rpc_status": st, "hits": len(hits), "room": room, "drops": drops})
+        tries.append({"match_count": n, "rpc_status": st, "hits": len(hits), "room": room, "drops": drops,
+                      "rpc_attempts": [list(a) for a in attempts], "semantic": semantic_audit(attempts, body)})
         if room >= ASK_MIN_ROOM or st != 200:
             break
     return kept, events, {"tries": tries}
@@ -542,7 +620,8 @@ def ask_search(question: str, before: str | None, exclude_events: set[str]) -> t
 
 def hydrate(claims: list[dict], events: dict[str, dict]) -> list[dict]:
     """Network (3 batched GETs at most). Event title/date, the asserted_by speaker and their company. No link ->
-    'speaker unlinked', with the locator's speaker text beside it when the extractor recorded one."""
+    'speaker unlinked' beside the locator's speaker text when the extractor recorded one, else 'unattributed (room)'
+    (YED-576: a room fact or slide line nobody was credited with)."""
     ab = chunked_get("claim_entity", "claim_id", {c["id"] for c in claims}, "claim_id,entity_id",
                      "&role=eq.asserted_by&entity_type=eq.person")
     speaker_of: dict[str, str] = {}
@@ -572,8 +651,7 @@ def hydrate(claims: list[dict], events: dict[str, dict]) -> list[dict]:
 def who(h: dict) -> str:
     if h["speaker"]:
         return f"{h['speaker']} ({h['company'] or 'company unlinked'})"
-    hint = f" (locator: {h['speaker_hint']})" if h["speaker_hint"] else ""
-    return f"speaker unlinked{hint}"
+    return f"speaker unlinked (locator: {h['speaker_hint']})" if h["speaker_hint"] else "unattributed (room)"
 
 
 def ask_line(h: dict, room: bool) -> str:
@@ -582,7 +660,8 @@ def ask_line(h: dict, room: bool) -> str:
     if room:
         return f"- [{h['status']}] {who(h)}: {h['text']}{q_} c:{h['id'][:8]}{flags}"
     where = f" ({h['event_title'][:40]}, {h['event_date']})" if h["event_title"] else ""
-    return f"- [{h['status']} · {h['tier']}] {h['text']}{q_}{where} c:{h['id'][:8]}{flags}"
+    tier = f"{h['tier']} · our earlier analysis" if h["tier"] == "model_inferred" else h["tier"]   # YED-576
+    return f"- [{h['status']} · {tier}] {h['text']}{q_}{where} c:{h['id'][:8]}{flags}"
 
 
 def coverage(room: list[dict]) -> dict:
@@ -630,11 +709,12 @@ def by_event(room: list[dict]) -> list[dict]:
 
 
 def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov: dict, audit_line: str) -> str:
-    """Pure. Markdown: header, Coverage, Rooms (by event, best-ranked event first; rank order inside), Web says,
+    """Pure. Markdown: header, Coverage, Rooms (by event, best-ranked event first; rank order inside), Web and
+    earlier analysis (YED-576: model_inferred = our own earlier synthesis, labelled as such),
     audit."""
-    excl = len(filt["exclude_events"])
+    excl, excl_d = len(filt["exclude_events"]), len(filt.get("exclude_documents") or [])
     head = (f"# Ask: \"{question}\" · before {filt['before'] or 'any date'} · {excl} event{'s' if excl != 1 else ''} "
-            f"excluded · {len(room)} room / {len(web)} web claims")
+            f"excluded · {excl_d} document{'s' if excl_d != 1 else ''} excluded · {len(room)} room / {len(web)} web claims")
     dr = f"{cov['date_range'][0]} → {cov['date_range'][1]}" if cov["date_range"] else "no dates"
     lines = [head, "", f"**Coverage:** {cov['room_claims']} room claims · {cov['speakers']} speakers · "
              f"{cov['companies']} companies · {cov['events']} events · {dr}", "", "## Rooms", ""]
@@ -643,30 +723,41 @@ def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov
         lines += [ask_line(h, True) for h in g["claims"]] + [""]
     if not room:
         lines += ["- (no room claims)", ""]
-    lines += ["## Web says", ""] + ([ask_line(h, False) for h in web] or ["- (none)"]) + ["", f"_{audit_line}_"]
+    lines += ["## Web and earlier analysis", ""] + ([ask_line(h, False) for h in web] or ["- (none)"]) + ["", f"_{audit_line}_"]
     return "\n".join(lines)
 
 
-def ask(question: str, before: str | None, exclude_events: list[str], budget: int) -> tuple[str, dict]:
+def ask(question: str, before: str | None, exclude_events: list[str], budget: int,
+        exclude_documents: list[str] = (), usage: tuple[str, str] | None = None) -> tuple[str, dict]:
+    """usage = (consumer, documents.uuid): log the room claims this call printed as claim_usage (YED-567 wiring).
+    Web-block claims are never logged: the workflows hand only the room block on."""
     excl = {str(e) for e in exclude_events}
-    rows, events, srch = ask_search(question, before, excl)
+    excl_d = frozenset(str(d) for d in exclude_documents)
+    rows, events, srch = ask_search(question, before, excl, excl_d)
     room_all, web_all = partition(hydrate(rows, events))      # hydrate first: line length sets the budget fill
     room, web, cut = ask_fill(room_all, web_all, budget)
     cov = coverage(room)
     t = srch["tries"]
     used = sum(tokens(ask_line(h, True)) for h in room) + sum(tokens(ask_line(h, False)) for h in web)
     drops = t[-1]["drops"]
+    usage_res = log_usage([h["id"] for h in room], usage[1], usage[0]) if usage else None
     audit_line = (f"AUDIT · mode=ask · room hits " + ", ".join(f"{x['room']}@{x['match_count']}" for x in t)
                   + f" (stopped at match_count={t[-1]['match_count']}, {t[-1]['hits']} hits, rpc {t[-1]['rpc_status']})"
+                  + " · " + "; ".join(f"@{x['match_count']} {x['semantic']}" for x in t)
                   + f" · dropped: {drops['not_before']} not-before, {drops['excluded_event']} excluded-event, "
+                  f"{drops['excluded_document']} excluded-document, "
                   f"{drops['job_lens']} job-lens, {drops['rejected']} rejected, {drops['cut_room']} room beyond top-{ASK_TOP_ROOM}, {drops['cut_web']} web beyond top-{ASK_TOP_WEB} · kept {len(room)} room/{len(web)} web, "
-                  f"{cut} cut · tokens {used}/{budget} · recency weight 0 · read-only (no usage logged)")
-    filt = {"before": before, "exclude_events": sorted(excl)}
+                  f"{cut} cut · tokens {used}/{budget} · recency weight 0 · "
+                  + (f"usage={usage_res} (consumer {usage[0]}, room claims only)" if usage
+                     else "read-only (no usage logged)"))
+    filt = {"before": before, "exclude_events": sorted(excl), "exclude_documents": sorted(excl_d)}
     data = {"question": question, "filters": filt, "coverage": cov,
             "rooms": by_event(room), "web": web,
             "audit": {"tries": t, "kept_room": len(room), "kept_web": len(web), "cut": cut, "tokens": used,
-                      "budget": budget, "audit_line": audit_line}}
-    return render_ask(question, filt, room, web, cov, audit_line), data
+                      "budget": budget, "usage": usage_res, "audit_line": audit_line}}
+    md = render_ask(question, filt, room, web, cov, audit_line)
+    banner = degraded_banner([x["semantic"] for x in t])
+    return (f"{banner}\n\n{md}" if banner else md), data
 
 
 # ---- usage logging (YED-262)-------------------------------------------------------------------
@@ -807,8 +898,8 @@ def selftest() -> bool:
         ("prioritize_company: specific first, score order kept in each bucket",
          [c["id"] for c in prioritize_company(ranked, {"b"})] == ["b", "a", "c"]),
         ("company_hop: no company seed -> empty, no network", company_hop([], {}) == ([], set(), [])),
-        ("usage: consumers pinned to migration 0009's check constraint",
-         USAGE_CONSUMERS == ("event", "content", "job", "ideation", "dev")),
+        ("usage: consumers pinned to the check constraint (0009 + 0022's brief, published)",
+         USAGE_CONSUMERS == ("event", "content", "job", "ideation", "dev", "brief", "published")),
         ("usage: no --usage-document is a reported skip, never a guessed id",
          usage_plan(["c1"], None, set(), "event")[1].startswith("no --usage-document")),
         ("usage: no kept claims is a reported skip", usage_plan([], "d1", set(), "event")[1] == "no kept claims"),
@@ -853,10 +944,8 @@ def selftest() -> bool:
           hyd("c", "e1", "2026-11-02", sp="Ana", co="Visdom", rk=1), hyd("d", "e3", "2026-09-01", rk=2)]
     cut_rows = [{"id": f"k{i}", "_sem_rank": i} for i in (70, 3, 61, 1, 60, 2)]
     cut_kept, cut_n = relevance_cut(cut_rows, top=3)
-    def block_case():
-        """ask_search's per-block cut on a fake RPC: 100 web hits ranked 1..100, then 70 room hits 101..170."""
-        hits = ([{"id": f"w{i}", "provenance_tier": "web_verified", "status": "approved"} for i in range(1, 101)]
-                + [{"id": f"r{i}", "provenance_tier": "first_hand", "status": "approved"} for i in range(1, 71)])
+    def fake_search(hits, exclude_docs=frozenset()):
+        """ask_search on a fake RPC (same hits at every match_count) and no hydration GETs. -> (kept, srch)."""
         g, saved = globals(), {k: globals()[k] for k in ("rpc", "chunked_get")}
         import types
         fake_dc = types.SimpleNamespace(embed_query=lambda t: [0.0], vec_literal=lambda v: "[0]")
@@ -864,17 +953,64 @@ def selftest() -> bool:
         sys.modules["dockb_common"] = fake_dc
         g["rpc"], g["chunked_get"] = (lambda name, args: (200, hits)), (lambda *a, **k: [])
         try:
-            kept_, _, srch = ask_search("q", None, set())
+            kept_, _, srch = ask_search("q", None, set(), exclude_docs)
         finally:
             g.update(saved)
             if real_dc is not None:
                 sys.modules["dockb_common"] = real_dc
             else:
                 sys.modules.pop("dockb_common", None)
+        return kept_, srch
+    def block_case():
+        """ask_search's per-block cut: 100 web hits ranked 1..100, then 70 room hits 101..170."""
+        hits = ([{"id": f"w{i}", "provenance_tier": "web_verified", "status": "approved"} for i in range(1, 101)]
+                + [{"id": f"r{i}", "provenance_tier": "first_hand", "status": "approved"} for i in range(1, 71)])
+        kept_, srch = fake_search(hits)
         d_ = srch["tries"][-1]["drops"]
-        return kept_, srch["tries"][-1]["room"], {"cut_room": d_["cut_room"], "cut_web": d_["cut_web"]}
-    block_kept, block_room, block_cuts = block_case()
+        return kept_, srch["tries"][-1]["room"], {"cut_room": d_["cut_room"], "cut_web": d_["cut_web"]}, len(srch["tries"])
+    block_kept, block_room, block_cuts, block_tries = block_case()
+    room_hit = lambda i, doc=None: {"id": f"r{i}", "provenance_tier": "first_hand", "status": "approved",
+                                    "document_id": doc}
+    _, thin_srch = fake_search([room_hit(i) for i in range(1, 6)])
+    # the brief's own 3 claims rank 1..3; excluding its document lets r4..r11 fill the top 8
+    ex_kept, ex_srch = fake_search([room_hit(i, "doc-own" if i <= 3 else "doc-other") for i in range(1, 21)],
+                                   frozenset({"doc-own"}))
+    def ask_usage_case(usage):
+        """ask() end to end with search + hydration faked and spine reads/writes captured: what usage writes."""
+        g = globals()
+        saved = {k: g[k] for k in ("ask_search", "hydrate", "get", "write")}
+        writes: list = []
+        rows_ = ([{"id": f"room-{i}", "provenance_tier": "first_hand", "_sem_rank": i} for i in (1, 2)]
+                 + [{"id": "web-1", "provenance_tier": "web_verified", "_sem_rank": 3}])
+        g["ask_search"] = lambda *a, **k: (rows_, {}, {"tries": [{"match_count": 200, "rpc_status": 200, "hits": 3,
+                                                                   "room": 2, "semantic": "semantic: ok (rpc kw12→200) n=3",
+                                                                   "drops": {"not_before": 0, "excluded_event": 0,
+                                                                             "excluded_document": 0, "job_lens": 0,
+                                                                             "rejected": 0, "cut_room": 0, "cut_web": 0}}]})
+        g["hydrate"] = lambda claims, events: [hyd("x", None, "2026-11-01", tier=c["provenance_tier"],
+                                                   rk=c["_sem_rank"]) | {"id": c["id"]} for c in claims]
+        g["get"] = lambda path: []
+        g["write"] = lambda path, rows, prefer=None: (writes.append((path, rows, prefer)) or (201, None))
+        try:
+            md, data = ask("q", None, [], 6000, [], usage)
+        finally:
+            g.update(saved)
+        return data["audit"], writes
+    use_audit, use_writes = ask_usage_case(("brief", "doc-brief"))
+    ro_audit, ro_writes = ask_usage_case(None)
+    def argv_rejected(argv) -> bool:
+        import contextlib, io
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                main(argv)
+        except SystemExit as e:
+            return e.code == 2
+        return False
     md_ = render_ask("q", {"before": None, "exclude_events": []}, rm, [], coverage(rm), "AUDIT")
+    mi_r, mi_w = partition([d("mi", tier="model_inferred"), d("f9")])           # YED-576: retiered analysis
+    md_mi = render_ask("q", {"before": None, "exclude_events": []}, rm,
+                       [hyd("m", "e1", "2026-11-02", tier="model_inferred"), hyd("v", None, None, tier="web_verified")],
+                       coverage(rm), "AUDIT")
     many_w = [hyd(f"w{i}", None, None, tier="web_verified") for i in range(30)]
     fr, fw, fcut = ask_fill(rm, many_w, 6000)
     checks += [
@@ -885,7 +1021,7 @@ def selftest() -> bool:
         ("ask --before: asserted_at < day kept, created_at used when asserted_at is null, undated fails closed",
          [c["id"] for c in kept_f] == ["a", "c"] and drops_f["not_before"] == 2),
         ("ask --exclude-event + job-lens events + rejected are dropped and counted",
-         drops_f == {"rejected": 1, "excluded_event": 1, "job_lens": 1, "not_before": 2}),
+         drops_f == {"rejected": 1, "excluded_event": 1, "excluded_document": 0, "job_lens": 1, "not_before": 2}),
         ("ask: no --before keeps undated claims", [c["id"] for c in ask_filter([d("u", "e1")], None, set(), set())[0]]
          == ["u"]),
         ("ask partition: room = first_hand only; web = every other tier, PROV order",
@@ -898,6 +1034,16 @@ def selftest() -> bool:
          md_.index("### Event e1 · 2026-11-02") < md_.index("### Event e3 · 2026-09-01")
          < md_.index("### Event e2 · 2026-11-10")
          and "speaker unlinked (locator: Bo)" in md_ and "Ana (Visdom): claim a" in md_),
+        ("ask labels (YED-576): no speaker and no locator hint -> 'unattributed (room)'; 'speaker unlinked' is gone "
+         "from that case",
+         "] unattributed (room): claim d" in md_ and "speaker unlinked:" not in md_),
+        ("ask (YED-576): a model_inferred claim leaves Rooms, renders under 'Web and earlier analysis' with an honest "
+         "tier label; web tiers unchanged; no 'Web says' heading",
+         [c["id"] for c in mi_r] == ["f9"] and [c["id"] for c in mi_w] == ["mi"]
+         and "## Web and earlier analysis" in md_mi and "## Web says" not in md_mi
+         and "[approved · model_inferred · our earlier analysis] claim m" in md_mi
+         and "[approved · web_verified] claim v" in md_mi
+         and md_mi.index("## Rooms") < md_mi.index("## Web and earlier analysis") < md_mi.index("claim m")),
         ("ask ordering: claims inside a group in rank order; group best_rank carried in JSON",
          [h["id"][0] for h in by_event(rm)[0]["claims"]] == ["c", "a"]
          and [g["best_rank"] for g in by_event(rm)] == [1, 2, 5]
@@ -905,15 +1051,78 @@ def selftest() -> bool:
         ("ask relevance cut: top N by fused rank kept in rank order, the rest counted",
          [c["id"] for c in cut_kept] == ["k1", "k2", "k3"] and cut_n == 3
          and relevance_cut(cut_rows[:2], top=60) == ([cut_rows[1], cut_rows[0]], 0)
-         and (ASK_TOP_ROOM, ASK_TOP_WEB) == (25, 30)),
-        ("ask relevance cut is per block: 100 web claims ranked ahead can't push room claims out",
-         block_room == 25 and block_cuts == {"cut_room": 45, "cut_web": 70}
+         and (ASK_TOP_ROOM, ASK_TOP_WEB) == (8, 30)),
+        ("ask relevance cut is per block: 100 web claims ranked ahead can't push room claims out (room top 8)",
+         block_room == 8 and block_cuts == {"cut_room": 62, "cut_web": 70}
          and [c["id"] for c in block_kept][:3] == ["w1", "w2", "w3"]),
+        ("ask retry: a full top-8 room block stops at the first match_count; a thin one retries once",
+         block_tries == 1 and len(thin_srch["tries"]) == 2 and ASK_MIN_ROOM == ASK_TOP_ROOM),
+        ("ask --exclude-document: an event-less brief's own claims are dropped and counted; the rest still fill top 8",
+         ex_srch["tries"][-1]["drops"]["excluded_document"] == 3
+         and [c["id"] for c in ex_kept] == [f"r{i}" for i in range(4, 12)]
+         and [c["id"] for c in ask_filter([d("n", None) | {"document_id": None}, d("o", None) | {"document_id": "X"}],
+                                          None, set(), set(), frozenset({"X"}))[0]] == ["n"]),
+        ("ask --log-usage: one claim_usage row per ROOM claim printed (never web), consumer + doc as passed, guarded path",
+         len(use_writes) == 1 and use_writes[0][0] == USAGE_WRITE_PATH and use_writes[0][2] == USAGE_PREFER
+         and use_writes[0][1] == [{"claim_id": "room-1", "document_id": "doc-brief", "consumer": "brief"},
+                                  {"claim_id": "room-2", "document_id": "doc-brief", "consumer": "brief"}]
+         and use_audit["usage"] == "logged 2"
+         and use_audit["audit_line"].endswith("usage=logged 2 (consumer brief, room claims only)")),
+        ("ask without --log-usage writes nothing and says read-only",
+         ro_writes == [] and ro_audit["usage"] is None and ro_audit["audit_line"].endswith("read-only (no usage logged)")),
+        ("ask args: --log-usage needs --usage-document; --exclude-document is --ask only; content/brief accepted",
+         argv_rejected(["--ask", "q", "--log-usage", "brief"])
+         and argv_rejected(["--seed", "s.json", "--exclude-document", "d1"])
+         and argv_rejected(["--ask", "q", "--log-usage", "nope", "--usage-document", "d1"])
+         and {"brief", "content"} <= set(USAGE_CONSUMERS)),
         ("ask coverage: room claims · speakers (linked + locator) · companies · events · date range",
          coverage(rm) == {"room_claims": 4, "speakers": 2, "companies": 1, "events": 3,
                           "date_range": ["2026-09-01", "2026-11-10"]} and "**Coverage:** 4 room claims" in md_),
         ("ask fill: web block capped at ASK_WEB_MAX, room kept whole when it fits",
          len(fr) == 4 and len(fw) == ASK_WEB_MAX and fcut == 30 - ASK_WEB_MAX),
+    ]
+    # ---- YED-572: keyword-safe query text + the retry ladder + loud audit — fake rpc, no network --------------
+    def fake(statuses):
+        seen: list = []
+        def f(name, args):
+            seen.append(args["query_text"])
+            s = statuses[len(seen) - 1]
+            if isinstance(s, Exception):
+                raise s
+            return (s, [{"id": "h1"}, {"id": "h2"}]) if s == 200 else (s, '{"code":"57014"}')
+        return f, seen
+    q88 = "shipping AI agents to production safely: governance, guardrails and evals around coding agents"
+    f1, s1 = fake([500, 200]);            r1, a1 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f1)
+    f2, s2 = fake([500, 500, 200]);       r2, a2 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f2)
+    f3, _ = fake([500, 500, 500]);        r3, a3 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f3)
+    f4, _ = fake([TimeoutError("t"), 200]); r4, a4 = hybrid("[0]", q88, {}, rpc_fn=f4)
+    checks += [
+        ("kw text: punctuation and operators gone, stopwords dropped, deduped, capped at n words",
+         keyword_text(q88, 12) == "shipping ai agents production safely governance guardrails evals around coding"
+         and keyword_text('"quoted" -negated this or that', 12) == "quoted negated"
+         and keyword_text(q88, 6) == "shipping ai agents production safely governance"
+         and keyword_text("the of: and, ...", 12) is None and keyword_text("", 6) is None),
+        ("kw text: a 2,376-char seed collapses to <=12 words", len((keyword_text("word " * 50 + "x" * 2300, 12)
+                                                                    or "").split()) <= 12),
+        ("ladder: 500 then 200 -> retried with the 6-word text, rows returned, both statuses kept",
+         r1 == [{"id": "h1"}, {"id": "h2"}] and a1 == [("kw12", 500), ("kw6", 200)]
+         and s1 == [keyword_text(q88, 12), keyword_text(q88, 6)]),
+        ("ladder: 500 x2 -> dense-only rung sends query_text null", a2[-1] == ("dense-only", 200) and s2[-1] is None
+         and len(r2) == 2),
+        ("ladder: every rung fails -> None, three statuses; an exception counts as a failed rung",
+         r3 is None and [s for _, s in a3] == [500, 500, 500] and a4 == [("kw12", "TimeoutError"), ("kw6", 200)]),
+        ("audit: ok / RETRIED / FAILED dense-only / FAILED none are distinct and carry every status",
+         semantic_audit([("kw12", 200)], [1] * 30) == "semantic: ok (rpc kw12→200) n=30"
+         and semantic_audit(a1, r1) == "semantic: RETRIED (rpc kw12→500, kw6→200) n=2"
+         and semantic_audit(a2, r2) == "semantic: FAILED (rpc 500 ×2, dense-only fallback n=2) "
+                                       "[kw12→500, kw6→500, dense-only→200]"
+         and semantic_audit(a3, r3) == "semantic: FAILED (rpc kw12→500, kw6→500, dense-only→500) n=0, no semantic half"),
+        ("banner: FAILED (dense-only or none) -> one partial-pack line carrying the token; ok / RETRIED -> none",
+         degraded_banner([semantic_audit(a2, r2)]) == "> ⚠ Graph search degraded: " + semantic_audit(a2, r2)
+         + ". Treat this pack as partial."
+         and degraded_banner(["semantic: ok (rpc kw12→200) n=200", semantic_audit(a3, r3)]).count("FAILED") == 1
+         and degraded_banner([semantic_audit(a1, r1), "semantic: ok (rpc kw12→200) n=30"]) is None
+         and degraded_banner(["semantic: skipped (no seed text)"]) is None),
     ]
     checks += [_main_sidecar_check()]
     for name, good in checks:
@@ -929,8 +1138,10 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--lens", choices=sorted(LENSES), default="event")
     ap.add_argument("--seed")
-    ap.add_argument("--ask", help="a question; no entity seeds (YED-567). Read-only: never logs usage")
+    ap.add_argument("--ask", help="a question; no entity seeds (YED-567). Read-only unless --log-usage is passed")
     ap.add_argument("--exclude-event", action="append", default=[], help="--ask: drop claims from this event uuid")
+    ap.add_argument("--exclude-document", action="append", default=[],
+                    help="--ask: drop claims from this documents.uuid (a staged pre-event brief has no event row)")
     ap.add_argument("--before", type=lambda s: dt.date.fromisoformat(s).isoformat(),
                     help="--ask: only claims said before YYYY-MM-DD (asserted_at, else created_at)")
     ap.add_argument("--budget-tokens", type=int)
@@ -941,20 +1152,21 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--usage-document",
                     help="documents.id the pack fed; required with --log-usage (claim_usage FK)")
     a = ap.parse_args(argv)
-    if a.ask:
-        if a.seed or a.out or a.log_usage:
-            ap.error("--ask takes no --seed, --out or --log-usage (read-only, prints to stdout)")
-        md, data = ask(a.ask, a.before, a.exclude_event, a.budget_tokens or LENSES["event"]["budget"])
-        print(json.dumps(data, indent=1) if a.json else md)
-        print(data["audit"]["audit_line"], file=sys.stderr)
-        return 0
-    if a.exclude_event or a.before:
-        ap.error("--exclude-event / --before apply to --ask only")
-    if not a.seed:
-        ap.error("--seed is required (or use --ask \"<question>\")")
     if a.log_usage and not a.usage_document:
         ap.error("--log-usage needs --usage-document <documents.id> — claim_usage requires the "
                  "consuming document; without it the audit line will say 'not logged'")
+    if a.ask:
+        if a.seed or a.out:
+            ap.error("--ask takes no --seed or --out (prints to stdout)")
+        md, data = ask(a.ask, a.before, a.exclude_event, a.budget_tokens or LENSES["event"]["budget"],
+                       a.exclude_document, (a.log_usage, a.usage_document) if a.log_usage else None)
+        print(json.dumps(data, indent=1) if a.json else md)
+        print(data["audit"]["audit_line"], file=sys.stderr)
+        return 0
+    if a.exclude_event or a.exclude_document or a.before:
+        ap.error("--exclude-event / --exclude-document / --before apply to --ask only")
+    if not a.seed:
+        ap.error("--seed is required (or use --ask \"<question>\")")
     seed = json.load(open(a.seed, encoding="utf-8"))
     pack, audit, rc = build_pack(seed, a.lens, a.budget_tokens or LENSES[a.lens]["budget"])
     if a.log_usage:
