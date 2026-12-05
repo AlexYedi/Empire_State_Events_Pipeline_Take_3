@@ -238,11 +238,66 @@ def company_hop(found: list[dict], nb: dict) -> tuple[list[dict], set[str], list
     return list(extra.values()), direct | set(extra), [p for p in people if p.get("id")]
 
 
-def semantic_claims(text: str, ids: list[str], n: int) -> list[dict]:
+# YED-572: match_claims_hybrid feeds query_text to websearch_to_tsquery as a parameter, and the function is not
+# inlinable (SET search_path), so the tsquery is re-parsed for every candidate row. Cost grows with text length:
+# ~0.8 s at <=90 chars, 7-8 s for a 2,376-char seed, then Postgres 57014 (statement timeout) -> HTTP 500. The
+# embedding keeps the full text; only the keyword half gets a short, operator-free word list.
+KW_STOP = frozenset(("a an and are as at be but by for from has have how in into is it its of on or our so that the "
+                     "their them they this to was we were what when where which who why will with you your not no "
+                     "can do does about over than then there these those i me my").split())   # "or" is an operator
+KW_WORDS = (12, 6)                 # first try, then the retry; the last rung is dense-only (query_text null)
+
+
+def keyword_text(text: str, n: int) -> str | None:
+    """Pure. First n distinct content words, lowercased, no punctuation (so no websearch operators: quotes, a
+    leading '-', 'or'). None when nothing is left, which the RPC treats as no keyword branch."""
+    out: list[str] = []
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if len(w) > 1 and w not in KW_STOP and w not in out:
+            out.append(w)
+            if len(out) == n:
+                break
+    return " ".join(out) or None
+
+
+def hybrid(vec: str, text: str, args: dict, rpc_fn=None) -> tuple[list[dict] | None, list[tuple[str, object]]]:
+    """Network (via rpc_fn). The retry ladder: keyword text at KW_WORDS[0] words, then KW_WORDS[1], then dense-only.
+    Returns (rows or None if every rung failed, [(rung, status)] per attempt) so callers can print every status."""
+    rpc_fn = rpc_fn or rpc
+    rungs = [(f"kw{n}", keyword_text(text, n)) for n in KW_WORDS] + [("dense-only", None)]
+    attempts: list[tuple[str, object]] = []
+    for rung, qt in rungs:
+        try:
+            st, body = rpc_fn("match_claims_hybrid", {**args, "query_embedding": vec, "query_text": qt})
+        except Exception as e:                      # spine_client raises after its own transient retries
+            st, body = type(e).__name__, None
+        attempts.append((rung, st))
+        if st == 200 and isinstance(body, list):
+            return body, attempts
+        sys.stderr.write(f"retrieve: match_claims_hybrid {rung} -> {st} {str(body)[:160]}\n")
+    return None, attempts
+
+
+def semantic_audit(attempts: list[tuple[str, object]], rows: list | None) -> str:
+    """Pure. One audit token: ok on the first rung; RETRIED when a keyword retry worked; FAILED when only the
+    dense-only rung (or nothing) answered, because the pack then lacks its keyword half or its whole semantic half."""
+    trail = ", ".join(f"{r}→{s}" for r, s in attempts)
+    n = len(rows) if rows is not None else 0
+    if rows is None:
+        return f"semantic: FAILED (rpc {trail}) n=0, no semantic half"
+    if len(attempts) == 1:
+        return f"semantic: ok (rpc {trail}) n={n}"
+    if attempts[-1][0] == "dense-only":
+        fails = [str(s) for _, s in attempts[:-1]]
+        what = f"{fails[0]} ×{len(fails)}" if len(set(fails)) == 1 else ", ".join(fails)
+        return f"semantic: FAILED (rpc {what}, dense-only fallback n={n}) [{trail}]"
+    return f"semantic: RETRIED (rpc {trail}) n={n}"
+
+
+def semantic_claims(text: str, ids: list[str], n: int) -> tuple[list[dict], str]:
     from dockb_common import embed_query, vec_literal
-    st, body = rpc("match_claims_hybrid", {"query_embedding": vec_literal(embed_query(text)), "query_text": text,
-                                           "match_count": n, "filter_entity_ids": None})
-    return body if st == 200 and isinstance(body, list) else []
+    rows, attempts = hybrid(vec_literal(embed_query(text)), text, {"match_count": n, "filter_entity_ids": None})
+    return rows or [], semantic_audit(attempts, rows)
 
 
 def score_claims(claims: list[dict], seed_ids: set[str], nb_event_ids: set[str], w: dict) -> list[dict]:
@@ -316,8 +371,10 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
         extra, company_specific, company_people = company_hop(found, nb)
         for c in extra:
             claims.setdefault(c["id"], c)
+    sem_line = "semantic: skipped (" + ("no seed text" if live else "claims layer not live") + ")"
     if live and seed.get("text"):
-        for r, c in enumerate(semantic_claims(seed["text"], ids, 30), 1):
+        sem_rows, sem_line = semantic_claims(seed["text"], ids, 30)
+        for r, c in enumerate(sem_rows, 1):
             claims.setdefault(c["id"], c)["_sem_rank"] = r     # its own hybrid rank, kept on a neighbourhood claim too
     nb_ev = {e["id"] for e in nb["events"]}
     ranked = score_claims(list(claims.values()), set(ids), nb_ev, w)
@@ -407,14 +464,15 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
              "seeds_resolved": len(found), "seeds_unresolved": missing, "events": len(nb["events"]),
              "edges": len(nb["edges"]), "claims_candidates": len(ranked), "claims_kept": len(kept),
              "claims_cut": len(cut), "tokens": used, "budget": budget,
-             "hiring_companies": len(hiring), "job_lens_filter": job_path, "kept_claim_ids": kept_ids}
+             "hiring_companies": len(hiring), "job_lens_filter": job_path, "kept_claim_ids": kept_ids,
+             "semantic": sem_line}
     if lens == "company":
         audit["company_specific"] = len(company_specific)
         audit["company_people"] = len(company_people)
     audit_line = (f"AUDIT · lens={lens} · seeds={len(found)} resolved/{len(missing)} unresolved · "
                   f"events={audit['events']} · claims {len(kept)} kept/{len(cut)} cut · docs={len(nb.get('documents', []))} · "
                   f"tokens {used}/{budget} · graph={mode} · claims-layer={audit['claims_layer']} · "
-                  f"job-lens filter={job_path}")
+                  f"job-lens filter={job_path} · {sem_line}")
     if lens == "company":
         audit_line += f" · company-specific={len(company_specific)} · company-people={len(company_people)}"
     lines += [f"_{audit_line}_", ""]
@@ -518,9 +576,9 @@ def ask_search(question: str, before: str | None, exclude_events: set[str]) -> t
     tries = []
     for n in ASK_COUNTS:
         # candidate_n caps BOTH the dense and keyword lists (default 40), so it rises with match_count
-        st, body = rpc("match_claims_hybrid", {"query_embedding": vec, "query_text": question, "match_count": n,
-                                               "candidate_n": n, "filter_entity_ids": None})
-        hits = body if st == 200 and isinstance(body, list) else []
+        body, attempts = hybrid(vec, question, {"match_count": n, "candidate_n": n, "filter_entity_ids": None})
+        hits = body or []
+        st = 200 if body is not None else attempts[-1][1]
         for r in chunked_get("claim", "id", {h["id"] for h in hits} - set(extra), "id,created_at,source_quote"):
             extra[r["id"]] = r
         for e in chunked_get("event", "id", {h.get("event_id") for h in hits} - set(events),
@@ -534,7 +592,8 @@ def ask_search(question: str, before: str | None, exclude_events: set[str]) -> t
         web_c, drops["cut_web"] = relevance_cut(web_c, ASK_TOP_WEB)
         kept = sorted(room_c + web_c, key=lambda c: c["_sem_rank"])
         room = len(room_c)                                 # the retry counts room claims after the room cut
-        tries.append({"match_count": n, "rpc_status": st, "hits": len(hits), "room": room, "drops": drops})
+        tries.append({"match_count": n, "rpc_status": st, "hits": len(hits), "room": room, "drops": drops,
+                      "rpc_attempts": [list(a) for a in attempts], "semantic": semantic_audit(attempts, body)})
         if room >= ASK_MIN_ROOM or st != 200:
             break
     return kept, events, {"tries": tries}
@@ -658,6 +717,7 @@ def ask(question: str, before: str | None, exclude_events: list[str], budget: in
     drops = t[-1]["drops"]
     audit_line = (f"AUDIT · mode=ask · room hits " + ", ".join(f"{x['room']}@{x['match_count']}" for x in t)
                   + f" (stopped at match_count={t[-1]['match_count']}, {t[-1]['hits']} hits, rpc {t[-1]['rpc_status']})"
+                  + " · " + "; ".join(f"@{x['match_count']} {x['semantic']}" for x in t)
                   + f" · dropped: {drops['not_before']} not-before, {drops['excluded_event']} excluded-event, "
                   f"{drops['job_lens']} job-lens, {drops['rejected']} rejected, {drops['cut_room']} room beyond top-{ASK_TOP_ROOM}, {drops['cut_web']} web beyond top-{ASK_TOP_WEB} · kept {len(room)} room/{len(web)} web, "
                   f"{cut} cut · tokens {used}/{budget} · recency weight 0 · read-only (no usage logged)")
@@ -914,6 +974,43 @@ def selftest() -> bool:
                           "date_range": ["2026-09-01", "2026-11-10"]} and "**Coverage:** 4 room claims" in md_),
         ("ask fill: web block capped at ASK_WEB_MAX, room kept whole when it fits",
          len(fr) == 4 and len(fw) == ASK_WEB_MAX and fcut == 30 - ASK_WEB_MAX),
+    ]
+    # ---- YED-572: keyword-safe query text + the retry ladder + loud audit — fake rpc, no network --------------
+    def fake(statuses):
+        seen: list = []
+        def f(name, args):
+            seen.append(args["query_text"])
+            s = statuses[len(seen) - 1]
+            if isinstance(s, Exception):
+                raise s
+            return (s, [{"id": "h1"}, {"id": "h2"}]) if s == 200 else (s, '{"code":"57014"}')
+        return f, seen
+    q88 = "shipping AI agents to production safely: governance, guardrails and evals around coding agents"
+    f1, s1 = fake([500, 200]);            r1, a1 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f1)
+    f2, s2 = fake([500, 500, 200]);       r2, a2 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f2)
+    f3, _ = fake([500, 500, 500]);        r3, a3 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f3)
+    f4, _ = fake([TimeoutError("t"), 200]); r4, a4 = hybrid("[0]", q88, {}, rpc_fn=f4)
+    checks += [
+        ("kw text: punctuation and operators gone, stopwords dropped, deduped, capped at n words",
+         keyword_text(q88, 12) == "shipping ai agents production safely governance guardrails evals around coding"
+         and keyword_text('"quoted" -negated this or that', 12) == "quoted negated"
+         and keyword_text(q88, 6) == "shipping ai agents production safely governance"
+         and keyword_text("the of: and, ...", 12) is None and keyword_text("", 6) is None),
+        ("kw text: a 2,376-char seed collapses to <=12 words", len((keyword_text("word " * 50 + "x" * 2300, 12)
+                                                                    or "").split()) <= 12),
+        ("ladder: 500 then 200 -> retried with the 6-word text, rows returned, both statuses kept",
+         r1 == [{"id": "h1"}, {"id": "h2"}] and a1 == [("kw12", 500), ("kw6", 200)]
+         and s1 == [keyword_text(q88, 12), keyword_text(q88, 6)]),
+        ("ladder: 500 x2 -> dense-only rung sends query_text null", a2[-1] == ("dense-only", 200) and s2[-1] is None
+         and len(r2) == 2),
+        ("ladder: every rung fails -> None, three statuses; an exception counts as a failed rung",
+         r3 is None and [s for _, s in a3] == [500, 500, 500] and a4 == [("kw12", "TimeoutError"), ("kw6", 200)]),
+        ("audit: ok / RETRIED / FAILED dense-only / FAILED none are distinct and carry every status",
+         semantic_audit([("kw12", 200)], [1] * 30) == "semantic: ok (rpc kw12→200) n=30"
+         and semantic_audit(a1, r1) == "semantic: RETRIED (rpc kw12→500, kw6→200) n=2"
+         and semantic_audit(a2, r2) == "semantic: FAILED (rpc 500 ×2, dense-only fallback n=2) "
+                                       "[kw12→500, kw6→500, dense-only→200]"
+         and semantic_audit(a3, r3) == "semantic: FAILED (rpc kw12→500, kw6→500, dense-only→500) n=0, no semantic half"),
     ]
     checks += [_main_sidecar_check()]
     for name, good in checks:
