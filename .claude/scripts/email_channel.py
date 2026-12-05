@@ -1210,6 +1210,14 @@ def find_links(hs, h: dict, role: dict | None) -> tuple[list[tuple[str, str]], l
     return links, named
 
 
+def task_key(h: dict) -> str:
+    """One task per Gmail thread. LinkedIn starts a new email thread for every message in one conversation, so
+    LinkedIn relays key on the sender's display name instead."""
+    if domain_in(h.get("from_domain") or "", ("linkedin.com",)) and h.get("from_name"):
+        return "li:" + " ".join(h["from_name"].lower().split())
+    return h.get("thread_id") or h["id"]
+
+
 def task_body(entries: list[dict], role: dict | None, named: list[str]) -> str:
     """HTML body (HubSpot renders rich text). Newest update first; every email-derived string is HTML-escaped."""
     e = html.escape
@@ -1254,7 +1262,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     tasks = load(path("hubspot-tasks.json"), {}) or {}
     by_thread = collections.OrderedDict()
     for h in hq:
-        by_thread.setdefault(h.get("thread_id") or h["id"], []).append(h)
+        by_thread.setdefault(task_key(h), []).append(h)
     previews, done, failed = [], set(), []
     try:
         hs = hs or HubSpot()
@@ -1420,7 +1428,7 @@ def build_digest(now: dt.datetime, slot: str, ctx: dict) -> dict:
         msgs.append({"text": week_text(ctx, d), "item": None})
     elif week:
         msgs.append({"text": "*For the coming week*", "item": None})
-    msgs += [{"text": item_text(c, f"↳ {ev.get('name')}: "), "item": c, "section": "week"} for c, _, ev in week]
+    msgs += [{"text": item_text(c, f"↳ {clip(ev.get('name'), 50)}: "), "item": c, "section": "week"} for c, _, ev in week]
     if morning:
         msgs.append({"text": roles_text(ctx), "item": None})
     elif jobs:
@@ -2330,6 +2338,10 @@ def selftest() -> bool:
         dump([{**h1, "id": "h4", "thread_id": "T4"}], path("hiring-queue.json"))
         fh4 = FakeHS()
         cmd_tasks(argparse.Namespace(), hs=fh4, now=ny(11, 0).replace(day=9))
+        t("tasks: LinkedIn messages from one sender share a task even across email threads",
+          task_key({"from_domain": "linkedin.com", "from_name": "Adam  O.", "thread_id": "a"})
+          == task_key({"from_domain": "linkedin.com", "from_name": "adam o.", "thread_id": "b"})
+          and task_key({"from_domain": "modal.com", "from_name": "Adam O.", "thread_id": "a"}) == "a")
         t("tasks: dry run writes nothing to HubSpot and keeps the queue", fh4.writes == []
           and len(load(path("hiring-queue.json"))) == 1)
         os.environ.pop("EMAIL_DRY_RUN", None)
