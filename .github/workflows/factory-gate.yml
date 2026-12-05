@@ -18,6 +18,8 @@ jobs:
     with:
       core_sha: a86f07d2fa45580896fbb10ef131ca5a4268d55a
       app_slug: alexyedi-factory
-    # No `secrets: inherit` (YED-561 D2). The gate's four secrets live in the factory-review and
-    # factory-decide environments, which its jobs name, so GitHub hands them over there; inherit only
-    # added this repo's repo-level secrets (SLACK_WEBHOOK_URL), which the gate never uses.
+    # Required. Without it the reusable gate's `decide` job gets no App token and posts no verdict, even
+    # though the secrets live in the factory-review / factory-decide environments its jobs name
+    # (proved 5 Dec, #487 -> PR #489: "no App token"). Narrowing this needs `secrets:` declared in
+    # alex-factory's workflow_call first, then named secrets here, tested on a PR before merge.
+    secrets: inherit
