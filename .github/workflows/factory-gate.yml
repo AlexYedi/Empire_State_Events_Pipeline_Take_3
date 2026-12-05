@@ -18,4 +18,6 @@ jobs:
     with:
       core_sha: a86f07d2fa45580896fbb10ef131ca5a4268d55a
       app_slug: alexyedi-factory
-    secrets: inherit
+    # No `secrets: inherit` (YED-561 D2). The gate's four secrets live in the factory-review and
+    # factory-decide environments, which its jobs name, so GitHub hands them over there; inherit only
+    # added this repo's repo-level secrets (SLACK_WEBHOOK_URL), which the gate never uses.

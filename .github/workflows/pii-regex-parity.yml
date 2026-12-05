@@ -24,11 +24,14 @@ on:
       - 'supabase/migrations/0022_graph_phase1_shared.sql'
       - 'supabase/migrations/*pii*'
       - '.github/workflows/pii-regex-parity.yml'
+permissions:
+  contents: read
+
 jobs:
   parity:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Self-test (the check can fail)
         run: python3 .claude/scripts/check_pii_regex_parity.py --selftest
       - name: Compare spine regexes against the SQL proposal

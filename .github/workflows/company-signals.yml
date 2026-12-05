@@ -39,6 +39,10 @@ concurrency:
   group: company-signals
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   signals:
     environment: prod   # YED-341: prod secrets live only in the main-restricted prod environment

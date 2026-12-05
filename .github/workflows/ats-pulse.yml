@@ -52,6 +52,10 @@ concurrency:
   group: ats-pulse
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   pulse:
     environment: prod   # YED-341: prod secrets live only in the main-restricted prod environment
