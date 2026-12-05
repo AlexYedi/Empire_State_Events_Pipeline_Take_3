@@ -68,6 +68,13 @@ Verbs (W1 four + the S1b-lite `merge`; record-usage / record-outcome stay out of
   demote-claims   --ids-file ids.txt --reason "…" [--revert] [--dry-run]
                   (YED-455) approved -> candidate by id (readers go verify-first); prior status, prior reviewed_at,
                   reason and stamp kept under metadata.demoted_*; idempotent; --revert restores them exactly.
+  retier-claims   --ids-file ids.txt --tier <tier> --reason "…" [--revert] [--dry-run]
+                  (YED-576) THE way to change claim.provenance_tier: prior tier, reason and stamp kept under
+                  metadata.retiered_*; idempotent; never touches email_signal rows or retiers into email_signal;
+                  --revert restores the prior tier exactly.
+  export-unlinked-firsthand --out F.jsonl
+                  (YED-576) READ-ONLY: non-rejected first_hand claims with no person link and no locator.speaker,
+                  one JSON row each (id, claim_text, claim_type, locator, event title/date, document title).
   approve-claims  --ids-file ids.txt [--include-prose] [--dry-run]
                   (YED-455) approve ONLY the listed ids that are candidate; never do_not_publish, never email_signal,
                   never prose unless --include-prose. No manifest; prints the batch's reviewed_at stamp.
@@ -2111,6 +2118,90 @@ def demote_claims(g: "Graph", ids: list[str], reason: str, *, revert: bool = Fal
     return n
 
 
+# YED-576 — provenance tier changes. The tier CHECK (migration 0009) allows exactly these values.
+TIERS = ("first_hand", "web_verified", "email_signal", "notion_prior", "reference", "model_inferred")
+RETIER_KEYS = ("retiered_prior_tier", "retiered_reason", "retiered_at")
+
+
+def retier_claims(g: "Graph", ids: list[str], tier: str | None, reason: str, *, revert: bool = False) -> int:
+    """Change claims' provenance_tier by id (e.g. our own synthesis staged as first_hand -> model_inferred). Keeps the
+    prior tier, a reason and a stamp under metadata.retiered_*; idempotent. email_signal rows are never retiered, and
+    nothing is retiered INTO email_signal (ADR-16 keys the private tag on that tier). A row already retiered is left
+    alone until reverted, so the stored prior tier is always the original. With revert, restores the prior tier exactly
+    and removes the keys. Nothing is deleted. Returns rows changed."""
+    if not revert:
+        if tier not in TIERS or tier == "email_signal":
+            raise SystemExit(f"retier-claims: --tier must be one of {', '.join(t for t in TIERS if t != 'email_signal')}")
+        if not (reason or "").strip():
+            raise SystemExit("retier-claims: --reason is required")
+    ids = list(dict.fromkeys(ids))
+    rows = _rows_by_id(g, ids, "id,provenance_tier,metadata")
+    stamp, n = _utc_stamp(), 0
+    for cid in ids:
+        r = rows.get(cid)
+        if not r:
+            g.stats.bump("claim", "not_found")
+            continue
+        md, cur = dict(r.get("metadata") or {}), r.get("provenance_tier")
+        if revert:
+            if "retiered_prior_tier" not in md:
+                g.stats.bump("claim", "revert_skipped")
+                continue
+            prior = md.pop("retiered_prior_tier")
+            for k in RETIER_KEYS:
+                md.pop(k, None)
+            g.patch("claim", f"id=eq.{cid}", {"provenance_tier": prior, "metadata": md})
+            g.stats.bump("claim", "reverted")
+        else:
+            if cur == "email_signal":
+                g.stats.bump("claim", "refused_email_signal")
+                continue
+            if "retiered_prior_tier" in md:
+                g.stats.bump("claim", "already_retiered" if cur == tier else "retiered_elsewhere_revert_first")
+                continue
+            if cur == tier:
+                g.stats.bump("claim", f"skipped_already_{tier}")
+                continue
+            g.patch("claim", f"id=eq.{cid}", {"provenance_tier": tier,
+                                              "metadata": {**md, "retiered_prior_tier": cur,
+                                                           "retiered_reason": reason.strip(), "retiered_at": stamp}})
+            g.stats.bump("claim", f"retiered_{cur}_to_{tier}")
+        n += 1
+    return n
+
+
+def unlinked_firsthand(g: "Graph") -> list[dict]:
+    """READ-ONLY. Non-rejected first_hand claims with no person link (any role) and no locator.speaker: the rows the
+    ask Rooms block shows with no speaker. One row each: id, claim_text, claim_type, locator, event title + date,
+    document title. Paged GETs; writes nothing."""
+    rows, off = [], 0
+    while True:
+        page = g.get("/claim?provenance_tier=eq.first_hand&order=id&limit=1000"
+                     f"&offset={off}&select=id,status,claim_text,claim_type,locator,event_id,document_id")
+        rows += [r for r in page if r.get("status") != "rejected"]
+        if len(page) < 1000:
+            break
+        off += 1000
+    ids, linked = [r["id"] for r in rows], set()
+    for i in range(0, len(ids), 80):
+        linked |= {x["claim_id"] for x in g.get(f"/claim_entity?claim_id=in.({','.join(ids[i:i + 80])})"
+                                                 "&entity_type=eq.person&select=claim_id")}
+    rows = [r for r in rows if r["id"] not in linked
+            and not (r.get("locator") if isinstance(r.get("locator"), dict) else {}).get("speaker")]
+
+    def by_id(table: str, col: str, select: str) -> dict[str, dict]:
+        want, out = sorted({str(r[col]) for r in rows if r.get(col)}), {}
+        for i in range(0, len(want), 80):
+            out |= {x["id"]: x for x in g.get(f"/{table}?id=in.({','.join(want[i:i + 80])})&select={select}")}
+        return out
+    evs, docs = by_id("event", "event_id", "id,title,event_date"), by_id("documents", "document_id", "id,title")
+    return [{"id": r["id"], "claim_text": r.get("claim_text"), "claim_type": r.get("claim_type"),
+             "event_title": (evs.get(str(r.get("event_id"))) or {}).get("title"),
+             "event_date": str((evs.get(str(r.get("event_id"))) or {}).get("event_date") or "")[:10] or None,
+             "document_title": (docs.get(str(r.get("document_id"))) or {}).get("title"),
+             "locator": r.get("locator")} for r in rows]
+
+
 def approve_claim_ids(g: "Graph", ids: list[str], *, include_prose: bool = False) -> str:
     """approve-claims --ids-file: approve ONLY the listed claims that are currently candidate. Never do_not_publish,
     never email_signal, never prose (extractor 'claude') unless include_prose; rejected/approved rows are untouched.
@@ -3363,6 +3454,69 @@ def _review_verbs_selftest(ok) -> None:
        and st["d-1"]["reviewed_at"] == "2026-11-12T03:00:00Z" and st["d-1"]["metadata"] == {"keep": 1}
        and st["d-2"]["metadata"] == {})
     ok("demote --revert: idempotent", demote_claims(fg, ["d-1"], "", revert=True) == 0)
+
+    # YED-576: retier-claims (dry-run, apply, idempotent, revert, refusals) + the read-only export
+    rg = _FakeGraph()
+    rg.t["claim"] = [
+        {"id": "t-1", "provenance_tier": "first_hand", "status": "approved", "metadata": {"keep": 1}},
+        {"id": "t-2", "provenance_tier": "first_hand", "status": "candidate", "metadata": {}},
+        {"id": "t-mail", "provenance_tier": "email_signal", "status": "approved", "metadata": {}},
+        {"id": "t-mi", "provenance_tier": "model_inferred", "status": "approved", "metadata": {}},
+    ]
+    rs = {c["id"]: c for c in rg.t["claim"]}
+    dry = Graph(True, Stats())
+    dry.get = rg.get                                  # dry Graph over the fake's rows: Graph.patch's dry branch is real
+    nd = retier_claims(dry, ["t-1", "t-2"], "model_inferred", "our synthesis")
+    ok("retier --dry-run: counts the rows it would change, writes nothing",
+       nd == 2 and dry.stats.c["claim"]["retiered_first_hand_to_model_inferred"] == 2
+       and rs["t-1"]["provenance_tier"] == "first_hand" and rs["t-1"]["metadata"] == {"keep": 1})
+    n = retier_claims(rg, ["t-1", "t-2", "t-mail", "t-mi", "missing", "t-1"], "model_inferred", "our synthesis")
+    md = rs["t-1"]["metadata"]
+    ok("retier: first_hand -> model_inferred, prior tier + reason + stamp kept, other metadata intact, status untouched",
+       n == 2 and rs["t-1"]["provenance_tier"] == "model_inferred" and md["retiered_prior_tier"] == "first_hand"
+       and md["retiered_reason"] == "our synthesis" and md["retiered_at"] and md["keep"] == 1
+       and rs["t-1"]["status"] == "approved")
+    ok("retier: email_signal row refused, same-tier row skipped, missing counted",
+       rs["t-mail"]["provenance_tier"] == "email_signal" and "retiered_at" not in rs["t-mail"]["metadata"]
+       and rg.stats.c["claim"]["refused_email_signal"] == 1 and rg.stats.c["claim"]["skipped_already_model_inferred"] == 1
+       and rg.stats.c["claim"]["not_found"] == 1)
+    ok("retier: idempotent (second run changes 0, reason unchanged)",
+       retier_claims(rg, ["t-1", "t-2"], "model_inferred", "again") == 0
+       and rs["t-1"]["metadata"]["retiered_reason"] == "our synthesis")
+    ok("retier: a retiered row is not re-retiered elsewhere (prior tier stays the original)",
+       retier_claims(rg, ["t-1"], "reference", "x") == 0 and rs["t-1"]["metadata"]["retiered_prior_tier"] == "first_hand")
+    for bad_tier, bad_reason, label in (("bogus", "r", "unknown tier"), ("email_signal", "r", "tier email_signal"),
+                                        (None, "r", "no tier"), ("model_inferred", " ", "empty reason")):
+        try:
+            retier_claims(rg, ["t-2"], bad_tier, bad_reason)
+            ok(f"retier: {label} refused", False)
+        except SystemExit:
+            ok(f"retier: {label} refused", True)
+    ok("retier --revert round trip: tier and metadata restored exactly; unretiered rows skipped",
+       retier_claims(rg, ["t-1", "t-2", "t-mi"], None, "", revert=True) == 2
+       and rs["t-1"]["provenance_tier"] == "first_hand" and rs["t-1"]["metadata"] == {"keep": 1}
+       and rs["t-2"]["metadata"] == {} and rs["t-mi"]["provenance_tier"] == "model_inferred")
+    ok("retier --revert: idempotent", retier_claims(rg, ["t-1"], None, "", revert=True) == 0)
+    xg = _FakeGraph()
+    xg.t["event"] = [{"id": "ev1", "title": "Room", "event_date": "2026-11-02"}]
+    xg.t["documents"] = [{"id": "doc1", "title": "Brief"}]
+    xg.t["claim"] = [
+        {"id": "x-1", "claim_text": "our read", "claim_type": "thesis", "provenance_tier": "first_hand",
+         "status": "approved", "event_id": "ev1", "document_id": "doc1", "locator": {"section": "thesis", "speaker": None}},
+        {"id": "x-spk", "claim_text": "said", "claim_type": "learning", "provenance_tier": "first_hand",
+         "status": "approved", "locator": {"section": "insights", "speaker": "Bo"}},
+        {"id": "x-link", "claim_text": "linked", "claim_type": "learning", "provenance_tier": "first_hand",
+         "status": "approved", "locator": {"section": "insights", "speaker": None}},
+        {"id": "x-rej", "claim_text": "gone", "claim_type": "learning", "provenance_tier": "first_hand",
+         "status": "rejected", "locator": {}},
+        {"id": "x-web", "claim_text": "web", "claim_type": "learning", "provenance_tier": "web_verified",
+         "status": "approved", "locator": {}},
+    ]
+    xg.t["claim_entity"] = [{"claim_id": "x-link", "entity_type": "person", "entity_id": "p1", "role": "asserted_by"}]
+    ex = unlinked_firsthand(xg)
+    ok("export-unlinked-firsthand: only unlinked, speakerless, non-rejected first_hand rows, with event + document titles",
+       [r["id"] for r in ex] == ["x-1"] and ex[0]["event_title"] == "Room" and ex[0]["event_date"] == "2026-11-02"
+       and ex[0]["document_title"] == "Brief" and ex[0]["locator"]["section"] == "thesis")
     approve_claim_ids(fg, ["p-flag"], include_prose=True)
     ok("approve --ids-file: a review_flag row is held even with --include-prose (ADR-15 d7, #363 x #387)",
        st["p-flag"]["status"] == "candidate" and fg.stats.c["claim"]["held_review_flag"] == 1)
@@ -5114,8 +5268,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("verb", choices=["ensure-entity", "ensure-event", "ensure-document", "stage-claims",
                                      "backfill", "backfill-questions", "preview-claims", "approve-claims", "merge",
                                      "stage-research", "ensure-roles", "stage-prose", "stage-v2", "reject-claims",
-                                     "demote-claims", "link-research",
-                                     "register-content-doc", "log-cited"])   # YED-577
+                                     "demote-claims", "retier-claims", "export-unlinked-firsthand", "link-research",
+                                     "register-content-doc", "log-cited"])   # YED-576, YED-577
+    ap.add_argument("--tier", choices=TIERS, help="(retier-claims, YED-576) the new provenance_tier")
+    ap.add_argument("--out", metavar="F.jsonl", help="(export-unlinked-firsthand) where to write the rows")
     ap.add_argument("--checked", metavar="BRIEF.llm.checked.json",
                     help="(stage-prose) prose_extract.py check output · (stage-v2) claim_extract_v2.py judge output")
     ap.add_argument("--preview-out", metavar="ROWS.json",
@@ -5249,6 +5405,29 @@ def main(argv: list[str]) -> int:
         print(stats.report())
         if a.json:
             print(json.dumps({"verb": a.verb, "dry_run": a.dry_run, "revert": a.revert, "changed": n, "stats": stats.c}))
+        return 0
+    if a.verb == "retier-claims":                  # YED-576: provenance_tier by id; reversible with --revert
+        if not a.ids_file:
+            ap.error("retier-claims needs --ids-file")
+        if not a.revert and not a.tier:
+            ap.error("retier-claims needs --tier (or --revert)")
+        ids = _read_ids(a.ids_file)
+        n = retier_claims(g, ids, a.tier, a.reason or "", revert=a.revert)
+        print(("DRY-RUN " if a.dry_run else "") + f"retier-claims{' --revert' if a.revert else f' -> {a.tier}'}: "
+              f"{n} of {len(ids)}")
+        print(stats.report())
+        if a.json:
+            print(json.dumps({"verb": a.verb, "dry_run": a.dry_run, "revert": a.revert, "tier": a.tier,
+                              "changed": n, "stats": stats.c}))
+        return 0
+    if a.verb == "export-unlinked-firsthand":      # YED-576: read-only candidate export for the retier review
+        if not a.out:
+            ap.error("export-unlinked-firsthand needs --out F.jsonl")
+        rows = unlinked_firsthand(g)
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        print(f"export-unlinked-firsthand: {len(rows)} rows -> {a.out}")
         return 0
     if a.verb == "approve-claims" and a.ids_file:  # YED-455: ID-scoped approval, no manifest
         if a.manifest:
