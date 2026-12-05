@@ -44,7 +44,7 @@ EMAIL_WRITE=0 or EMAIL_DRY_RUN=1: nothing is posted, created or written outside 
 """
 from __future__ import annotations
 
-import argparse
+import argparse, shutil
 import base64
 import collections
 import datetime as dt
@@ -1196,7 +1196,8 @@ def find_links(hs, h: dict, role: dict | None) -> tuple[list[tuple[str, str]], l
             links.append(("companies", cid))
             break
     if not cid:
-        named.append(f"company {(role or {}).get('company') or dom or h.get('from_domain') or '?'}")
+        # A relay domain (LinkedIn, an ATS, freemail) is never the company: say so instead of naming the relay.
+        named.append(f"company {(role or {}).get('company') or dom or 'not identified (sent through ' + (h.get('from_domain') or '?') + ')'}")
     parts = (h.get("from_name") or "").replace(",", " ").split()
     contact = None
     if len(parts) >= 2 and dom:
@@ -2312,6 +2313,8 @@ def selftest() -> bool:
                                     {"id": "r1", "company": "Modal", "domain": "modal.com", "role": "AM",
                                      "status": "interviewing"}]},
              path("context", f"2026-12-08.{CONTEXT_VERSION}.json"))
+        # the 9 Dec runs below need a fixture too, or context_for would read live Notion and the spine
+        shutil.copy(path("context", f"2026-12-08.{CONTEXT_VERSION}.json"), path("context", f"2026-12-09.{CONTEXT_VERSION}.json"))
         h1 = {"id": "h1", "lane": "hiring", "timing": "time_sensitive", "headline": "Modal recruiter <b>", "summary": "Wants a call",
               "act": "Reply with times", "thread_id": "18c2f0a1b2c3d4e5", "from_name": "Jane Doe", "from_domain": "modal.com",
               "subject": "Next steps", "date": "2026-12-08T14:00:00Z", "sender_key": "modal.com", "day": "2026-12-08"}
@@ -2335,12 +2338,16 @@ def selftest() -> bool:
           and fh2.writes[0][2]["properties"]["hs_task_body"].index("Interview booked") <
           fh2.writes[0][2]["properties"]["hs_task_body"].index("Modal recruiter"))
         t("tasks: queue emptied after success", load(path("hiring-queue.json")) == [])
-        h3 = {**h1, "id": "h3", "thread_id": "T3", "from_name": "Sam Roe", "from_domain": "greenhouse.io", "subject": "Hello"}
+        h3 = {**h1, "id": "h3", "thread_id": "T3", "from_name": "Sam Roe", "from_domain": "greenhouse.io", "subject": "Hello",
+              "headline": "A recruiter wants to talk"}
         dump([h3], path("hiring-queue.json"))
         fh3 = FakeHS()
         cmd_tasks(argparse.Namespace(), hs=fh3, now=ny(10, 0).replace(day=9))
         t("tasks: ATS sender -> no company/contact link, both named in the body instead",
           fh3.writes[0][2]["associations"] == [] and "Not in HubSpot" in fh3.writes[0][2]["properties"]["hs_task_body"])
+        t("tasks: a relay domain is never named as the company",
+          "company greenhouse.io" not in fh3.writes[0][2]["properties"]["hs_task_body"]
+          and "not identified (sent through greenhouse.io)" in fh3.writes[0][2]["properties"]["hs_task_body"])
         os.environ["EMAIL_DRY_RUN"] = "1"
         dump([{**h1, "id": "h4", "thread_id": "T4"}], path("hiring-queue.json"))
         fh4 = FakeHS()
