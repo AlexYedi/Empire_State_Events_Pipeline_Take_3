@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- render_carousel.py fixture (YED-302): MUST PASS every check. Same house layout as
+     footer-collision.html, but the content stops above the pinned .srcline and .foot. Slide 2 has a
+     full-bleed decorative background layer, which must not count as a collision. -->
+<html><head><meta charset="utf-8">
+<style>
+@page{size:1080px 1350px;margin:0}
+html,body{margin:0;background:#0b0d12;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.slide{width:1080px;height:1350px;background:#0b0d12;color:#eef0f4;position:relative;padding:110px 96px 96px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;break-after:page;font-family:Helvetica,Arial,sans-serif}
+h1{font-size:72px;line-height:1.05;margin:0 0 40px}
+p{font-size:32px;line-height:1.4;margin:0 0 24px}
+.matrix{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.cell{background:#1a1f2b;font-size:28px;padding:24px;height:150px;box-sizing:border-box}
+.matrix-note{font-size:24px;line-height:1.4;color:#9aa3b5;margin-top:16px}
+.bg{position:absolute;inset:0;background:linear-gradient(180deg,#0b0d12,#151a24)}
+.srcline{position:absolute;left:96px;right:96px;bottom:126px;font-family:Menlo,monospace;font-size:21px;line-height:1.45;color:#9aa3b5}
+.foot{position:absolute;left:96px;right:96px;bottom:64px;display:flex;justify-content:space-between;align-items:flex-end;font-family:Menlo,monospace;font-size:20px;color:#9aa3b5}
+.src{max-width:720px;line-height:1.4}
+</style></head><body>
+
+<section class="slide">
+  <h1>Who owns the agent's state?</h1>
+  <div class="matrix">
+    <div class="cell">Platform owns it</div><div class="cell">Team owns it</div>
+    <div class="cell">Vendor owns it</div><div class="cell">Nobody owns it</div>
+  </div>
+  <div class="matrix-note">Matrix footnote: the panel's framing, not a survey.</div>
+  <div class="srcline">Source: Build Without Breaking panel, NYC, Dec 2026</div>
+  <div class="foot"><span class="src">Fixture: clear</span><span class="page">1/2</span></div>
+</section>
+
+<section class="slide">
+  <div class="bg"></div>
+  <h1 style="position:relative">A background layer is not content</h1>
+  <p style="position:relative">Short body copy that ends well above the footer.</p>
+  <div class="foot"><span class="src">Source: fixture</span><span class="page">2/2</span></div>
+</section>
+
+</body></html>
