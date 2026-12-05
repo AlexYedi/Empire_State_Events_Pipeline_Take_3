@@ -1480,12 +1480,15 @@ def build_digest(now: dt.datetime, slot: str, ctx: dict) -> dict:
     hyg = hygiene_lines(load(path("senders.json"), {}) or {}, (d - dt.timedelta(days=7)).isoformat()) \
         if morning and d.weekday() == 0 else []
     n_items = len(news) + len(week) + len(jobs)
-    if not n_items and not morning:
-        return {"messages": [], "items": [], "overflow": over}
     tasks = load(path("hubspot-tasks.json"), {}) or {}
     since = cursor().get("digest_last_at") or iso(now - dt.timedelta(hours=12))
     n_tasks = sum(1 for v in tasks.values() if (v.get("updated") or "") > since)
     label = {"catchup": "Morning", "midday": "Midday", "closeout": "Evening"}[slot]
+    if not n_items and not morning:   # ADR-19 amendment 1: a quiet slot still says so, as proof the run worked
+        quiet = (f"*ESEP {label} digest · {d.strftime('%a %d %b')}*: nothing new since "
+                 f"{local(parse_iso(since)).strftime('%H:%M')}"
+                 + (f" · {n_tasks} hiring task(s) in HubSpot" if n_tasks else ""))
+        return {"messages": [{"text": quiet, "item": None}], "items": [], "overflow": over}
     head = (f"*ESEP {label} digest · {d.strftime('%a %d %b')}*: {len(news)} news · {len(week)} for this week · "
             f"{len(jobs)} on job processes" + (f" · {n_tasks} hiring task(s) in HubSpot" if n_tasks else "")
             + (f" · {len(over)} more went to the graph only" if over else "")
@@ -2186,7 +2189,10 @@ def selftest() -> bool:
           "AI Night" in texts and "categories: AI/ML" in texts and "Modal · AM (interviewing)" in texts)
         t("digest: header asks for ✅ act · 👀 knew it · 🔇 noise", "✅ act · 👀 knew it · 🔇 noise" in dg["messages"][0]["text"])
         dump([], path("digest-queue.json"))
-        t("digest: a midday slot with nothing new sends nothing", build_digest(ny(12, 1), "midday", ctxd)["messages"] == [])
+        qd = build_digest(ny(12, 1), "midday", ctxd)
+        t("digest: a midday slot with nothing new sends one 'nothing new' line, no items",
+          len(qd["messages"]) == 1 and "nothing new since" in qd["messages"][0]["text"] and qd["items"] == []
+          and "React on" not in qd["messages"][0]["text"])
         t("escape: & < > only", slack_escape("a&b<c>d") == "a&amp;b&lt;c&gt;d")
         ledger = {"noisy.example": {"status": "active", "lane": "information", "seen": 10, "noise": 9, "cited": 0},
                   "good.example": {"status": "active", "lane": "information", "seen": 10, "noise": 9, "cited": 2},

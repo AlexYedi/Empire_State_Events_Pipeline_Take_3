@@ -44,3 +44,7 @@ The null baseline is unchanged: without the channel, 0 email items reach Alex pe
 - **Dry run:** `EMAIL_WRITE=0` or `EMAIL_DRY_RUN=1` posts nothing, creates nothing and keeps every queue; the digest and the task payloads land in `previews/`.
 - **Cost:** reader cost is unchanged from ADR-18 (about 140k tokens a day). The midday batch adds one reader run on the morning's newsletters; it doesn't add mail.
 - **Open:** Linear dropping system alerts too, once the Slack copy has proved itself (Alex's call). Acting on thread replies needs its own ADR.
+
+## Amendment 1 (2026-12-05): a quiet slot says "nothing new"
+
+Alex, 5 Dec, after the first quiet evening slot: a short "nothing new" message is worth sending, so each digest shows the run worked and the 06:30 / 12:00 / 17:00 habit holds. Decision 1's "with nothing new they send nothing" is replaced: a 12:00 or 17:00 slot with no new items posts one line, `ESEP <Midday|Evening> digest · <day>: nothing new since <HH:MM>`, plus the count of new HubSpot hiring tasks when there are any. It carries no item and no reaction prompt, so it is not stored in `slack-messages.json` and does not touch the digest revisit trigger (days with a reaction out of the last 14).
