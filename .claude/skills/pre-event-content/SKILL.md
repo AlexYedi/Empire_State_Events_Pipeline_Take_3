@@ -35,6 +35,8 @@ Alex provides one of:
 - A pasted research brief (if generating outside the Notion workflow)
 - A list of events for The Upcoming Week post
 
+Optional: **`--no-graph`** skips the room block (Step 1.3c) and the follow-up question search (Step 1.9). It is the pilot's control arm (YED-567).
+
 ---
 
 ## Step 1: Load Context
@@ -49,6 +51,7 @@ Alex provides one of:
    - Documentarian angle
    - **Verification Flags / provenance exclusions (v1.2, YED-132)** — the brief's `Verification Flags` section AND, if a `prior_context_pack` Content Draft is linked to this Event, its `UNVERIFIED` and `do-not-cite` items. These are the claims that must NOT flow into public copy as fact.
 3b. **Pull prior posts on the theme (YED-208).** Pick the post's 1–3 themes from the fixed list and run the back-catalog query in `content-style-guide.md` → *Variants and prior-post callbacks*. Carry the hits into Steps 2–3 as callback candidates.
+3c. **Load the room block (YED-567), unless `--no-graph`.** From the linked `prior_context_pack`, take the Continuity Ledger's `From earlier rooms` lines: first-hand claims from earlier rooms, each with speaker, event, date, `c:` id and flags. They ground the Step 1.9 forks. Keep every flag visible. An `identity unverified` line grounds nothing until its source is checked. A pack without the subsection (older run, or researched with `--no-graph`) means no room block: say so at 1.9. The Upcoming Week roundup never reads it.
 4. Confirm with Alex what content types to generate for this event:
    - The Upcoming Week post (only if multiple events queued for the week)
    - Pre-Event LinkedIn post
@@ -71,6 +74,16 @@ changes how far each variant leans into its reader?"* Grounded in a brief sectio
 (prep-then-ask). **If the brief has no real fork, say so and proceed.** Keep the loop open; persist
 the forks + Alex's calls into the `## Author Steer` (Sharpen) block and honor them below. Skippable.
 
+**Forks from earlier rooms (YED-567).** When the Step 1.3c room block holds a line that bears on this event,
+offer at least one fork grounded in it: *"[speaker] argued X at [event] — build the post on testing that here,
+or keep the event-forward frame?"* Write each fork's `c:` ids into the Author Steer block, and later into Step
+5.5's `ledger.json` as the claim's source, so they travel in the draft's working notes and audit toggle. If
+Alex picks a **new** angle the room block doesn't cover, you may make **one** follow-up call:
+`.venv/bin/python .claude/scripts/retrieve.py --ask "<≤45 chars, no names>" --json --exclude-document <this
+event's research_brief doc id>`. Check its audit the same way as research does (`rpc_status`, `semantic: FAILED`
+→ say "graph pull degraded"). Never make that call in a pilot paired run (the steer stays frozen across arms) or
+with `--no-graph`.
+
 (Touch 1 / Aim ran earlier — the pre-research intake at Step 1.5 or via `/check-new-events` Step
 6a.0. This is the post-brief Sharpen touch.)
 
@@ -78,7 +91,7 @@ the forks + Alex's calls into the `## Author Steer` (Sharpen) block and honor th
 
 **When:** Sunday (or week-open) post covering events for **the coming week only**.
 **Input:** Multiple event research briefs (one per event that week).
-**Sources = the briefs only (Alex, 2026-09-27).** Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
+**Sources = the briefs only (Alex, 2026-09-27).** The room block and any `--ask` call never feed the roundup. Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
 **Length:** Long-form, up to the 3,000 cap. Each event unit gets the room it needs; no target below the cap.
 
 > **The roundup's job is to SET THE TABLE — not to take a side (rule added 2026-05-30, Upcoming Week post review).** This is the single most important thing about this format. The roundup calls out the topics, gives a brief state-of-the-union, and surfaces the genuine tensions in the field — **without taking a position on them.** Per the stance-license rule in `content-style-guide.md`: a viewpoint needs room for context + analysis to be worth anything, and a synopsis has none. **A hot take in a synopsis = zero value** (social-media slop / unearned posturing). Bold POV is deferred to the per-event and post-event posts, where there's space to earn it. Do NOT editorialize, do NOT declare winners, do NOT append a clever interrogation ("the number worth interrogating: X") to a synopsis — see `content-anti-patterns.md` (editorial kicker, taking-sides, self-as-protagonist).
@@ -603,6 +616,13 @@ text into `notion-create-pages` by hand.
 
 > **Visual carousel persistence rule (revised 2026-05-12):** Every LinkedIn post Content Draft (`linkedin_post_pre`, `linkedin_post_post`, `linkedin_post_synthesis`) MUST include the Step 3b carousel brief in the same page body, appended below the post copy under a `## Visual Brief — N-slide carousel` H2. The brief is one 3-5 slide carousel, not three single-image briefs — see `.claude/skills/content-patterns/visual-briefs.md` for the canonical shape. The carousel brief lives with the post it supports so Alex has both the copy and the per-slide prompts in one place. Step 3b.5 renders the carousel with Claude design (Gemini for pictorial imagery). The brief remains in the page body for human reference and for later iteration. If Step 3b was skipped for a given post, that's a Step 3b execution gap, not a Step 6 schema gap — go back and run it.
 
+**Room-claim usage (YED-567), after the write, unless `--no-graph`.** List the room `c:` ids cited in the
+shipped variants (from `ledger.json`). They are logged as `claim_usage` with consumer `content` once the shipped
+draft has a graph document to attach to: `retrieve.py --log-usage content --usage-document <documents.uuid>`.
+No writer creates a `documents` row for a content draft today, so record the ids in the draft's audit toggle and
+report `rooms usage: NOT LOGGED (no content document row) · cited c:<…>` in Step 7. Never log against the
+research brief's document: its (claim, document) pairs are already the brief's.
+
 ### Content pages to create:
 
 **The Upcoming Week post (if generated):**
@@ -701,6 +721,7 @@ Page body: the compiled question list from Step 5
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled
+- Rooms (YED-567): [n room lines read · forks grounded in them · follow-up --ask yes/no · cited c: ids] or `skipped (--no-graph)`; `rooms usage:` line
 
 ### Written to Notion
 - Content Drafts: [count] pages created
@@ -715,6 +736,7 @@ All drafts set to "needs_review" — Alex reviews and moves to "approved" when r
 ## Error Handling
 
 - **Research brief not found:** Ask Alex to run event-research skill first or paste the brief directly.
+- **Follow-up `--ask` degraded or failed (Step 1.9):** say "graph pull degraded" at the fork, carry on from the brief and the room block, and don't retry in a loop.
 - **No people in the brief:** Skip connection-note generation (Step 4). Only produce posts.
 - **Notion write fails** (a `failed` row in the writer's table): Report exactly what failed. Fix that operation and re-dispatch (the manifest makes it safe), or present the content in conversation for manual copy.
 - **Anti-pattern detected in own output:** Flag it, explain why, and regenerate that section.

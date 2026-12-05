@@ -211,6 +211,39 @@ URLs here breaks citations three stages downstream.
   another lens, or older than 12 h, and prints `usage: logged N` or a loud
   `usage: NOT LOGGED (<reason>)` that never blocks the brief. The usage line is a required Step 6
   summary item.)
+- **From earlier rooms** — the graph's question search (YED-567), run in this thread **alongside** the
+  entity-seeded pull above, never instead of it. The seeded pull finds what we know about *these entities*; this
+  one finds what speakers in *other* rooms said about *this event's topics*. Skip it only when the command
+  arguments carry `--no-graph` (the pilot's control arm); the audit line then reads `rooms: skipped (--no-graph)`.
+  1. **Freeze the questions before any call.** From the `VERBATIM SOURCE` (invite + agenda), write **1–3 short
+     topic questions per event**: 45 characters or fewer, no person or company names, a third only for a
+     multi-track agenda. Record them with the run timestamp, before the first call, in
+     `.claude/.state/research/<slug>.rooms.json` (`{"questions": [...], "run_at": "<UTC ISO>", "exclude_document": …,
+     "exclude_event": …}`; `<slug>` as in Step 4.2a). No `--before` on a live run: the timestamp is the cutoff
+     record.
+  2. **Exclusions.** A re-run's own staged brief would echo back (pre-event claims have no event row, so
+     `--exclude-event` can't catch them). Look up this event's `research_brief` document, if one exists (read only):
+     `.venv/bin/python -c "import sys; sys.path.insert(0,'.claude/scripts'); from spine_client import req, q; print(req('GET', '/documents?source_type=eq.research_brief&title=eq.' + q('Research brief — <event title, verbatim>') + '&select=id,external_ref')[1])"`.
+     Use its `id`. If the event already has a graph event row, use that too.
+  3. **Call once per question:** `.venv/bin/python .claude/scripts/retrieve.py --ask "<q>" --json
+     [--exclude-document <brief doc id>] [--exclude-event <event uuid>] > <scratch>/<slug>.rooms.q<n>.json`.
+     The output holds the top 8 room claims at most.
+  4. **Check the audit; never fail silently.** The pull is degraded when any `audit.tries[]` entry has
+     `rpc_status` other than 200 or a `semantic` that starts `semantic: FAILED` (`RETRIED` is fine). On a degraded
+     pull, log it, retry once with a shorter form of the same question (record both in `rooms.json`), then
+     proceed. If it's still degraded, carry a visible `graph pull degraded (<question>: <semantic token>)` note
+     into the room block and the audit line.
+  5. **Build the room block.** Merge the `rooms` claims across questions, deduped by id, one line each, with
+     every flag kept visible (nothing is stripped or filtered; Alex, 2026-12-05):
+     `- [<status>] <speaker> (<company>) — <event title>, <date>: <claim text> — "<quote>" c:<8> ⚠ <flags>`.
+     **Identity hold:** if a line's speaker matches a person this event names but the company differs, or its
+     company matches one the event names but may be another entity with the same name (Ayush Sharma at Profound
+     vs Ayush Sharma at Warp; Warp = warp.co, not warp.dev), add `⚠ identity unverified`. That line is not used
+     as that person's or company's claim until you check the claim's source event. Confirmed: drop the flag.
+     Different: keep the line, disambiguated.
+  6. **Hand it on** to 1.7b as a labelled block, `FROM EARLIER ROOMS (graph question search · first-hand claims
+     from other events)`. Usage is logged later, once the brief's document exists (`/event-deep-research`
+     Step 4.2b). At 1.7a there is nothing to attribute it to.
 
 **Cost guard — an enforced selection procedure, not a soft cap (v1.1, YED-132).** The cap is
 a step with a deterministic ranking + a required audit artifact, so it can't be silently
@@ -224,21 +257,25 @@ skipped (the prose-only `≤8` was the "rigor-in-prose-not-execution-path" trap)
    candidate by name as "not pulled — on demand."
 4. **Mandatory audit line** (emit before dispatching the conditioner — this line *is* the
    enforcement; if it's absent, the cap wasn't applied):
-   `Prior-knowledge retrieval — pulled: [names] · skipped-no-prior: [n] · capped/not-pulled: [names] · graph: [retrieve.py AUDIT line | no signals (reason)]`
+   `Prior-knowledge retrieval — pulled: [names] · skipped-no-prior: [n] · capped/not-pulled: [names] · graph: [retrieve.py AUDIT line | no signals (reason)] · rooms: [<n> questions · <m> room claims · <k> identity holds · ok | graph pull degraded (…) | skipped (--no-graph)]`
 The conditioner re-applies a relevance filter downstream, but the *retrieval* cap lives here so
 cost is bounded **before** any large body is fetched.
 
 ### 1.7b: Condition (dispatch `knowledge-conditioning` subagent)
 
-Hand the subagent the `VERBATIM SOURCE` block, the triage plan, and all raw pulls from 1.7a.
-It returns the **Prior-Context Pack** — relevance-filtered, provenance-tagged
+Hand the subagent the `VERBATIM SOURCE` block, the triage plan, all raw pulls from 1.7a, and the
+`FROM EARLIER ROOMS` block. It carries the room lines in the Continuity Ledger's `From earlier rooms`
+subsection, so they reach the Scan head's Questions to ask (via Aimed Questions) and the Deep Read's Cross-Event
+Threads (citing `c:` ids). It returns the **Prior-Context Pack** — relevance-filtered, provenance-tagged
 (`KNOWN` / `STALE` / `UNVERIFIED` + `[source · date]`), with a Continuity Ledger, per-entity
 cards, Graph Signals, and an Audit (confidence + dropped + coverage gaps). Full contract:
 `.claude/agents/research/knowledge-conditioning.md`. It does no I/O — it distills what it
 was handed.
 
-If NO entity had any prior record (a genuinely first-touch event), skip 1.7b/1.7c, note
-"no prior context — first-touch event," and proceed to Step 2 as a from-scratch run.
+**A first-touch event still gets conditioned** when the room block has lines: the pack is then its Continuity
+Ledger (`From earlier rooms`), Aimed Questions and Audit, and 1.7c persists it. Skip 1.7b/1.7c only when NO
+entity had a prior record **and** the room block is empty or skipped (`--no-graph`). Note "no prior context —
+first-touch event" and proceed to Step 2 as a from-scratch run.
 
 ### 1.7c: Persist the pack (parent decides, `notion-writer` executes)
 
@@ -872,7 +909,7 @@ Dispatch `field-guide-renderer` (Opus) **once per section**, in this order, wait
 | 2 | Primer / Landscape | no topics researched |
 | 3 | Companies | no companies researched |
 | 4 | People | no people researched (all SKIP / none named) |
-| 5 | Cross-Event Threads | first-touch event / no Continuity Ledger |
+| 5 | Cross-Event Threads | no Continuity Ledger (its `From earlier rooms` lines count, first-touch or not) |
 
 **Never ask the renderer to write the whole Deep Read in one call** — it collapses in the back
 half (renderer contract). One section per call. If a section's evidence slice is thin, the
@@ -1163,6 +1200,9 @@ and Tier 2 post.
 - **HubSpot duplicate detected:** HubSpot may reject a contact creation if the email already
   exists. The 5.0 recurrence check should have caught this — if it still fires, it means
   dedup search missed a record. Switch to the 5b refresh path for that contact.
+- **Graph question search degraded or failed (1.7a From earlier rooms):** retry once with a shorter
+  question, then proceed with `graph pull degraded (…)` in the room block and the audit line. Never an empty
+  room block presented as "nothing said". A script error is reported the same way, and the run continues.
 - **Step 1.5 triage missing:** If Step 4 is reached without a triage plan from 1.5, stop.
   Do not fall back to create-always. Re-run 1.5.
 - **Step 7 retro invoked before Step 4 complete:** The retro expects the Event page to

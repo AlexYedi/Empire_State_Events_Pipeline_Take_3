@@ -10,7 +10,9 @@ Prior-Context Pack's graph pull; it is ADR-10 D4's one retrieval path (Amendment
     .venv/bin/python .claude/scripts/retrieve.py --lens event --seed seed.json [--budget-tokens 6000]
                      [--out pack.md] [--json] [--log-usage event --usage-document <documents.uuid>]
     .venv/bin/python .claude/scripts/retrieve.py --ask "<question>" [--before YYYY-MM-DD] [--exclude-event UUID]...
-                     [--budget-tokens 6000] [--json]     (YED-567: no seeds; Rooms vs Web says; read-only)
+                     [--exclude-document UUID]... [--budget-tokens 6000] [--json]
+                     [--log-usage brief|content --usage-document <documents.uuid>]
+                     (YED-567: no seeds; Rooms vs Web says; usage logs the room claims printed, nothing else)
     .venv/bin/python .claude/scripts/retrieve.py --selftest      (offline: job-lens isolation + company lens + usage, YED-149/260/262)
 
 seed.json: {"entities": [{"type": "person|company|topic", "name": "...", "notion_page_id": "..."}],
@@ -71,8 +73,8 @@ LENSES = {  # the weights ARE the lens. w_use is 0 everywhere until >=20 outcome
 PROV = {"first_hand": 1.0, "web_verified": .9, "email_signal": .7, "notion_prior": .6, "reference": .5,
         "model_inferred": .3}
 HALF_LIFE_DAYS = 90
-# claim_usage.consumer — pinned to migration 0009's check constraint (--selftest asserts the tuple)
-USAGE_CONSUMERS = ("event", "content", "job", "ideation", "dev")
+# claim_usage.consumer — pinned to the check constraint (0009, widened by 0022; --selftest asserts the tuple)
+USAGE_CONSUMERS = ("event", "content", "job", "ideation", "dev", "brief", "published")
 USAGE_BATCH = 80
 
 
@@ -509,13 +511,15 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
 # ---- ask mode (YED-567): a question, no entity seeds ----------------------------------------------
 # Content and build questions have no seed, so the event/company lenses can't serve them. --ask runs one unscoped
 # match_claims_hybrid pull, splits it into what was said in a room (first_hand) and what the web says (every other
-# tier, PROV order), and hydrates each kept claim with its event, speaker and quote. Read-only: no writes, no usage
-# rows. Recency weight is 0 here: the order is match_claims_hybrid's own fused rank.
+# tier, PROV order), and hydrates each kept claim with its event, speaker and quote. Read-only unless the caller
+# passes --log-usage: then one claim_usage row per ROOM claim printed (the block the workflows consume), through the
+# same log_usage loop as the lenses. Recency weight is 0 here: the order is match_claims_hybrid's own fused rank.
+ASK_TOP_ROOM = 8               # relevance cut-off per block, after the filters: top N room claims by fused rank
+                               # (Alex, 2026-12-05: every claim he ticked in the replay gate sat in its pack's top 5)
 ASK_COUNTS = (200, 400)        # match_count, then one retry when too few room claims survive the filters
-ASK_MIN_ROOM = 10
+ASK_MIN_ROOM = ASK_TOP_ROOM    # retry only when the room block did not fill; above the cut a retry adds nothing
 ASK_ROOM_SHARE = .75           # the room block may spend this share of the budget; web gets the rest
 ASK_WEB_MAX = 10               # the web block stays short
-ASK_TOP_ROOM = 25              # relevance cut-off per block, after the filters: top N room claims by fused rank
 ASK_TOP_WEB = 30               # ... and top N web claims (before the ASK_WEB_MAX render cap). Per block so web
                                # volume can't crowd room claims out of a shared window
 
@@ -526,15 +530,19 @@ def claim_day(c: dict) -> str:
 
 
 def ask_filter(rows: list[dict], before: str | None, exclude_events: set[str],
-               job_events: set[str]) -> tuple[list[dict], dict]:
-    """Pure. Drop rejected claims, excluded events, job-lens events (YED-149) and, with --before, anything said on
-    or after that day (leak-free replays). A claim with no date at all fails --before closed. Returns (kept, drops)."""
-    kept, drops = [], {"rejected": 0, "excluded_event": 0, "job_lens": 0, "not_before": 0}
+               job_events: set[str], exclude_docs: frozenset[str] | set[str] = frozenset()) -> tuple[list[dict], dict]:
+    """Pure. Drop rejected claims, excluded events, excluded documents, job-lens events (YED-149) and, with --before,
+    anything said on or after that day (leak-free replays). A claim with no date at all fails --before closed.
+    --exclude-document exists because a pre-event brief's claims are staged with no event row (ADR-10 D9), so
+    --exclude-event cannot stop a brief's own claims echoing back into its re-run. Returns (kept, drops)."""
+    kept, drops = [], {"rejected": 0, "excluded_event": 0, "excluded_document": 0, "job_lens": 0, "not_before": 0}
     for c in rows:
         if c.get("status") == "rejected":
             drops["rejected"] += 1
         elif c.get("event_id") in exclude_events:
             drops["excluded_event"] += 1
+        elif c.get("document_id") and str(c["document_id"]) in exclude_docs:
+            drops["excluded_document"] += 1
         elif c.get("event_id") in job_events:
             drops["job_lens"] += 1
         elif before and not (claim_day(c) and claim_day(c) < before):
@@ -576,7 +584,8 @@ def chunked_get(table: str, col: str, ids, select: str, extra: str = "") -> list
     return out
 
 
-def ask_search(question: str, before: str | None, exclude_events: set[str]) -> tuple[list[dict], dict, dict]:
+def ask_search(question: str, before: str | None, exclude_events: set[str],
+               exclude_docs: frozenset[str] | set[str] = frozenset()) -> tuple[list[dict], dict, dict]:
     """Network. Pull, filter, retry once if the room block is thin. Returns (kept rows in rank order, events by id,
     search audit). created_at + source_quote are not in the RPC's return shape, so one batched GET adds them."""
     from dockb_common import embed_query, vec_literal
@@ -596,7 +605,7 @@ def ask_search(question: str, before: str | None, exclude_events: set[str]) -> t
             events[e["id"]] = e
         rows = [{**h, **extra.get(h["id"], {}), "_sem_rank": i} for i, h in enumerate(hits, 1)]
         job = {i for i, e in events.items() if e.get("kind") in JOB_LENS_KINDS}
-        kept, drops = ask_filter(rows, before, exclude_events, job)
+        kept, drops = ask_filter(rows, before, exclude_events, job, exclude_docs)
         room_c, web_c = partition(kept)
         room_c, drops["cut_room"] = relevance_cut(room_c, ASK_TOP_ROOM)
         web_c, drops["cut_web"] = relevance_cut(web_c, ASK_TOP_WEB)
@@ -701,9 +710,9 @@ def by_event(room: list[dict]) -> list[dict]:
 def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov: dict, audit_line: str) -> str:
     """Pure. Markdown: header, Coverage, Rooms (by event, best-ranked event first; rank order inside), Web says,
     audit."""
-    excl = len(filt["exclude_events"])
+    excl, excl_d = len(filt["exclude_events"]), len(filt.get("exclude_documents") or [])
     head = (f"# Ask: \"{question}\" · before {filt['before'] or 'any date'} · {excl} event{'s' if excl != 1 else ''} "
-            f"excluded · {len(room)} room / {len(web)} web claims")
+            f"excluded · {excl_d} document{'s' if excl_d != 1 else ''} excluded · {len(room)} room / {len(web)} web claims")
     dr = f"{cov['date_range'][0]} → {cov['date_range'][1]}" if cov["date_range"] else "no dates"
     lines = [head, "", f"**Coverage:** {cov['room_claims']} room claims · {cov['speakers']} speakers · "
              f"{cov['companies']} companies · {cov['events']} events · {dr}", "", "## Rooms", ""]
@@ -716,26 +725,34 @@ def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov
     return "\n".join(lines)
 
 
-def ask(question: str, before: str | None, exclude_events: list[str], budget: int) -> tuple[str, dict]:
+def ask(question: str, before: str | None, exclude_events: list[str], budget: int,
+        exclude_documents: list[str] = (), usage: tuple[str, str] | None = None) -> tuple[str, dict]:
+    """usage = (consumer, documents.uuid): log the room claims this call printed as claim_usage (YED-567 wiring).
+    Web-block claims are never logged: the workflows hand only the room block on."""
     excl = {str(e) for e in exclude_events}
-    rows, events, srch = ask_search(question, before, excl)
+    excl_d = frozenset(str(d) for d in exclude_documents)
+    rows, events, srch = ask_search(question, before, excl, excl_d)
     room_all, web_all = partition(hydrate(rows, events))      # hydrate first: line length sets the budget fill
     room, web, cut = ask_fill(room_all, web_all, budget)
     cov = coverage(room)
     t = srch["tries"]
     used = sum(tokens(ask_line(h, True)) for h in room) + sum(tokens(ask_line(h, False)) for h in web)
     drops = t[-1]["drops"]
+    usage_res = log_usage([h["id"] for h in room], usage[1], usage[0]) if usage else None
     audit_line = (f"AUDIT · mode=ask · room hits " + ", ".join(f"{x['room']}@{x['match_count']}" for x in t)
                   + f" (stopped at match_count={t[-1]['match_count']}, {t[-1]['hits']} hits, rpc {t[-1]['rpc_status']})"
                   + " · " + "; ".join(f"@{x['match_count']} {x['semantic']}" for x in t)
                   + f" · dropped: {drops['not_before']} not-before, {drops['excluded_event']} excluded-event, "
+                  f"{drops['excluded_document']} excluded-document, "
                   f"{drops['job_lens']} job-lens, {drops['rejected']} rejected, {drops['cut_room']} room beyond top-{ASK_TOP_ROOM}, {drops['cut_web']} web beyond top-{ASK_TOP_WEB} · kept {len(room)} room/{len(web)} web, "
-                  f"{cut} cut · tokens {used}/{budget} · recency weight 0 · read-only (no usage logged)")
-    filt = {"before": before, "exclude_events": sorted(excl)}
+                  f"{cut} cut · tokens {used}/{budget} · recency weight 0 · "
+                  + (f"usage={usage_res} (consumer {usage[0]}, room claims only)" if usage
+                     else "read-only (no usage logged)"))
+    filt = {"before": before, "exclude_events": sorted(excl), "exclude_documents": sorted(excl_d)}
     data = {"question": question, "filters": filt, "coverage": cov,
             "rooms": by_event(room), "web": web,
             "audit": {"tries": t, "kept_room": len(room), "kept_web": len(web), "cut": cut, "tokens": used,
-                      "budget": budget, "audit_line": audit_line}}
+                      "budget": budget, "usage": usage_res, "audit_line": audit_line}}
     md = render_ask(question, filt, room, web, cov, audit_line)
     banner = degraded_banner([x["semantic"] for x in t])
     return (f"{banner}\n\n{md}" if banner else md), data
@@ -879,8 +896,8 @@ def selftest() -> bool:
         ("prioritize_company: specific first, score order kept in each bucket",
          [c["id"] for c in prioritize_company(ranked, {"b"})] == ["b", "a", "c"]),
         ("company_hop: no company seed -> empty, no network", company_hop([], {}) == ([], set(), [])),
-        ("usage: consumers pinned to migration 0009's check constraint",
-         USAGE_CONSUMERS == ("event", "content", "job", "ideation", "dev")),
+        ("usage: consumers pinned to the check constraint (0009 + 0022's brief, published)",
+         USAGE_CONSUMERS == ("event", "content", "job", "ideation", "dev", "brief", "published")),
         ("usage: no --usage-document is a reported skip, never a guessed id",
          usage_plan(["c1"], None, set(), "event")[1].startswith("no --usage-document")),
         ("usage: no kept claims is a reported skip", usage_plan([], "d1", set(), "event")[1] == "no kept claims"),
@@ -925,10 +942,8 @@ def selftest() -> bool:
           hyd("c", "e1", "2026-11-02", sp="Ana", co="Visdom", rk=1), hyd("d", "e3", "2026-09-01", rk=2)]
     cut_rows = [{"id": f"k{i}", "_sem_rank": i} for i in (70, 3, 61, 1, 60, 2)]
     cut_kept, cut_n = relevance_cut(cut_rows, top=3)
-    def block_case():
-        """ask_search's per-block cut on a fake RPC: 100 web hits ranked 1..100, then 70 room hits 101..170."""
-        hits = ([{"id": f"w{i}", "provenance_tier": "web_verified", "status": "approved"} for i in range(1, 101)]
-                + [{"id": f"r{i}", "provenance_tier": "first_hand", "status": "approved"} for i in range(1, 71)])
+    def fake_search(hits, exclude_docs=frozenset()):
+        """ask_search on a fake RPC (same hits at every match_count) and no hydration GETs. -> (kept, srch)."""
         g, saved = globals(), {k: globals()[k] for k in ("rpc", "chunked_get")}
         import types
         fake_dc = types.SimpleNamespace(embed_query=lambda t: [0.0], vec_literal=lambda v: "[0]")
@@ -936,16 +951,59 @@ def selftest() -> bool:
         sys.modules["dockb_common"] = fake_dc
         g["rpc"], g["chunked_get"] = (lambda name, args: (200, hits)), (lambda *a, **k: [])
         try:
-            kept_, _, srch = ask_search("q", None, set())
+            kept_, _, srch = ask_search("q", None, set(), exclude_docs)
         finally:
             g.update(saved)
             if real_dc is not None:
                 sys.modules["dockb_common"] = real_dc
             else:
                 sys.modules.pop("dockb_common", None)
+        return kept_, srch
+    def block_case():
+        """ask_search's per-block cut: 100 web hits ranked 1..100, then 70 room hits 101..170."""
+        hits = ([{"id": f"w{i}", "provenance_tier": "web_verified", "status": "approved"} for i in range(1, 101)]
+                + [{"id": f"r{i}", "provenance_tier": "first_hand", "status": "approved"} for i in range(1, 71)])
+        kept_, srch = fake_search(hits)
         d_ = srch["tries"][-1]["drops"]
-        return kept_, srch["tries"][-1]["room"], {"cut_room": d_["cut_room"], "cut_web": d_["cut_web"]}
-    block_kept, block_room, block_cuts = block_case()
+        return kept_, srch["tries"][-1]["room"], {"cut_room": d_["cut_room"], "cut_web": d_["cut_web"]}, len(srch["tries"])
+    block_kept, block_room, block_cuts, block_tries = block_case()
+    room_hit = lambda i, doc=None: {"id": f"r{i}", "provenance_tier": "first_hand", "status": "approved",
+                                    "document_id": doc}
+    _, thin_srch = fake_search([room_hit(i) for i in range(1, 6)])
+    # the brief's own 3 claims rank 1..3; excluding its document lets r4..r11 fill the top 8
+    ex_kept, ex_srch = fake_search([room_hit(i, "doc-own" if i <= 3 else "doc-other") for i in range(1, 21)],
+                                   frozenset({"doc-own"}))
+    def ask_usage_case(usage):
+        """ask() end to end with search + hydration faked and spine reads/writes captured: what usage writes."""
+        g = globals()
+        saved = {k: g[k] for k in ("ask_search", "hydrate", "get", "write")}
+        writes: list = []
+        rows_ = ([{"id": f"room-{i}", "provenance_tier": "first_hand", "_sem_rank": i} for i in (1, 2)]
+                 + [{"id": "web-1", "provenance_tier": "web_verified", "_sem_rank": 3}])
+        g["ask_search"] = lambda *a, **k: (rows_, {}, {"tries": [{"match_count": 200, "rpc_status": 200, "hits": 3,
+                                                                   "room": 2, "semantic": "semantic: ok (rpc kw12→200) n=3",
+                                                                   "drops": {"not_before": 0, "excluded_event": 0,
+                                                                             "excluded_document": 0, "job_lens": 0,
+                                                                             "rejected": 0, "cut_room": 0, "cut_web": 0}}]})
+        g["hydrate"] = lambda claims, events: [hyd("x", None, "2026-11-01", tier=c["provenance_tier"],
+                                                   rk=c["_sem_rank"]) | {"id": c["id"]} for c in claims]
+        g["get"] = lambda path: []
+        g["write"] = lambda path, rows, prefer=None: (writes.append((path, rows, prefer)) or (201, None))
+        try:
+            md, data = ask("q", None, [], 6000, [], usage)
+        finally:
+            g.update(saved)
+        return data["audit"], writes
+    use_audit, use_writes = ask_usage_case(("brief", "doc-brief"))
+    ro_audit, ro_writes = ask_usage_case(None)
+    def argv_rejected(argv) -> bool:
+        import contextlib, io
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                main(argv)
+        except SystemExit as e:
+            return e.code == 2
+        return False
     md_ = render_ask("q", {"before": None, "exclude_events": []}, rm, [], coverage(rm), "AUDIT")
     many_w = [hyd(f"w{i}", None, None, tier="web_verified") for i in range(30)]
     fr, fw, fcut = ask_fill(rm, many_w, 6000)
@@ -957,7 +1015,7 @@ def selftest() -> bool:
         ("ask --before: asserted_at < day kept, created_at used when asserted_at is null, undated fails closed",
          [c["id"] for c in kept_f] == ["a", "c"] and drops_f["not_before"] == 2),
         ("ask --exclude-event + job-lens events + rejected are dropped and counted",
-         drops_f == {"rejected": 1, "excluded_event": 1, "job_lens": 1, "not_before": 2}),
+         drops_f == {"rejected": 1, "excluded_event": 1, "excluded_document": 0, "job_lens": 1, "not_before": 2}),
         ("ask: no --before keeps undated claims", [c["id"] for c in ask_filter([d("u", "e1")], None, set(), set())[0]]
          == ["u"]),
         ("ask partition: room = first_hand only; web = every other tier, PROV order",
@@ -977,10 +1035,30 @@ def selftest() -> bool:
         ("ask relevance cut: top N by fused rank kept in rank order, the rest counted",
          [c["id"] for c in cut_kept] == ["k1", "k2", "k3"] and cut_n == 3
          and relevance_cut(cut_rows[:2], top=60) == ([cut_rows[1], cut_rows[0]], 0)
-         and (ASK_TOP_ROOM, ASK_TOP_WEB) == (25, 30)),
-        ("ask relevance cut is per block: 100 web claims ranked ahead can't push room claims out",
-         block_room == 25 and block_cuts == {"cut_room": 45, "cut_web": 70}
+         and (ASK_TOP_ROOM, ASK_TOP_WEB) == (8, 30)),
+        ("ask relevance cut is per block: 100 web claims ranked ahead can't push room claims out (room top 8)",
+         block_room == 8 and block_cuts == {"cut_room": 62, "cut_web": 70}
          and [c["id"] for c in block_kept][:3] == ["w1", "w2", "w3"]),
+        ("ask retry: a full top-8 room block stops at the first match_count; a thin one retries once",
+         block_tries == 1 and len(thin_srch["tries"]) == 2 and ASK_MIN_ROOM == ASK_TOP_ROOM),
+        ("ask --exclude-document: an event-less brief's own claims are dropped and counted; the rest still fill top 8",
+         ex_srch["tries"][-1]["drops"]["excluded_document"] == 3
+         and [c["id"] for c in ex_kept] == [f"r{i}" for i in range(4, 12)]
+         and [c["id"] for c in ask_filter([d("n", None) | {"document_id": None}, d("o", None) | {"document_id": "X"}],
+                                          None, set(), set(), frozenset({"X"}))[0]] == ["n"]),
+        ("ask --log-usage: one claim_usage row per ROOM claim printed (never web), consumer + doc as passed, guarded path",
+         len(use_writes) == 1 and use_writes[0][0] == USAGE_WRITE_PATH and use_writes[0][2] == USAGE_PREFER
+         and use_writes[0][1] == [{"claim_id": "room-1", "document_id": "doc-brief", "consumer": "brief"},
+                                  {"claim_id": "room-2", "document_id": "doc-brief", "consumer": "brief"}]
+         and use_audit["usage"] == "logged 2"
+         and use_audit["audit_line"].endswith("usage=logged 2 (consumer brief, room claims only)")),
+        ("ask without --log-usage writes nothing and says read-only",
+         ro_writes == [] and ro_audit["usage"] is None and ro_audit["audit_line"].endswith("read-only (no usage logged)")),
+        ("ask args: --log-usage needs --usage-document; --exclude-document is --ask only; content/brief accepted",
+         argv_rejected(["--ask", "q", "--log-usage", "brief"])
+         and argv_rejected(["--seed", "s.json", "--exclude-document", "d1"])
+         and argv_rejected(["--ask", "q", "--log-usage", "nope", "--usage-document", "d1"])
+         and {"brief", "content"} <= set(USAGE_CONSUMERS)),
         ("ask coverage: room claims · speakers (linked + locator) · companies · events · date range",
          coverage(rm) == {"room_claims": 4, "speakers": 2, "companies": 1, "events": 3,
                           "date_range": ["2026-09-01", "2026-11-10"]} and "**Coverage:** 4 room claims" in md_),
@@ -1044,8 +1122,10 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--lens", choices=sorted(LENSES), default="event")
     ap.add_argument("--seed")
-    ap.add_argument("--ask", help="a question; no entity seeds (YED-567). Read-only: never logs usage")
+    ap.add_argument("--ask", help="a question; no entity seeds (YED-567). Read-only unless --log-usage is passed")
     ap.add_argument("--exclude-event", action="append", default=[], help="--ask: drop claims from this event uuid")
+    ap.add_argument("--exclude-document", action="append", default=[],
+                    help="--ask: drop claims from this documents.uuid (a staged pre-event brief has no event row)")
     ap.add_argument("--before", type=lambda s: dt.date.fromisoformat(s).isoformat(),
                     help="--ask: only claims said before YYYY-MM-DD (asserted_at, else created_at)")
     ap.add_argument("--budget-tokens", type=int)
@@ -1056,20 +1136,21 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--usage-document",
                     help="documents.id the pack fed; required with --log-usage (claim_usage FK)")
     a = ap.parse_args(argv)
-    if a.ask:
-        if a.seed or a.out or a.log_usage:
-            ap.error("--ask takes no --seed, --out or --log-usage (read-only, prints to stdout)")
-        md, data = ask(a.ask, a.before, a.exclude_event, a.budget_tokens or LENSES["event"]["budget"])
-        print(json.dumps(data, indent=1) if a.json else md)
-        print(data["audit"]["audit_line"], file=sys.stderr)
-        return 0
-    if a.exclude_event or a.before:
-        ap.error("--exclude-event / --before apply to --ask only")
-    if not a.seed:
-        ap.error("--seed is required (or use --ask \"<question>\")")
     if a.log_usage and not a.usage_document:
         ap.error("--log-usage needs --usage-document <documents.id> — claim_usage requires the "
                  "consuming document; without it the audit line will say 'not logged'")
+    if a.ask:
+        if a.seed or a.out:
+            ap.error("--ask takes no --seed or --out (prints to stdout)")
+        md, data = ask(a.ask, a.before, a.exclude_event, a.budget_tokens or LENSES["event"]["budget"],
+                       a.exclude_document, (a.log_usage, a.usage_document) if a.log_usage else None)
+        print(json.dumps(data, indent=1) if a.json else md)
+        print(data["audit"]["audit_line"], file=sys.stderr)
+        return 0
+    if a.exclude_event or a.exclude_document or a.before:
+        ap.error("--exclude-event / --exclude-document / --before apply to --ask only")
+    if not a.seed:
+        ap.error("--seed is required (or use --ask \"<question>\")")
     seed = json.load(open(a.seed, encoding="utf-8"))
     pack, audit, rc = build_pack(seed, a.lens, a.budget_tokens or LENSES[a.lens]["budget"])
     if a.log_usage:
