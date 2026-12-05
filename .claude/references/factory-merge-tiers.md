@@ -30,3 +30,12 @@ Rules for agents opening PRs:
 - A model BLOCK on a commit is sticky. Fix the code and push; don't ask for an override.
 - If the gate says `blocklist_unconfigured`, `policy_invalid` or a token error, stop and report.
   These fail closed on purpose.
+
+## When gate watch DMs you
+
+`ops/mini-runner/gate_watch.py` (mini every 15 min, `gate-watch.yml` hourly) DMs Slack on two signs that the gate went quiet:
+
+- **startup_failure:** a gate run never started. Usually the `alex-factory` pin in `factory-gate.yml` / `factory-tests.yml` or the gate's permissions broke. Re-run once (`gh run rerun <id>`); if it fails again, check the pinned SHA still exists in `AlexYedi/alex-factory` and what the last change to those two files was.
+- **no `factory-verdict` 20 min after a push:** the gate started but never finished. Open the PR's `factory-gate` run. A missing secret shows up as a token error in `review` or `decide`; those secrets live in the `factory-review` and `factory-decide` environments, not at repo level (the caller passes none, YED-561 D2).
+
+Each finding alerts once. The mini keeps what it has seen in `~/Library/Logs/esep-runner/.gate-watch.json`; delete it to re-seed (the next run records what exists and alerts on none).
