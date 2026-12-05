@@ -273,6 +273,20 @@ Present the Step 6 summary block from event-research SKILL.md (Notion + HubSpot 
 - `usage:` the Step 4.2b usage line, as printed (`logged N` or `NOT LOGGED (<reason>)`, YED-262). A missing usage line
   is itself a defect to report.
 
+## Step 6.1 — Watch card for the event-day inbox refresh (YED-530, ADR-17)
+
+Save the approved Scan head to `.claude/.state/research/<slug>.scan-head.md`, then write the watch card the mini's
+11:00 and start − 2h checks read (it syncs from this machine):
+
+```bash
+.venv/bin/python .claude/scripts/inbox_refresh.py watch --slug <slug> --start <event start, ISO with offset> \
+  --since <time of the Step 1.7a Gmail pull, ISO> --scan-head .claude/.state/research/<slug>.scan-head.md \
+  --thesis "<the Quick Take's one-line thesis>"
+```
+
+`--since` is when this run read Gmail, not when it finished: anything that arrived after that is unread. Report the
+`watch:` line in Step 6. An event whose start time isn't known yet gets its card when it is (`/inbox-refresh`).
+
 ## Step 6.5 — Deep Read gate (run close — YED-139)
 
 Before declaring the run complete, run the authoritative marker check. This step is the **only** Deep Read / graph-write gate — do not skip it. It reads the *real* Notion state:
