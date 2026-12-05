@@ -63,7 +63,6 @@ These protect irreversible external effects. They do not get waived.
 6. **Fan-out runs from the parent (policy).** Every agent declares a minimal `tools:` line; a trust boundary earns an agent file, a way of thinking is a skill.
 7. **Prove an agent edit with a dispatch before relying on it.** Project agents load at session start, so prove a new or edited agent from a fresh session (e.g. headless `claude -p` in the PR's checkout); plugin agents refresh on plugin update. An empty `tools:` line means no tools, not inherited ones.
 8. **Search before create** in Notion and HubSpot (name + company; email is HubSpot's key). Notion has no native dedup.
-9. **HubSpot writes are selective and create-once**, with an inline confirmation table. Pre-event: named speakers, presenters, hosts and sponsors, plus their companies (YED-282). Post-event: enhance those records with a Note, and add people met.
 
 ## 5. Working rules
 
