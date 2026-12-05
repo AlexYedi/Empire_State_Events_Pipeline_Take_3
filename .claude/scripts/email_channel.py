@@ -942,7 +942,7 @@ def cmd_route(a) -> int:
                            "subject": src["subject"], "list_post_host": src.get("list_post_host", ""),
                            "list_id": src.get("list_id", ""), "status": "queued"})
         if "card" in route:
-            cardq.append({**it, "day": day, "urgent": urgent(it), "sender_key": sk})
+            cardq.append({**it, "day": day, "urgent": urgent(it), "sender_key": sk, "thread_id": src.get("thread_id")})
             L["carded"] += 1
         if "card" in route and urgent(it):
             who = "Hiring" if it["lane"] == "hiring" else "Calendar"
@@ -991,6 +991,14 @@ def build_card(now: dt.datetime) -> dict | None:
     if not q and not hyg:
         return None
     q.sort(key=rank_key)
+    seen_threads, uniq = set(), []
+    for c in q:                       # one card slot per thread: the best-ranked message stands for it
+        t = c.get("thread_id")
+        if t and t in seen_threads:
+            continue
+        seen_threads.add(t)
+        uniq.append(c)
+    q = uniq
     shown, over = q[:CARD_CAP], q[CARD_CAP:]
     n_urg = sum(1 for c in shown if c.get("urgent"))
     fields = [{"key": f"i{n + 1}", "label": item_line(c), "type": "choice", "options": list(TAGS),
@@ -1595,6 +1603,12 @@ def selftest() -> bool:
         card = build_card(dt.datetime(2026, 12, 8, 12, tzinfo=dt.timezone.utc))
         t("card: capped at 7, urgent hiring first, overflow counted",
           len(card["items"]) == 7 and card["items"][0]["id"] == "hire" and len(card["overflow"]) == 3)
+        dump([{"id": "a1", "thread_id": "T", "lane": "hiring", "timing": "evergreen", "strength": 2, "urgent": True,
+               "headline": "first", "summary": "", "act": "", "publisher": "", "day": "2026-12-07", "sender_key": "k"},
+              {"id": "a2", "thread_id": "T", "lane": "hiring", "timing": "evergreen", "strength": 2, "urgent": True,
+               "headline": "second", "summary": "", "act": "", "publisher": "", "day": "2026-12-07", "sender_key": "k"}],
+             path("card-queue.json"))
+        t("card: one slot per thread", len(build_card(dt.datetime(2026, 12, 8, 12, tzinfo=dt.timezone.utc))["items"]) == 1)
         t("card: one choice field per item with act / knew it / noise",
           sum(1 for f in card["doc"]["fields"] if f["type"] == "choice") == 7
           and card["doc"]["fields"][0]["options"] == list(TAGS) and card["doc"]["kind"] == "input")
