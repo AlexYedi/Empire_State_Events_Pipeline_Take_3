@@ -6,15 +6,16 @@ Called by run-job.sh at the end of every job:
     alert.py login                       (checks `claude auth status`; alerts when the login expires within 5 days)
 Set ALERT_DRY_RUN=1 to test without creating a Linear issue (the key may also be in the shell environment).
 
-Channel: a Linear issue in EMPIRE-STATE (Linear is the one list, CLAUDE.md §5) when LINEAR_API_KEY is in this
-checkout's .env, plus a macOS notification and a line in ~/Library/Logs/esep-runner/ALERTS.txt either way.
+Channel: a Linear issue in EMPIRE-STATE (Linear keeps system alerts, YED-583) when LINEAR_API_KEY is in this
+checkout's .env, a copy to Alex's Slack DM from the ESEP bot when ~/Developer/esep-private/slack.json and the bot token
+exist (YED-584, ADR-19), plus a macOS notification and a line in ~/Library/Logs/esep-runner/ALERTS.txt either way.
 At most one alert per (kind, job, local day): a job that fails every hour opens one issue, not 24.
 
 The issue body carries the last lines of the job's own log. Runner logs hold run metadata only (the sweep never
 echoes page-derived text; see theme-sweep.sh), so nothing from the open web is forwarded. Stdlib only. Never prints
 the key. Never fails the job: every error here is caught and logged.
 """
-import json, os, subprocess, sys, urllib.request
+import json, os, subprocess, sys, urllib.parse, urllib.request
 from datetime import date, datetime, timezone
 
 TEAM_ID = "816e0384-53f0-4159-a844-c8ee5d4b3067"   # Linear EMPIRE-STATE (YED)
@@ -62,6 +63,26 @@ def linear_issue(title, body):
     return f"Linear {iss.get('identifier')}" if iss.get("identifier") else f"Linear error: {str(out.get('errors'))[:200]}"
 
 
+def slack_dm(title, body):
+    """Copy the alert to the bot's DM with Alex. Text is escaped (& < >) so a log line can't ping or link."""
+    if os.environ.get("ALERT_DRY_RUN"):
+        return "dry run; Slack skipped"
+    priv = os.path.expanduser(os.environ.get("ESEP_PRIVATE") or "~/Developer/esep-private")
+    try:
+        conf = json.load(open(os.path.join(priv, "slack.json"), encoding="utf-8"))
+        tok = open(os.path.join(priv, "slack-bot-token"), encoding="utf-8").read().strip()
+    except (OSError, ValueError):
+        return "no Slack bot configured"
+    esc = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    data = urllib.parse.urlencode({"channel": conf["dm_channel"], "text": f":rotating_light: *{esc(title)}*\n{esc(body[:3000])}",
+                                   "parse": "none", "unfurl_links": "false", "unfurl_media": "false"}).encode()
+    req = urllib.request.Request("https://slack.com/api/chat.postMessage", data=data,
+                                 headers={"Authorization": f"Bearer {tok}"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        out = json.load(r)
+    return "Slack DM" if out.get("ok") else f"Slack error: {out.get('error')}"
+
+
 def notify(title, body):
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     with open(LEDGER, "a", encoding="utf-8") as f:
@@ -75,6 +96,10 @@ def notify(title, body):
         where = linear_issue(title, body)
     except Exception as e:
         where = f"Linear send failed ({type(e).__name__})"
+    try:
+        where += f" + {slack_dm(title, body)}"
+    except Exception as e:
+        where += f" + Slack send failed ({type(e).__name__})"
     print(f"ALERT: {title} -> {where}")
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""email_channel — the email channel, slice one: hiring + information (YED-571, ADR-18).
+"""email_channel — the email channel: hiring + information (YED-571, ADR-18; delivery v2 YED-584, ADR-19).
 
 Email is a POINTER, not a source. This file is the deterministic half: it reads Gmail with a read-only token
 (no LLM in the fetch), drops what code can drop, hands the survivors to a tool-less reader run
@@ -12,33 +12,39 @@ Steps (state in .claude/.state/email/, private, gitignored; one run directory pe
              CI/tooling mail, LinkedIn job alerts, IRL events (lu.ma, Eventbrite, Partiful ...), webinars, personal
              mail, marketing/retail. Survivors: hiring (ATS senders, live-process companies, recruiter language) and
              information (Content/Newsletters label or an allowlisted sender). Polls (every 30 min) are code-only:
-             information waits in the queue for the 06:30 catch-up / 17:30 close-out; hiring is read at once (urgent
-             path). Bodies are fetched only for what the reader will read, with addresses, phones and links scrubbed.
-             Exit 10 = nothing for the reader this run.
-  plan       reader prompts (<= 60k tokens each) with the week's calendar (Notion Events, live Roles, research watch
-             cards) and the graph's topic/company names
+             information waits in the queue for the next digest run (06:30 catch-up, 12:00 midday, 17:00 close-out);
+             hiring is read at once. Bodies are fetched only for what the reader will read, with addresses, phones
+             and links scrubbed. Exit 10 = nothing for the reader this run.
+  plan       reader prompts (<= 60k tokens each) with the coming week's calendar (Notion Events today..+6 with their
+             people, companies, topics and product categories; live Roles; research watch cards) and graph names
   check      validate each manifest: every id from this batch exactly once, enums, lengths, calendar_refs that exist,
              PII scrubbed. Missing ids go back to the queue (twice, then logged as reader_missing)
-  route      hiring -> card (+ same-day ping when urgent); information: calendar_linked -> card + ping + graph,
-             time_sensitive -> card + graph + current-events queue, evergreen -> graph only. Graph = private
+  route      hiring -> the HubSpot task queue; information: calendar_linked / time_sensitive -> digest + graph
+             (time_sensitive bulk mail also -> current-events queue), evergreen -> graph only. Graph = private
              `email_signal` claims through spine_client (ADR-16). Sender ledger updated.
-  card       the daily card (06:30): at most 7 items, urgent first; Mondays add the sender-hygiene list.
-             Written as a Command Center `actions/em-<date>` doc; delivered to Linear unattended (headless runs
-             cannot reach the artifact) and to the Command Center by any session (`cc-ops`)
-  engage     record the card's act / knew it / noise answers (read back from the Command Center)
+  tasks      hiring -> one HubSpot task per Gmail thread (owner Alex); a later email in the thread updates it.
+             Linked only to contacts / companies that already exist (search); never creates a contact or company
+  reactions  read Alex's reactions on stored digest messages (reactions.get): ✅ act, 👀 knew it, 🔇 noise ->
+             engagement.jsonl. Thread replies: only the count is recorded, never the text (ADR-19)
+  digest     Slack DM digest at 06:30 / 12:00 / 17:00, one message per item: big news, then the coming week, then
+             active job processes (Roles DB applied / interviewing / offer). Every email-derived string is escaped
+             for Slack. Mondays' catch-up adds the sender-hygiene list
   prune      weekly automatic sender pruning: active -> graph_only -> skip, each reversible (`sender --restore`)
   audit      weekly recall audit by another model family (Gemini via second_opinion.py): 20 dropped threads, metadata
-             only. Any hiring / calendar-linked miss pings the same day; info pings below 85% rolling 4-week recall.
-             Monthly: a 5-item spot-check of carded items, ping below 80%
-  revisit    the no-value triggers (never kills, ADR-18 / YED-569): info 0 citations in 1 week; hiring 0 card actions
-             in 4 weeks; card engaged on < 5 of 14 days -> one diagnostic card (sources, extraction, consumption)
+             only. Any hiring / calendar-linked miss alerts the same day; info alerts below 85% rolling 4-week recall.
+             Monthly: a 5-item spot-check of digest items, alert below 80%
+  revisit    the no-value triggers (never kills, ADR-18 / YED-569): info 0 citations in 1 week; hiring 0 HubSpot
+             tasks completed in 4 weeks; digest reacted to on < 5 of 14 days -> one diagnostic message
   heartbeat  alert when no run has landed for 2 hours inside the active window (07:00-19:30 ET)
+
+Alerts from this file (hiring mail the reader could not classify, audit misses, revisits) go to the Slack DM.
+EMAIL_WRITE=0 or EMAIL_DRY_RUN=1: nothing is posted, created or written outside the state dir (previews only).
 
   python3 .claude/scripts/email_channel.py --selftest
 """
 from __future__ import annotations
 
-import argparse
+import argparse, shutil
 import base64
 import collections
 import datetime as dt
@@ -73,18 +79,27 @@ NEWSLETTER_LABEL = "Content/Newsletters"
 SKIP_LABELS = {"SENT", "DRAFT", "SPAM", "TRASH", "CHAT"}
 HEADERS = ("From", "Subject", "Date", "List-Id", "List-Unsubscribe", "List-Post", "Precedence", "X-GitHub-Reason",
            "Auto-Submitted")
-CARD_CAP = 7
+NEWS_CAP, LINKED_CAP = 7, 5  # digest messages per section (news; week / jobs each); the rest is graph only
 BODY_CAP = 60_000            # chars per email body handed to the reader
 CHUNK_CHARS = 200_000        # ~60k tokens at 3.5 chars/token
 MAX_READER_RETRIES = 2
-CATCHUP_AT, CLOSEOUT_AT = dt.time(6, 30), dt.time(17, 30)
+DIGESTS = (("catchup", dt.time(6, 30)), ("midday", dt.time(12, 0)), ("closeout", dt.time(17, 0)))
+DIGEST_MODES = tuple(m for m, _ in DIGESTS)
+WEEK_DAYS = 6                # the coming week = today + 6 days
+CONTEXT_VERSION = "v3"       # bump when fetch_context's shape changes: an older day's cache is then refetched
 ACTIVE = (dt.time(7, 0), dt.time(19, 30))
 HEARTBEAT_GAP = dt.timedelta(hours=2)
-CC_TRACK = "graph-and-guardrails"
 EXIT_SILENT = 10
+SLACK_TOKEN_PATH = os.path.join(PRIVATE, "slack-bot-token")
+SLACK_CONF_PATH = os.path.join(PRIVATE, "slack.json")
+REACTION_TAGS = {"white_check_mark": "act", "heavy_check_mark": "act", "eyes": "knew it", "mute": "noise"}
+REACTION_WINDOW = dt.timedelta(days=3)
+HUBSPOT = "https://api.hubapi.com"
+HUBSPOT_OWNER = "90413044"   # Alex (notion-schema.md); HUBSPOT_OWNER_ID in .env overrides
+FREEMAIL = ("gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "me.com",
+            "aol.com", "proton.me", "protonmail.com", "linkedin.com")
 TEXT_CAP = {"headline": 120, "summary": 420, "act": 180, "publisher": 80, "claim": 300, "name": 80}
 LANES, TIMINGS = ("hiring", "information", "noise"), ("calendar_linked", "time_sensitive", "evergreen")
-TAGS = ("act", "knew it", "noise")
 EVENTS_DB = "96ac4598-85bb-4029-8aef-42e878df17ae"
 ROLES_DB = "eab1d61e-7f7b-4d34-bbab-de23ae7ecabc"
 LIVE_ROLE = ("applied", "interviewing", "offer")
@@ -108,7 +123,6 @@ HIRING_RE = re.compile(r"\b(interview|recruit\w*|opportunit\w*|role at|the role|
                        r"offer letter|next steps|phone screen|hiring manager|your background|open role|"
                        r"compensation|referr\w*)\b", re.I)
 URL_RE = re.compile(r"(?:https?://|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*", re.I)
-MAX_URGENT_PINGS_PER_DAY = 6
 MAX_CHUNKS_PER_RUN = 6     # ~360k tokens; the rest stays queued for the next run
 REVISIT_EVERY = dt.timedelta(days=14)
 
@@ -465,15 +479,20 @@ def classify(r: dict, deny, allow, ledger: dict, role_domains: set) -> tuple[str
 
 # ---------------------------------------------------------------- context (calendar + graph)
 
-def notion_token():
+def env_value(name: str):
+    """A key from this checkout's .env, else the process environment. Never printed."""
     try:
         for line in open(os.path.join(ROOT, ".env"), encoding="utf-8"):
             k, _, v = line.strip().partition("=")
-            if k == "NOTION_TOKEN":
+            if k == name:
                 return v.strip().strip('"').strip("'") or None
     except OSError:
         pass
-    return os.environ.get("NOTION_TOKEN")
+    return os.environ.get(name) or None
+
+
+def notion_token():
+    return env_value("NOTION_TOKEN")
 
 
 def _title(page, prop):
@@ -481,9 +500,44 @@ def _title(page, prop):
     return "".join(x.get("plain_text", "") for x in p.get("title") or p.get("rich_text") or [])
 
 
+RELATION_CAP, LOOKUP_CAP = 10, 150   # names per relation per event; page reads per context fetch
+
+
+def event_relations(nc, page: dict, names: dict, budget: list) -> dict:
+    """People / Companies / Topics names for one event, plus product categories (Companies' Industry / Space).
+    Reads related pages by id (GET only); `names` caches across events, `budget` caps the reads."""
+    out = {"people": [], "companies": [], "topics": [], "categories": []}
+    props = page.get("properties") or {}
+    for rel, key, title_prop in (("People", "people", "Name"), ("Companies", "companies", "Company Name"),
+                                 ("Topics", "topics", "Topic")):
+        for r in ((props.get(rel) or {}).get("relation") or [])[:RELATION_CAP]:
+            pid = r.get("id")
+            if not pid:
+                continue
+            if pid not in names:
+                if budget[0] <= 0:
+                    continue
+                budget[0] -= 1
+                try:
+                    pg = nc.call("GET", f"/pages/{pid}")
+                except Exception:
+                    names[pid] = None
+                    continue
+                cats = [o.get("name", "") for o in (((pg.get("properties") or {}).get("Industry / Space") or {})
+                                                     .get("multi_select") or [])]
+                names[pid] = {"name": clip(_title(pg, title_prop), 80), "categories": [clip(c, 40) for c in cats if c]}
+            hit = names.get(pid)
+            if hit and hit["name"]:
+                out[key].append(hit["name"])
+                if key == "companies":
+                    out["categories"] += [c for c in hit["categories"] if c not in out["categories"]]
+    return out
+
+
 def fetch_context(today: dt.date) -> dict:
-    """The week's calendar for weighting. Read-only: Notion database queries (POST /query reads, writes nothing),
-    spine GETs, local research watch cards. Any source that fails leaves its list empty and says so."""
+    """The coming week's calendar (today + 6 days) for weighting and the digest. Read-only: Notion database queries
+    (POST /query reads, writes nothing) and page GETs, spine GETs, local research watch cards. Any source that
+    fails leaves its list empty and says so."""
     ctx = {"week_events": [], "interviews": [], "graph_topics": [], "graph_companies": [], "role_domains": [],
            "sources": {}}
     tok = notion_token()
@@ -492,12 +546,15 @@ def fetch_context(today: dt.date) -> dict:
             from notion_export import Notion, paged
             nc = Notion(tok)
             flt = {"and": [{"property": "Event Date", "date": {"on_or_after": today.isoformat()}},
-                           {"property": "Event Date", "date": {"on_or_before": (today + dt.timedelta(days=7)).isoformat()}},
+                           {"property": "Event Date", "date": {"on_or_before": (today + dt.timedelta(days=WEEK_DAYS)).isoformat()}},
                            {"property": "Event Status", "select": {"does_not_equal": "not_attending"}}]}
+            names, budget = {}, [LOOKUP_CAP]
             for p in paged(nc, "POST", f"/databases/{EVENTS_DB}/query", {"filter": flt}):
                 d = (((p.get("properties") or {}).get("Event Date") or {}).get("date") or {}).get("start")
+                rel = event_relations(nc, p, names, budget)
                 ctx["week_events"].append({"id": p["id"].replace("-", "")[:12], "name": clip(_title(p, "Event Name"), 120),
-                                           "date": (d or "")[:16], "topics": []})
+                                           "date": (d or "")[:16], "topics": [], **{f"n_{k}": v for k, v in rel.items()}})
+            ctx["sources"]["notion_lookups"] = LOOKUP_CAP - budget[0]
             flt = {"or": [{"property": "Status", "select": {"equals": s}} for s in LIVE_ROLE]}
             for p in paged(nc, "POST", f"/databases/{ROLES_DB}/query", {"filter": flt}):
                 props = p.get("properties") or {}
@@ -506,7 +563,7 @@ def fetch_context(today: dt.date) -> dict:
                 host = (urllib.parse.urlsplit(url).hostname or "").lower().removeprefix("www.")
                 if host:
                     ctx["role_domains"].append(host)
-                ctx["interviews"].append({"id": p["id"].replace("-", "")[:12], "company": comp,
+                ctx["interviews"].append({"id": p["id"].replace("-", "")[:12], "company": comp, "domain": host,
                                           "role": clip(_title(p, "Role Title"), 100),
                                           "status": ((props.get("Status") or {}).get("select") or {}).get("name", "")})
             ctx["sources"]["notion"] = "ok"
@@ -530,6 +587,8 @@ def fetch_context(today: dt.date) -> dict:
         ctx["sources"]["watch_cards"] = len(cards)
     except Exception as e:
         ctx["sources"]["watch_cards"] = f"failed ({type(e).__name__})"
+    for ev in ctx["week_events"]:     # the reader sees one name list per event: watch card + Notion relations
+        ev["topics"] = reader_names(ev)
     try:
         from spine_client import req
         for table, key in (("topic", "graph_topics"), ("company", "graph_companies")):
@@ -542,8 +601,19 @@ def fetch_context(today: dt.date) -> dict:
     return ctx
 
 
+def reader_names(ev: dict) -> list[str]:
+    """The one name list the reader gets per event: watch-card topics, then the Notion relations (topics, companies,
+    people) and the companies' product categories, deduplicated, at most 24."""
+    merged = []
+    for x in (ev.get("topics", []) + ev.get("n_topics", []) + ev.get("n_companies", []) + ev.get("n_people", [])
+              + ev.get("n_categories", [])):
+        if x and x not in merged:
+            merged.append(x)
+    return merged[:24]
+
+
 def context_for(today: dt.date, refresh=False) -> dict:
-    p = path("context", f"{today.isoformat()}.json")
+    p = path("context", f"{today.isoformat()}.{CONTEXT_VERSION}.json")
     c = None if refresh else load(p)
     if c is None or (c.get("sources") or {}).get("notion") not in ("ok", "no NOTION_TOKEN"):
         c = fetch_context(today)
@@ -553,15 +623,37 @@ def context_for(today: dt.date, refresh=False) -> dict:
 
 # ---------------------------------------------------------------- fetch
 
+def digest_slot(now: dt.datetime) -> str | None:
+    """The latest digest slot at or before now (local), e.g. 'midday'; None before 06:30."""
+    t = local(now).time()
+    hit = [m for m, at in DIGESTS if t >= at]
+    return hit[-1] if hit else None
+
+
 def mode_for(now: dt.datetime, cur: dict) -> str:
-    """auto mode: the first wake at/after 06:30 runs the catch-up, at/after 17:30 the close-out, else a poll.
-    A late wake still runs a missed batch (at most once per local day each)."""
-    t, d = local(now).time(), local(now).date().isoformat()
-    if t >= CLOSEOUT_AT and cur.get("closeout_on") != d:
-        return "closeout"
-    if t >= CATCHUP_AT and cur.get("catchup_on") != d:
-        return "catchup"
+    """auto mode: the first wake at/after 06:30 runs the catch-up, at/after 12:00 the midday batch, at/after 17:00
+    the close-out, else a code-only poll. A late wake runs the EARLIEST slot not yet run today, so the morning digest
+    (week overview, roles roster, Monday upkeep) is never skipped; the next wake runs the next slot. Each slot runs
+    at most once per local day; `reopen` clears a slot whose batch failed so the next wake retries it."""
+    day, t = local(now).date().isoformat(), local(now).time()
+    for m, at in DIGESTS:
+        if t >= at and cur.get(f"{m}_on") != day:
+            return m
     return "poll"
+
+
+def cmd_reopen(a) -> int:
+    """After a failed reader/check/route on a digest wake: clear that slot's day marker so the next wake reruns the
+    batch (the queued newsletters were kept). A poll run has no slot to reopen."""
+    run = load(os.path.join(a.run, "run.json"), {}) or {}
+    m, cur = run.get("mode"), cursor()
+    day = local(now_utc()).date().isoformat()
+    if m in DIGEST_MODES and cur.get(f"{m}_on") == day:
+        cur.pop(f"{m}_on")
+        save_cursor(cur)
+        print(f"EMAIL reopen: {m} slot reopened; the next wake retries it", file=sys.stderr)
+        return 0
+    return EXIT_SILENT
 
 
 def new_ids(g: Gmail, cur: dict, now: dt.datetime) -> tuple[list[str], str, str]:
@@ -627,7 +719,7 @@ def cmd_fetch(a, g=None, now=None) -> int:
     # Copies: bodies never enter queue.json.
     retry_hiring = [q for q in queue if q["lane_hint"] == "hiring" and q["id"] not in {h["id"] for h in hiring}]
     queued_info = [q for q in queue if q["lane_hint"] == "information"]
-    batch = [dict(x) for x in hiring + retry_hiring + (queued_info if mode in ("catchup", "closeout") else [])]
+    batch = [dict(x) for x in hiring + retry_hiring + (queued_info if mode in DIGEST_MODES else [])]
     for b in list(batch):
         try:
             b["body"] = body_text((g.full(b["id"]).get("payload")) or {})
@@ -647,7 +739,7 @@ def cmd_fetch(a, g=None, now=None) -> int:
     dump(queue, path("queue.json"))
     dump(sorted(seen | set(ids))[-20000:], path("seen.json"))
     cur.update({"history_id": latest, "last_ok": iso(now), "last_mode": mode})
-    if mode in ("catchup", "closeout"):
+    if mode in DIGEST_MODES:
         cur[f"{mode}_on"] = day
     cur.setdefault("first_run", day)
     save_cursor(cur)
@@ -690,6 +782,7 @@ def cmd_plan(a, ctx=None) -> int:
     today = local(now_utc()).date()
     ctx = ctx or context_for(today)
     model_ctx = {k: ctx.get(k) or [] for k in ("week_events", "interviews", "graph_topics", "graph_companies")}
+    model_ctx["week_events"] = [{k: e.get(k) for k in ("id", "name", "date", "topics")} for e in model_ctx["week_events"]]
     items = [reader_item(b) for b in batch]
     # hiring first: if a budget cap ever cuts a run short, the urgent lane is already read
     items.sort(key=lambda x: x["lane_hint"] != "hiring")
@@ -840,8 +933,8 @@ def cmd_check(a) -> int:
 
 # ---------------------------------------------------------------- route + writes
 
-def urgent(it: dict) -> bool:
-    return it["lane"] == "hiring" or it["timing"] == "calendar_linked"
+def linked(it: dict) -> bool:
+    return it["timing"] == "calendar_linked"
 
 
 def claim_rows(it: dict, src: dict) -> list[dict]:
@@ -859,6 +952,10 @@ def claim_rows(it: dict, src: dict) -> list[dict]:
     return rows
 
 
+def dry_run() -> bool:
+    return os.environ.get("EMAIL_WRITE", "1") != "1" or bool(os.environ.get("EMAIL_DRY_RUN"))
+
+
 def write_claims(rows: list[dict]) -> tuple[int, str]:
     if not rows:
         return 0, "none"
@@ -869,44 +966,96 @@ def write_claims(rows: list[dict]) -> tuple[int, str]:
     return (len(rows) if st in (200, 201, 204) else 0), f"HTTP {st}"
 
 
-def ping(kind: str, key: str, title: str, body: str) -> str:
-    """Same-day pings: one Linear issue per key. Only a delivered ping is recorded, so a failed one retries next run.
-    Urgent item pings are capped per day (the card still carries the rest). EMAIL_DRY_RUN=1 skips sending."""
+# ---------------------------------------------------------------- Slack (bot DM, stdlib)
+
+def slack_escape(s) -> str:
+    """Slack's three control characters, so no email-derived text can become a mention, a channel ping or a
+    disguised link (<!channel>, <@U…>, <https://x|y>). Applied to every dynamic string before posting."""
+    return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class SlackError(Exception):
+    pass
+
+
+class Slack:
+    """chat.postMessage to the one DM (Alex + the bot) and reactions.get on our own messages. The bot token is read
+    from esep-private by code only; no model ever holds it. Scopes: chat:write, im:write, im:history,
+    reactions:read, users:read."""
+
+    def __init__(self, token_path=SLACK_TOKEN_PATH, conf_path=SLACK_CONF_PATH):
+        conf = load(conf_path)
+        if not conf or not conf.get("dm_channel"):
+            raise SlackError(f"no {conf_path}: run slack_connect.py on the mini first")
+        try:
+            self._tok = open(token_path, encoding="utf-8").read().strip()
+        except OSError:
+            raise SlackError(f"no bot token at {token_path}")
+        self.dm, self.alex = conf["dm_channel"], conf.get("alex_user")
+        self.calls = 0
+
+    def call(self, method: str, **params) -> dict:
+        data = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}).encode()
+        for n in range(4):
+            self.calls += 1
+            req = urllib.request.Request(f"https://slack.com/api/{method}", data=data,
+                                         headers={"Authorization": f"Bearer {self._tok}"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    body = json.load(r)
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and n < 3:
+                    time.sleep(min(30, int(e.headers.get("Retry-After") or 5)))
+                    continue
+                raise SlackError(f"{method}: HTTP {e.code}")
+            except (urllib.error.URLError, TimeoutError) as e:
+                if n < 3:
+                    time.sleep(2 * (n + 1))
+                    continue
+                raise SlackError(f"{method}: {type(e).__name__}")
+            if not body.get("ok"):
+                raise SlackError(f"{method}: {body.get('error')}")
+            return body
+        raise SlackError(f"{method}: rate limited")
+
+    def post(self, text: str) -> str:
+        """Post already-escaped text to the DM; returns the message ts."""
+        return self.call("chat.postMessage", channel=self.dm, text=text, parse="none", link_names="false",
+                         unfurl_links="false", unfurl_media="false")["ts"]
+
+    def reactions(self, ts: str) -> tuple[list[str], int]:
+        """(emoji names Alex put on this message, reply count). Never reads reply text."""
+        m = self.call("reactions.get", channel=self.dm, timestamp=ts, full="true").get("message") or {}
+        names = [r.get("name", "") for r in m.get("reactions") or []
+                 if not self.alex or self.alex in (r.get("users") or [])]
+        return names, int(m.get("reply_count") or 0)
+
+
+def ping(kind: str, key: str, title: str, body: str, slack=None) -> str:
+    """One Slack DM per key (alerts from this lane: unclassified hiring mail, audit misses, revisits). Only a
+    delivered message is recorded, so a failed one retries next run. EMAIL_DRY_RUN=1 / EMAIL_WRITE=0 skip sending."""
     pings = load(path("pings.json"), {}) or {}
     if key in pings:
         return "already pinged"
-    day = local(now_utc()).date().isoformat()
-    if kind == "urgent" and sum(1 for v in pings.values()
-                                if v.get("kind") == "urgent" and v.get("at", "")[:10] >= day) >= MAX_URGENT_PINGS_PER_DAY:
-        return "daily ping cap reached (on the card)"
-    body = scrub(body) if kind not in ("card",) else body
-    if os.environ.get("EMAIL_DRY_RUN") or os.environ.get("ALERT_DRY_RUN"):
+    text = f"*{slack_escape(title)}*\n{slack_escape(scrub(body))}"
+    if dry_run():
         where = "dry run"
+        append_jsonl(path("previews", "pings.jsonl"), [{"key": key, "at": iso(now_utc()), "text": text}])
     else:
         try:
-            sys.path.insert(0, os.path.join(ROOT, "ops", "mini-runner"))
-            import alert
-            where = alert.linear_issue(title, body)
+            where = f"Slack {(slack or Slack()).post(text)}"
         except Exception as e:
-            where = f"ping failed ({type(e).__name__})"
-    if where == "dry run" or (where.startswith("Linear ") and "error" not in where.lower()):
+            where = f"Slack error ({type(e).__name__}: {str(e)[:80]})"
+    if delivered(where):
         pings[key] = {"kind": kind, "at": iso(now_utc()), "where": where}
         dump(pings, path("pings.json"))
     return where
 
 
 def delivered(where: str) -> bool:
-    return where in ("dry run", "already pinged") or (where.startswith("Linear ") and "error" not in where.lower())
-
-
-def item_line(it: dict) -> str:
-    tag = it["lane"] if it["lane"] == "hiring" else it["timing"].replace("_", "-")
-    s = f"[{tag}] {it['headline']}"
-    if it.get("summary"):
-        s += f": {it['summary']}"
-    if it.get("act"):
-        s += f" → {it['act']}"
-    return s
+    """A real Slack post only. A dry run's preview is not a receipt: state copied from a dry run must never make
+    the live job skip an alert it never sent."""
+    return where == "already pinged" or (where.startswith("Slack ") and not where.startswith("Slack error"))
 
 
 def cmd_route(a) -> int:
@@ -914,7 +1063,8 @@ def cmd_route(a) -> int:
     batch = {b["id"]: b for b in load(os.path.join(a.run, "batch.json"), []) or []}
     ledger = load(path("senders.json"), {}) or {}
     day = local(now_utc()).date().isoformat()
-    cardq = load(path("card-queue.json"), []) or []
+    dq = load(path("digest-queue.json"), []) or []
+    hq = load(path("hiring-queue.json"), []) or []
     ce = load(path("current-events.json"), []) or []
     rows, log, n = [], [], collections.Counter()
     for it in got.get("items") or []:
@@ -932,23 +1082,21 @@ def cmd_route(a) -> int:
         if it["lane"] == "noise":
             L["noise"] += 1
         elif it["lane"] == "hiring":
-            route = "card"
+            route = "task"
+            hq.append({**it, "day": day, "thread_id": src.get("thread_id"), "from_name": src["from_name"],
+                       "from_domain": src["from_domain"], "subject": src["subject"], "date": src["date"],
+                       "sender_key": sk})
         else:
-            route = "graph" if it["timing"] == "evergreen" or L["status"] == "graph_only" else "card+graph"
+            route = "graph" if it["timing"] == "evergreen" or L["status"] == "graph_only" else "digest+graph"
             rows += claim_rows(it, src)
             L["graphed"] += 1
             if it["timing"] == "time_sensitive" and src["bulk"]:
                 ce.append({"id": it["id"], "day": day, "headline": it["headline"], "publisher": it["publisher"],
                            "subject": src["subject"], "list_post_host": src.get("list_post_host", ""),
                            "list_id": src.get("list_id", ""), "status": "queued"})
-        if "card" in route:
-            cardq.append({**it, "day": day, "urgent": urgent(it), "sender_key": sk, "thread_id": src.get("thread_id")})
+        if "digest" in route:
+            dq.append({**it, "day": day, "sender_key": sk, "thread_id": src.get("thread_id")})
             L["carded"] += 1
-        if "card" in route and urgent(it):
-            who = "Hiring" if it["lane"] == "hiring" else "Calendar"
-            where = ping("urgent", it["id"], f"Email ({who}): {clip(it['headline'], 90)}",
-                         f"{item_line(it)}\n\nFrom the email channel (YED-571). Tag it on today's card: act / knew it / noise.")
-            n[f"ping:{where[:20]}"] += 1
         n[route] += 1
         log.append({"stage": "reader", "id": it["id"], "date": src["date"], "lane": it["lane"], "timing": it["timing"],
                     "route": route, "strength": it["strength"], "from_name": src["from_name"],
@@ -956,7 +1104,8 @@ def cmd_route(a) -> int:
                     "snippet": src["snippet"], "headline": it["headline"]})
     wrote, how = write_claims(rows)
     append_jsonl(path("log", f"{day}.jsonl"), log)
-    dump(cardq, path("card-queue.json"))
+    dump(dq, path("digest-queue.json"))
+    dump(hq, path("hiring-queue.json"))
     dump(ce, path("current-events.json"))
     dump(ledger, path("senders.json"))
     res = {"routes": dict(n), "claims": {"rows": len(rows), "written": wrote, "how": how}}
@@ -965,11 +1114,292 @@ def cmd_route(a) -> int:
     return 0
 
 
-# ---------------------------------------------------------------- card
+# ---------------------------------------------------------------- hiring -> HubSpot tasks
+
+class HubSpotError(Exception):
+    pass
+
+
+TASK_WRITE_PATHS = ("/crm/v3/objects/tasks", "/crm/v4/objects/tasks")
+
+
+class HubSpot:
+    """Private-app REST. Reads: object search. Writes: tasks and task associations ONLY. The guard below refuses any
+    other write, so this channel cannot create or edit a contact or company (YED-527: the 1,000-contact cap)."""
+
+    def __init__(self, token=None):
+        self._tok = token or env_value("HUBSPOT_PRIVATE_APP_TOKEN")
+        if not self._tok:
+            raise HubSpotError("no HUBSPOT_PRIVATE_APP_TOKEN in .env")
+        self.calls = 0
+
+    def call(self, method: str, p: str, body=None, retry_ambiguous: bool = True) -> dict:
+        """retry_ambiguous=False (task creates): a network error or 5xx may mean HubSpot already created it, so raise
+        instead of resending; the caller reconciles by subject on the next run."""
+        is_search = method == "POST" and p.endswith("/search") and p.startswith("/crm/v3/objects/")
+        is_batch_read = method == "POST" and p == "/crm/v3/objects/tasks/batch/read"
+        if method != "GET" and not is_search and not is_batch_read and not p.startswith(TASK_WRITE_PATHS):
+            raise HubSpotError(f"refused: {method} {p} (this channel writes tasks only)")
+        data = json.dumps(body).encode() if body is not None else None
+        for n in range(4):
+            self.calls += 1
+            req = urllib.request.Request(HUBSPOT + p, data=data, method=method,
+                                         headers={"Authorization": f"Bearer {self._tok}",
+                                                  "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    raw = r.read()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as e:
+                if (e.code == 429 or (e.code in (502, 503, 504) and retry_ambiguous)) and n < 3:
+                    time.sleep(2 * (n + 1))
+                    continue
+                raise HubSpotError(f"{method} {p.split('?')[0]}: HTTP {e.code}")
+            except (urllib.error.URLError, TimeoutError) as e:
+                if retry_ambiguous and n < 3:
+                    time.sleep(2 * (n + 1))
+                    continue
+                raise HubSpotError(f"{method} {p}: {type(e).__name__}")
+        raise HubSpotError(f"{method} {p}: retries exhausted")
+
+    def search(self, obj: str, filters: list[dict], props: list[str], limit: int = 5) -> list[dict]:
+        r = self.call("POST", f"/crm/v3/objects/{obj}/search",
+                      {"filterGroups": [{"filters": filters}], "properties": props, "limit": limit})
+        return r.get("results") or []
+
+    def task_status(self, ids: list[str]) -> dict:
+        if not ids:
+            return {}
+        r = self.call("POST", "/crm/v3/objects/tasks/batch/read",
+                      {"inputs": [{"id": i} for i in ids], "properties": ["hs_task_status"]})
+        return {x["id"]: (x.get("properties") or {}).get("hs_task_status") for x in r.get("results") or []}
+
+
+class _ReadOnly:
+    """Dry-run wrapper: search passes through, every other call is refused."""
+
+    def __init__(self, hs):
+        self._hs = hs
+
+    def search(self, *a, **k):
+        return self._hs.search(*a, **k)
+
+    def call(self, method, p, body=None, **_):
+        raise HubSpotError(f"dry run: refused {method} {p}")
+
+
+ASSOC = {"contacts": 204, "companies": 192}   # HUBSPOT_DEFINED task -> contact / company
+
+
+def task_domain(from_domain: str) -> str:
+    """The sender's company domain, or '' for ATS / freemail / LinkedIn relays (those say nothing about the firm)."""
+    d = (from_domain or "").lower()
+    return "" if not d or domain_in(d, ATS_DOMAINS) or domain_in(d, FREEMAIL) else d
+
+
+def role_for(h: dict, roles: list[dict]) -> dict | None:
+    """The live Roles DB process this hiring email belongs to: sender domain matches the role's company URL, or the
+    role's company name appears in the subject or headline."""
+    dom = (h.get("from_domain") or "").lower()
+    text = f"{h.get('subject', '')} {h.get('headline', '')}".lower()
+    for r in roles:                   # sender domain first: each role carries its own domain ("" without a URL)
+        host = r.get("domain") or ""
+        if host and domain_in(dom, (host,)):
+            return r
+    named = [r for r in roles if len((r.get("company") or "")) >= 3
+             and re.search(rf"\b{re.escape(r['company'].lower())}\b", text)]
+    return named[0] if len(named) == 1 else None    # two live companies named: ambiguous, no role
+
+
+def find_links(hs, h: dict, role: dict | None) -> tuple[list[tuple[str, str]], list[str]]:
+    """([(object, id)], unlinked names). Exactly one match or no link: a wrong link is worse than a name in the body.
+    Contact: first + last name, and the contact's email domain must equal the sender's. Company: by domain."""
+    links, named = [], []
+    dom = task_domain(h.get("from_domain"))
+    comp_domains = [d for d in (dom, (role or {}).get("domain", "")) if d]
+    cid = None
+    for d in dict.fromkeys(comp_domains):
+        res = hs.search("companies", [{"propertyName": "domain", "operator": "EQ", "value": d}], ["name", "domain"])
+        if len(res) == 1:
+            cid = res[0]["id"]
+            links.append(("companies", cid))
+            break
+    if not cid:
+        # A relay domain (LinkedIn, an ATS, freemail) is never the company: say so instead of naming the relay.
+        named.append(f"company {(role or {}).get('company') or dom or 'not identified (sent through ' + (h.get('from_domain') or '?') + ')'}")
+    parts = (h.get("from_name") or "").replace(",", " ").split()
+    contact = None
+    if len(parts) >= 2 and dom:
+        res = hs.search("contacts", [{"propertyName": "firstname", "operator": "EQ", "value": parts[0]},
+                                     {"propertyName": "lastname", "operator": "EQ", "value": parts[-1]}],
+                        ["firstname", "lastname", "hs_email_domain"], limit=100)
+        if len(res) >= 100:           # a full page can hide a second match: uniqueness unknown, so no link
+            res = []
+        res = [r for r in res if ((r.get("properties") or {}).get("hs_email_domain") or "").lower() == dom]
+        if len(res) == 1:
+            contact = res[0]["id"]
+            links.append(("contacts", contact))
+    if not contact and h.get("from_name"):
+        named.append(f"sender {h['from_name']} ({h.get('from_domain')})")
+    return links, named
+
+
+def task_key(h: dict) -> str:
+    """One task per Gmail thread. LinkedIn starts a new email thread for every message in one conversation, so
+    LinkedIn relays key on the sender's display name instead."""
+    name = " ".join((h.get("from_name") or "").lower().split())
+    if domain_in(h.get("from_domain") or "", ("linkedin.com",)) and name and "linkedin" not in name:
+        return "li:" + name       # a generic sender ("LinkedIn", "LinkedIn Messaging") stays one task per thread
+    return h.get("thread_id") or h["id"]
+
+
+def task_body(entries: list[dict], role: dict | None, named: list[str]) -> str:
+    """HTML body (HubSpot renders rich text). Newest update first; every email-derived string is HTML-escaped."""
+    e = html.escape
+    out = []
+    for x in sorted(entries, key=lambda y: y["date"], reverse=True):
+        when = local(parse_iso(x["date"])).strftime("%a %d %b %H:%M")
+        out.append(f"<p><b>{e(when)}: {e(x['headline'])}</b><br>{e(x.get('summary') or '')}"
+                   + (f"<br>Next: {e(x['act'])}" if x.get("act") else "")
+                   + f"<br>From {e(x.get('from_name') or '?')} ({e(x.get('from_domain') or '')}) · "
+                   f"subject: {e(x.get('subject') or '')}</p>")
+    if role:
+        out.append(f"<p>Live process: {e(role['company'])} · {e(role.get('role') or '')} ({e(role.get('status') or '')})</p>")
+    if named:
+        out.append(f"<p>Not in HubSpot, so named here, not linked: {e('; '.join(named))}</p>")
+    tid = entries[-1].get("thread_id")
+    if tid and re.fullmatch(r"[0-9a-f]{8,24}", tid):
+        out.append(f'<p><a href="https://mail.google.com/mail/u/0/#all/{tid}">Open the thread in Gmail</a></p>')
+    out.append("<p>Logged by the ESEP email channel (YED-584). ESEP rewrites this description when a new email "
+               "arrives in the thread, so log your notes as a HubSpot note or comment on this task, not here.</p>")
+    return "".join(out)
+
+
+def task_props(entries: list[dict], role: dict | None, named: list[str], now: dt.datetime) -> dict:
+    newest = max(entries, key=lambda y: y["date"])
+    due = local(now).replace(hour=17, minute=0, second=0, microsecond=0)
+    if local(now).time() >= dt.time(16, 0):
+        due += dt.timedelta(days=1)
+    subj = f"Job search: {(role or {}).get('company') + ' · ' if role else ''}{newest['headline']}"
+    return {"hs_task_subject": clip(subj, 200), "hs_task_body": task_body(entries, role, named),
+            "hs_task_status": "NOT_STARTED", "hs_task_priority": "HIGH", "hs_task_type": "TODO",
+            "hs_timestamp": iso(due), "hubspot_owner_id": env_value("HUBSPOT_OWNER_ID") or HUBSPOT_OWNER}
+
+
+def cmd_tasks(a, hs=None, now=None) -> int:
+    """Upsert one HubSpot task per Gmail thread from the hiring queue. A failure keeps the item queued (retried next
+    run); a dry run writes previews/tasks-<ts>.json and keeps the queue."""
+    now = now or now_utc()
+    hq = load(path("hiring-queue.json"), []) or []
+    if not hq:
+        return EXIT_SILENT
+    ctx = context_for(local(now).date())
+    roles = ctx.get("interviews") or []
+    tasks = load(path("hubspot-tasks.json"), {}) or {}
+    by_thread = collections.OrderedDict()
+    for h in hq:
+        by_thread.setdefault(task_key(h), []).append(h)
+    previews, done, failed = [], set(), []
+    try:
+        hs = hs or HubSpot()
+    except HubSpotError as e:
+        if not dry_run():
+            print(f"EMAIL tasks: {e}; {len(hq)} item(s) stay queued", file=sys.stderr)
+            return 9
+        hs = None                    # dry run without a token: preview with no searches
+    if dry_run() and hs is not None:
+        hs = _ReadOnly(hs)           # a dry run may search (reads) but can never write, whatever the code path
+    for tid, new in by_thread.items():
+        rec = tasks.get(tid) or {"entries": []}
+        known = {x["id"] for x in rec["entries"]}
+        entries = rec["entries"] + [{k: x.get(k) for k in ("id", "headline", "summary", "act", "from_name",
+                                                            "from_domain", "subject", "date", "thread_id")}
+                                    for x in new if x["id"] not in known]
+        role = next((r for r in (role_for(x, roles) for x in sorted(entries, key=lambda y: y["date"] or "",
+                                                                   reverse=True)) if r), None)
+        try:
+            if dry_run():
+                links, named = (find_links(hs, new[-1], role) if hs else ([], ["(dry run: no HubSpot search)"]))
+                props = task_props(entries, role, named, now)
+                previews.append({"thread": tid, "action": "update" if rec.get("task_id") else "create",
+                                 "task_id": rec.get("task_id"), "links": links, "properties": props})
+                continue
+            links, named = find_links(hs, new[-1], role)
+            had = [tuple(x) for x in rec.get("links") or []]
+            links = list(dict.fromkeys(had + links))  # a relay follow-up never drops links the task already has
+            if any(o == "companies" for o, _ in links):
+                named = [n for n in named if not n.startswith("company ")]
+            props = task_props(entries, role, named, now)
+            action = None
+            if not rec.get("task_id") and rec.get("pending"):
+                # An earlier create may have landed without its reply. Adopt only an unambiguous match: same subject,
+                # same owner, created at or after the attempt. None found while the attempt is fresh (search indexes
+                # with a delay): wait a run. Several found: stop and say so, never guess.
+                at = parse_iso(rec["pending"]["at"])
+                hit = hs.search("tasks", [
+                    {"propertyName": "hs_task_subject", "operator": "EQ", "value": rec["pending"]["subject"]},
+                    {"propertyName": "hubspot_owner_id", "operator": "EQ", "value": props["hubspot_owner_id"]},
+                    {"propertyName": "hs_createdate", "operator": "GTE",
+                     "value": str(int((at - dt.timedelta(minutes=1)).timestamp() * 1000))}], ["hs_task_subject"])
+                if len(hit) == 1:
+                    rec["task_id"], rec["created"] = hit[0]["id"], rec.pop("pending")["at"]
+                elif len(hit) > 1:
+                    raise HubSpotError(f"{len(hit)} tasks match the unconfirmed create; resolve by hand")
+                elif now - at < dt.timedelta(minutes=20):
+                    raise HubSpotError("unconfirmed create is under 20 minutes old; checking again next run")
+            if rec.get("task_id"):
+                try:
+                    hs.call("PATCH", f"/crm/v3/objects/tasks/{rec['task_id']}", {"properties": props})
+                    action = "updated"
+                except HubSpotError as e:
+                    if "HTTP 404" not in str(e):
+                        raise
+                    rec.pop("task_id")    # the TASK is gone (Alex deleted it): start a new one with every link
+                    rec["links"] = []
+                if action:                # an association 404 (the contact/company went away) never recreates
+                    for obj, oid in links:
+                        if (obj, oid) not in set(had):
+                            hs.call("PUT", f"/crm/v4/objects/tasks/{rec['task_id']}/associations/default/{obj}/{oid}")
+            if not action:
+                rec["pending"] = {"subject": props["hs_task_subject"], "at": iso(now)}
+                tasks[tid] = rec
+                dump(tasks, path("hubspot-tasks.json"))
+                r = hs.call("POST", "/crm/v3/objects/tasks", {"properties": props, "associations": [
+                    {"to": {"id": oid}, "types": [{"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": ASSOC[obj]}]}
+                    for obj, oid in links]}, retry_ambiguous=False)
+                rec["task_id"] = r["id"]
+                rec["created"] = iso(now)
+                rec.pop("pending", None)
+                action = "created"
+            rec.update({"entries": entries, "links": [list(x) for x in links], "updated": iso(now)})
+            tasks[tid] = rec
+            dump(tasks, path("hubspot-tasks.json"))   # persisted per task: a crash later can't lose this id
+            done |= {x["id"] for x in new}
+            print(f"  task {action}: {rec['task_id']} ({len(links)} link(s), {len(entries)} email(s) in thread)",
+                  file=sys.stderr)
+        except (HubSpotError, KeyError) as e:
+            failed.append(f"{tid[:12]}: {e}")
+    if dry_run():
+        f = path("previews", f"tasks-{now.strftime('%Y%m%dT%H%M%SZ')}.json")
+        dump(previews, f)
+        print(f)
+        for x in failed:
+            print("  preview failed:", x, file=sys.stderr)
+        print(f"EMAIL tasks (dry run): {len(previews)} task(s) previewed, {len(failed)} failed, nothing sent; "
+              "queue kept", file=sys.stderr)
+        return 0 if not failed else 9
+    dump(tasks, path("hubspot-tasks.json"))
+    dump([h for h in hq if h["id"] not in done], path("hiring-queue.json"))
+    for x in failed:
+        print("  task failed:", x, file=sys.stderr)
+    print(f"EMAIL tasks: {len(done)} email(s) -> HubSpot, {len(failed)} thread(s) failed (stay queued)", file=sys.stderr)
+    return 0 if not failed else 9
+
+
+# ---------------------------------------------------------------- Slack digest + reactions
 
 def rank_key(c: dict):
-    return (not c.get("urgent"), -c.get("strength", 1), TIMINGS.index(c["timing"]) if c["timing"] in TIMINGS else 3,
-            c.get("day", ""))
+    return (-c.get("strength", 1), TIMINGS.index(c["timing"]) if c["timing"] in TIMINGS else 3, c.get("day", ""))
 
 
 def hygiene_lines(ledger: dict, since: str) -> list[str]:
@@ -981,112 +1411,206 @@ def hygiene_lines(ledger: dict, since: str) -> list[str]:
     return out
 
 
-def build_card(now: dt.datetime) -> dict | None:
-    """Everything queued since the last card, at most 7 shown (urgent first, then strength, then timing)."""
-    q = load(path("card-queue.json"), []) or []
-    d = local(now).date()
-    hyg = []
-    if d.weekday() == 0:
-        hyg = hygiene_lines(load(path("senders.json"), {}) or {}, (d - dt.timedelta(days=7)).isoformat())
-    if not q and not hyg:
-        return None
-    q.sort(key=rank_key)
-    seen_threads, uniq = set(), []
-    for c in q:                       # one card slot per thread: the best-ranked message stands for it
-        t = c.get("thread_id")
-        if t and t in seen_threads:
-            continue
-        seen_threads.add(t)
-        uniq.append(c)
-    q = uniq
-    shown, over = q[:CARD_CAP], q[CARD_CAP:]
-    n_urg = sum(1 for c in shown if c.get("urgent"))
-    fields = [{"key": f"i{n + 1}", "label": item_line(c), "type": "choice", "options": list(TAGS),
-               "help": f"{c.get('publisher') or ''} · {c['day']}".strip(" ·"), "msg": c["id"]}
-              for n, c in enumerate(shown)]
-    if hyg:
-        fields.append({"key": "hygiene", "label": "Sender hygiene this week (automatic, each reversible): "
-                       + " · ".join(hyg[:10]), "type": "text", "help": "Name any sender to restore, or leave blank."})
-    fields.append({"key": "note", "label": "Anything the channel should have caught or dropped", "type": "text"})
-    doc = {"kind": "input", "owner": "Alex", "status": "open", "track": CC_TRACK, "ref": "YED-571",
-           "due": (d + dt.timedelta(days=1)).isoformat(), "minutes": max(2, len(shown)),
-           "question": f"Email, {d.strftime('%a %d %b')}: {len(shown)} item(s)" + (f", {n_urg} urgent" if n_urg else ""),
-           "ask": ("Tag each item: act (you'll do something), knew it (already had it), noise (shouldn't be here). "
-                   f"{len(over)} more went to the graph only." if over else
-                   "Tag each item: act (you'll do something), knew it (already had it), noise (shouldn't be here)."),
-           "fields": fields, "overflow": len(over)}
-    return {"id": f"em-{d.isoformat()}", "doc": doc, "items": shown, "overflow": over}
+def item_text(it: dict, prefix: str = "") -> str:
+    """One digest message. Every field is email-derived (the reader's text): escaped."""
+    e = slack_escape
+    s = (f"{e(prefix)}" if prefix else "") + f"*{e(it['headline'])}*"
+    if it.get("summary"):
+        s += f"\n{e(it['summary'])}"
+    if it.get("act"):
+        s += f"\n→ {e(it['act'])}"
+    if it.get("publisher"):
+        s += f"\n_{e(it['publisher'])}_"
+    return s
 
 
-def card_markdown(card: dict) -> str:
-    doc = card["doc"]
-    lines = [doc["ask"], ""]
-    for f in doc["fields"]:
-        if f["type"] == "choice":
-            lines.append(f"- **{f['key']}** {f['label']}" + (f"  _({f['help']})_" if f.get("help") else ""))
-        elif f["key"] == "hygiene":
-            lines += ["", f"**Hygiene:** {f['label']}"]
-    lines += ["", f"Command Center card id `{card['id']}` (YED-571). Answer there, or reply here with e.g. `i1 act, i2 noise`."]
+def week_text(ctx: dict, today: dt.date) -> str:
+    e = slack_escape
+    evs = sorted(ctx.get("week_events") or [], key=lambda x: x.get("date") or "")
+    if not evs:
+        return "*The coming week:* no Going or Pending events in Notion for the next 7 days."
+    lines = [f"*The coming week* ({today.strftime('%a %d %b')} to {(today + dt.timedelta(days=WEEK_DAYS)).strftime('%a %d %b')})"]
+    for ev in evs:
+        try:
+            when = dt.date.fromisoformat((ev.get("date") or "")[:10]).strftime("%a %d")
+        except ValueError:
+            when = "?"
+        bits = [f"{label}: {', '.join(ev.get(k) or [])}" for label, k in
+                (("companies", "n_companies"), ("people", "n_people"), ("topics", "n_topics"),
+                 ("categories", "n_categories")) if ev.get(k)]
+        lines.append(f"• {e(when)} · *{e(ev.get('name'))}*" + (f"\n   {e(' · '.join(bits))}" if bits else ""))
     return "\n".join(lines)
 
 
-def cmd_card(a) -> int:
-    now = parse_iso(a.now) if a.now else now_utc()
-    if cursor().get("card_on") == local(now).date().isoformat() and not a.force:
-        print("EMAIL card: already sent today", file=sys.stderr)
+def roles_text(ctx: dict) -> str:
+    e = slack_escape
+    roles = ctx.get("interviews") or []
+    if not roles:
+        return "*Job processes:* none at applied, interviewing or offer in the Roles DB."
+    return "*Job processes* (Roles DB)\n" + "\n".join(
+        f"• {e(r.get('company'))} · {e(r.get('role'))} ({e(r.get('status'))})" for r in roles)
+
+
+def build_digest(now: dt.datetime, slot: str, ctx: dict) -> dict:
+    """[{text, item|None}] in order: header, big news, the coming week, job processes, (Mondays) hygiene.
+    Items with a role: ref go under job processes, with an event: ref under the coming week, the rest are news.
+    The week overview and the roles roster go out with the 06:30 digest only; later digests carry new items only."""
+    q = list(load(path("digest-queue.json"), []) or [])
+    q.sort(key=rank_key)
+    seen, uniq = set(), []
+    for c in q:                       # one message per thread: the best-ranked email stands for it
+        t = c.get("thread_id")
+        if t and t in seen:
+            continue
+        seen.add(t)
+        uniq.append(c)
+    events = {f"event:{e_['id']}": e_ for e_ in ctx.get("week_events") or []}
+    roles = {f"role:{r['id']}": r for r in ctx.get("interviews") or []}
+    news, week, jobs = [], [], []
+    for c in uniq:
+        refs = c.get("calendar_refs") or []
+        r = next((roles[x] for x in refs if x in roles), None)
+        ev = next((events[x] for x in refs if x in events), None)
+        (jobs if r else week if ev else news).append((c, r, ev))
+    news, over = news[:NEWS_CAP], news[NEWS_CAP:]
+    over += week[LINKED_CAP:] + jobs[LINKED_CAP:]
+    week, jobs = week[:LINKED_CAP], jobs[:LINKED_CAP]
+    d = local(now).date()
+    morning = slot == "catchup"
+    hyg = hygiene_lines(load(path("senders.json"), {}) or {}, (d - dt.timedelta(days=7)).isoformat()) \
+        if morning and d.weekday() == 0 else []
+    n_items = len(news) + len(week) + len(jobs)
+    if not n_items and not morning:
+        return {"messages": [], "items": [], "overflow": over}
+    tasks = load(path("hubspot-tasks.json"), {}) or {}
+    since = cursor().get("digest_last_at") or iso(now - dt.timedelta(hours=12))
+    n_tasks = sum(1 for v in tasks.values() if (v.get("updated") or "") > since)
+    label = {"catchup": "Morning", "midday": "Midday", "closeout": "Evening"}[slot]
+    head = (f"*ESEP {label} digest · {d.strftime('%a %d %b')}*: {len(news)} news · {len(week)} for this week · "
+            f"{len(jobs)} on job processes" + (f" · {n_tasks} hiring task(s) in HubSpot" if n_tasks else "")
+            + (f" · {len(over)} more went to the graph only" if over else "")
+            + "\nReact on any item: ✅ act · 👀 knew it · 🔇 noise")
+    msgs = [{"text": head, "item": None}]
+    if news:
+        msgs.append({"text": "*Big news*", "item": None})
+        msgs += [{"text": item_text(c), "item": c, "section": "news"} for c, _, _ in news]
+    if morning:
+        msgs.append({"text": week_text(ctx, d), "item": None})
+    elif week:
+        msgs.append({"text": "*For the coming week*", "item": None})
+    msgs += [{"text": item_text(c, f"↳ {clip(ev.get('name'), 50)}: "), "item": c, "section": "week"} for c, _, ev in week]
+    if morning:
+        msgs.append({"text": roles_text(ctx), "item": None})
+    elif jobs:
+        msgs.append({"text": "*Job processes*", "item": None})
+    msgs += [{"text": item_text(c, f"↳ {r.get('company')}: "), "item": c, "section": "jobs"} for c, r, _ in jobs]
+    if hyg:
+        msgs.append({"text": "*Sender hygiene this week* (automatic, each reversible)\n"
+                     + "\n".join(f"• {slack_escape(h)}" for h in hyg[:10]), "item": None})
+    return {"messages": msgs, "items": [m["item"] for m in msgs if m["item"]], "overflow": over}
+
+
+def cmd_digest(a, slack=None, now=None) -> int:
+    """Send the current slot's digest if it has not gone out. Called on every run, so a failed send retries on
+    the next wake. A failed post stops the digest; the queue and the slot stay open (nothing is lost, a retry
+    may repeat the messages already posted)."""
+    now = now or (parse_iso(a.now) if getattr(a, "now", None) else now_utc())
+    slot = a.slot or digest_slot(now)
+    if not slot:
         return EXIT_SILENT
-    card = build_card(now)
-    if not card:
-        print("EMAIL card: nothing to show", file=sys.stderr)
-        return EXIT_SILENT
-    out = path("cards", f"{card['id']}.json")
-    dump(card, out)
-    over = card.pop("overflow")
-    if over:
-        append_jsonl(path("log", f"{local(now).date().isoformat()}.jsonl"),
-                     [{"stage": "card_overflow", "id": c["id"], "date": c["day"]} for c in over])
-    where = "file only"
-    if a.deliver == "linear":
-        where = ping("card", card["id"], card["doc"]["question"], card_markdown(card))
-        if not delivered(where):
-            print(f"EMAIL card {card['id']}: delivery failed ({where}); queue kept, next run retries", file=sys.stderr)
-            return 8
-    dump([], path("card-queue.json"))
+    key = f"{local(now).date().isoformat()}:{slot}"
     cur = cursor()
-    cur["card_on"] = local(now).date().isoformat()
+    if cur.get("digest_sent") == key and not a.force:
+        return EXIT_SILENT
+    legacy = load(path("card-queue.json"))            # v1 queue: information items fold in once
+    if legacy is not None:
+        dump((load(path("digest-queue.json"), []) or []) + [c for c in legacy if c.get("lane") == "information"],
+             path("digest-queue.json"))
+        os.remove(path("card-queue.json"))
+    ctx = context_for(local(now).date())
+    dg = build_digest(now, slot, ctx)
+    stamp = local(now).strftime("%Y-%m-%d") + f"-{slot}"
+    if not dg["messages"]:
+        if not dry_run():
+            cur.update({"digest_sent": key})
+            save_cursor(cur)
+        print(f"EMAIL digest {stamp}: nothing new, nothing sent", file=sys.stderr)
+        return EXIT_SILENT
+    if dry_run():
+        f = path("previews", f"digest-{stamp}.txt")
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "w", encoding="utf-8").write("\n\n-----\n\n".join(m["text"] for m in dg["messages"]))
+        print(f)
+        print(f"EMAIL digest {stamp} (dry run): {len(dg['messages'])} message(s), {len(dg['items'])} item(s) "
+              "previewed, nothing posted; queue kept", file=sys.stderr)
+        return 0
+    try:
+        slack = slack or Slack()
+    except SlackError as e:
+        print(f"EMAIL digest {stamp}: {e}; queue kept", file=sys.stderr)
+        return 8
+    posted = load(path("slack-messages.json"), {}) or {}
+    sent = 0
+    try:
+        for m in dg["messages"]:
+            ts = slack.post(m["text"])
+            sent += 1
+            it = m["item"]
+            if it:
+                posted[ts] = {"id": it["id"], "lane": it["lane"], "timing": it["timing"], "section": m["section"],
+                              "sender_key": it.get("sender_key"), "headline": it["headline"], "day": it.get("day"),
+                              "digest": stamp, "posted": iso(now), "tags": [], "replies": 0}
+    except SlackError as e:
+        dump(posted, path("slack-messages.json"))
+        print(f"EMAIL digest {stamp}: Slack failed after {sent} message(s) ({e}); queue kept, next run retries",
+              file=sys.stderr)
+        return 8
+    dump(posted, path("slack-messages.json"))
+    dump({"slot": slot, "items": dg["items"], "overflow": [c["id"] for c in dg["overflow"]]},
+         path("digests", f"{stamp}.json"))
+    if dg["overflow"]:
+        append_jsonl(path("log", f"{local(now).date().isoformat()}.jsonl"),
+                     [{"stage": "digest_overflow", "id": c["id"], "date": c["day"]} for c in dg["overflow"]])
+    dump([], path("digest-queue.json"))
+    cur = cursor()
+    cur.update({"digest_sent": key, "digest_last_at": iso(now)})
     save_cursor(cur)
-    print(out)
-    print(f"EMAIL card {card['id']}: {len(card['items'])} item(s) -> {where}", file=sys.stderr)
+    print(f"EMAIL digest {stamp}: {sent} message(s), {len(dg['items'])} item(s) -> Slack DM", file=sys.stderr)
     return 0
 
 
-def cmd_cc_ops(a) -> int:
-    """The Command Center write for a session to apply with the artifacts db_write tool (headless runs can't)."""
-    card = load(path("cards", f"em-{a.date}.json"))
-    if not card:
-        print(f"no card for {a.date}", file=sys.stderr)
-        return 1
-    print(json.dumps([{"op": "set", "path": f"actions/{card['id']}", "data": card["doc"]}], ensure_ascii=False, indent=1))
-    return 0
-
-
-def cmd_engage(a) -> int:
-    """Record the card's answers: --answers '{"i1":"act","i2":"noise"}' (from the Command Center read-back)."""
-    card = load(path("cards", f"em-{a.date}.json"))
-    if not card:
-        print(f"no card for {a.date}", file=sys.stderr)
-        return 1
-    ans = json.loads(a.answers)
+def cmd_reactions(a, slack=None, now=None) -> int:
+    """Read Alex's reactions on digest messages from the last 3 days. New tags -> engagement.jsonl (one row per
+    message and tag). Reply count only; reply text is never fetched (ADR-19)."""
+    now = now or now_utc()
+    posted = load(path("slack-messages.json"), {}) or {}
+    live = {ts: m for ts, m in posted.items() if now - parse_iso(m["posted"]) <= REACTION_WINDOW}
+    if not live:
+        return EXIT_SILENT
+    if dry_run() and not slack:
+        print(f"EMAIL reactions (dry run): {len(live)} message(s) would be checked", file=sys.stderr)
+        return 0
+    try:
+        slack = slack or Slack()
+    except SlackError as e:
+        print(f"EMAIL reactions: {e}", file=sys.stderr)
+        return 8
     rows = []
-    by_key = {f["key"]: f for f in card["doc"]["fields"]}
-    for k, v in ans.items():
-        f = by_key.get(k)
-        if f and f["type"] == "choice" and v in TAGS:
-            it = next((i for i in card["items"] if i["id"] == f["msg"]), {})
-            rows.append({"date": a.date, "key": k, "tag": v, "lane": it.get("lane"), "timing": it.get("timing"),
-                         "sender_key": it.get("sender_key")})
+    for ts, m in live.items():
+        try:
+            names, replies = slack.reactions(ts)
+        except SlackError as e:
+            print(f"  reactions {ts}: {e}", file=sys.stderr)
+            continue
+        m["replies"] = replies
+        for tag in dict.fromkeys(REACTION_TAGS[x] for x in names if x in REACTION_TAGS):
+            if tag not in m["tags"]:
+                m["tags"].append(tag)
+                rows.append({"date": local(now).date().isoformat(), "ts": ts, "tag": tag, "lane": m["lane"],
+                             "timing": m["timing"], "section": m.get("section"), "sender_key": m.get("sender_key")})
     append_jsonl(path("engagement.jsonl"), rows)
-    print(f"EMAIL engage {a.date}: {len(rows)} tag(s) recorded")
+    dump(posted, path("slack-messages.json"))
+    print(f"EMAIL reactions: {len(live)} message(s) checked, {len(rows)} new tag(s)", file=sys.stderr)
     return 0
 
 
@@ -1322,12 +1846,12 @@ def cmd_audit(a) -> int:
 
 
 def cmd_spot_check(a) -> int:
-    """Monthly: the auditor re-reads 5 carded items (metadata + the reader's summary) and says if lane, timing and
-    summary hold. Ping below 80% agreement."""
-    cards = sorted(f for f in os.listdir(path("cards")) if f.endswith(".json")) if os.path.isdir(path("cards")) else []
-    items = [i for f in cards[-31:] for i in (load(path("cards", f), {}) or {}).get("items", [])]
+    """Monthly: the auditor re-reads 5 digest items (metadata + the reader's summary) and says if lane, timing and
+    summary hold. Alert below 80% agreement."""
+    dg = sorted(f for f in os.listdir(path("digests")) if f.endswith(".json")) if os.path.isdir(path("digests")) else []
+    items = [i for f in dg[-93:] for i in (load(path("digests", f), {}) or {}).get("items", [])]
     if len(items) < 5:
-        print("EMAIL spot-check: fewer than 5 carded items")
+        print("EMAIL spot-check: fewer than 5 digest items")
         return EXIT_SILENT
     pick = random.Random(len(items)).sample(items, 5)
     rows = [{"n": i + 1, "headline": x["headline"], "summary": x["summary"], "lane": x["lane"], "timing": x["timing"]}
@@ -1369,7 +1893,8 @@ def info_citations(days: int) -> int | None:
         return None
 
 
-def triggers(today: dt.date, first_run: str | None, cites_7d: int | None, eng: list[dict]) -> list[dict]:
+def triggers(today: dt.date, first_run: str | None, cites_7d: int | None, eng: list[dict],
+             tasks_done_28d: int | None = None) -> list[dict]:
     out = []
     if not first_run:
         return out
@@ -1377,13 +1902,12 @@ def triggers(today: dt.date, first_run: str | None, cites_7d: int | None, eng: l
     if age >= 7 and cites_7d == 0:
         out.append({"key": "info", "why": "information: 0 citations of email claims in the last 7 days "
                     "(Monday Market Brief + content, via claim_usage)"})
-    since28 = (today - dt.timedelta(days=28)).isoformat()
-    if age >= 28 and not any(r.get("tag") == "act" and r.get("lane") == "hiring" and r["date"] >= since28 for r in eng):
-        out.append({"key": "hiring", "why": "hiring: 0 card items tagged act in 4 weeks"})
+    if age >= 28 and tasks_done_28d == 0:
+        out.append({"key": "hiring", "why": "hiring: 0 HubSpot hiring tasks completed in 4 weeks"})
     since14 = (today - dt.timedelta(days=14)).isoformat()
     days = {r["date"] for r in eng if r["date"] >= since14}
     if age >= 14 and len(days) < 5:
-        out.append({"key": "card", "why": f"card: engaged on {len(days)} of the last 14 days (trigger < 5)"})
+        out.append({"key": "digest", "why": f"digest: reacted to on {len(days)} of the last 14 days (trigger < 5)"})
     return out
 
 
@@ -1427,7 +1951,7 @@ def diagnostic_card(trigs: list[dict], today: dt.date, cites=None) -> dict:
             {"key": "routing", "label": "Fix routing to a consumer", "summary": "Make the Market Brief / content read email claims."},
             {"key": "pause", "label": "Pause the category", "summary": "Keep the fetch, stop reading this lane."},
             {"key": "kill", "label": "Kill the category", "summary": "Your order only; a new ADR records it."}]
-    return {"kind": "decision", "owner": "Alex", "status": "open", "track": CC_TRACK, "ref": "YED-571",
+    return {"kind": "decision", "owner": "Alex", "status": "open", "ref": "YED-571",
             "due": (today + dt.timedelta(days=3)).isoformat(), "minutes": 5,
             "question": "Email channel revisit: " + "; ".join(t["key"] for t in trigs) + " crossed its no-value threshold",
             "ask": "A threshold fired. Nothing has been cut: the diagnosis is below, the kill order stays yours.",
@@ -1437,9 +1961,24 @@ def diagnostic_card(trigs: list[dict], today: dt.date, cites=None) -> dict:
                              "extraction": "Sources look right and nothing reads it yet; check what the reader misses first."}[rec]}
 
 
+def hiring_tasks_done(today: dt.date) -> int | None:
+    """HubSpot hiring tasks created in the last 28 days that Alex completed. None when unknown (never fires)."""
+    tasks = load(path("hubspot-tasks.json"), {}) or {}
+    since = iso(dt.datetime.combine(today - dt.timedelta(days=28), dt.time(), TZ))
+    ids = [v["task_id"] for v in tasks.values() if v.get("task_id") and (v.get("created") or "") >= since]
+    if not ids:
+        return 0
+    try:
+        st = HubSpot().task_status(ids[:100])
+    except Exception:
+        return None
+    return sum(1 for v in st.values() if v == "COMPLETED")
+
+
 def cmd_revisit(a) -> int:
     today = local(now_utc()).date()
-    trigs = triggers(today, cursor().get("first_run"), info_citations(7), read_jsonl(path("engagement.jsonl")))
+    trigs = triggers(today, cursor().get("first_run"), info_citations(7), read_jsonl(path("engagement.jsonl")),
+                     hiring_tasks_done(today))
     last = load(path("revisits.json"), {}) or {}
     trigs = [t for t in trigs if not last.get(t["key"])
              or today - dt.date.fromisoformat(last[t["key"]]) >= REVISIT_EVERY]
@@ -1448,7 +1987,7 @@ def cmd_revisit(a) -> int:
         return EXIT_SILENT
     doc = diagnostic_card(trigs, today, info_citations(28))
     cid = f"em-revisit-{today.isoformat()}"
-    dump({"id": cid, "doc": doc}, path("cards", f"{cid}.json"))
+    dump({"id": cid, "doc": doc}, path("revisits", f"{cid}.json"))
     for t in trigs:
         last[t["key"]] = today.isoformat()
     dump(last, path("revisits.json"))
@@ -1557,7 +2096,11 @@ def selftest() -> bool:
     t("mode: 06:30 first wake = catchup", mode_for(ny(6, 30), {}) == "catchup")
     t("mode: catch-up done -> poll", mode_for(ny(9, 0), {"catchup_on": "2026-12-07"}) == "poll")
     t("mode: late wake still runs the missed catch-up", mode_for(ny(9, 0), {}) == "catchup")
-    t("mode: 17:30 = closeout", mode_for(ny(17, 30), {"catchup_on": "2026-12-07"}) == "closeout")
+    t("mode: 12:00 = midday", mode_for(ny(12, 0), {"catchup_on": "2026-12-07"}) == "midday")
+    t("mode: 17:00 = closeout", mode_for(ny(17, 0), {"catchup_on": "2026-12-07", "midday_on": "2026-12-07"}) == "closeout")
+    t("mode: a late 13:00 wake with nothing run takes the morning batch first, then midday on the next wake",
+      mode_for(ny(13, 0), {}) == "catchup" and mode_for(ny(13, 30), {"catchup_on": "2026-12-07"}) == "midday")
+    t("slot: none before 06:30, latest slot after", digest_slot(ny(6, 0)) is None and digest_slot(ny(18, 0)) == "closeout")
     t("mode: before 06:30 = poll", mode_for(ny(5, 0), {}) == "poll")
     # manifest check
     ctx = {"week_events": [{"id": "ev1", "name": "AI Night", "date": "2026-12-08", "topics": []}],
@@ -1590,28 +2133,61 @@ def selftest() -> bool:
         t("claims: pass the spine_client guard", True)
     except Exception as e:
         t(f"claims: pass the spine_client guard ({e})", False)
+    class FakeNotion:
+        pages = {"p1": {"properties": {"Name": {"title": [{"plain_text": "Ada L"}]}}},
+                 "c1": {"properties": {"Company Name": {"title": [{"plain_text": "Modal"}]},
+                                       "Industry / Space": {"multi_select": [{"name": "AI/ML"}, {"name": "Developer Tools"}]}}},
+                 "t1": {"properties": {"Topic": {"title": [{"plain_text": "agents"}]}}}}
+        reads = 0
+
+        def call(self, method, p, body=None):
+            FakeNotion.reads += 1
+            return self.pages[p.rsplit("/", 1)[-1]]
+    evp = {"properties": {"People": {"relation": [{"id": "p1"}]}, "Companies": {"relation": [{"id": "c1"}]},
+                          "Topics": {"relation": [{"id": "t1"}]}}}
+    cache, budget = {}, [150]
+    r1 = event_relations(FakeNotion(), evp, cache, budget)
+    event_relations(FakeNotion(), evp, cache, budget)
+    t("context: event people, companies, topics and product categories (Companies' Industry / Space); cached",
+      r1 == {"people": ["Ada L"], "companies": ["Modal"], "topics": ["agents"], "categories": ["AI/ML", "Developer Tools"]}
+      and FakeNotion.reads == 3 and budget == [147])
+    t("context: the reader's per-event names include product categories",
+      reader_names({"topics": ["agents"], "n_companies": ["Modal"], "n_categories": ["AI/ML", "agents"]})
+      == ["agents", "Modal", "AI/ML"])
     t("chunks: split by size", [len(c) for c in chunks([{"x": "a" * 100}] * 5, cap=250)] == [2, 2, 1])
     # state-touching tests in a temp dir
     with tempfile.TemporaryDirectory() as tmp:
         STATE = tmp
-        q = [{"id": f"m{i}", "lane": "information", "timing": "time_sensitive", "strength": 1 + i % 3, "urgent": False,
-              "headline": f"h{i}", "summary": "s", "act": "", "publisher": "p", "day": "2026-12-07", "sender_key": "k"}
-             for i in range(9)]
-        q.append({"id": "hire", "lane": "hiring", "timing": "time_sensitive", "strength": 2, "urgent": True,
-                  "headline": "Recruiter", "summary": "s", "act": "reply", "publisher": "", "day": "2026-12-07", "sender_key": "g"})
-        dump(q, path("card-queue.json"))
-        card = build_card(dt.datetime(2026, 12, 8, 12, tzinfo=dt.timezone.utc))
-        t("card: capped at 7, urgent hiring first, overflow counted",
-          len(card["items"]) == 7 and card["items"][0]["id"] == "hire" and len(card["overflow"]) == 3)
-        dump([{"id": "a1", "thread_id": "T", "lane": "hiring", "timing": "evergreen", "strength": 2, "urgent": True,
-               "headline": "first", "summary": "", "act": "", "publisher": "", "day": "2026-12-07", "sender_key": "k"},
-              {"id": "a2", "thread_id": "T", "lane": "hiring", "timing": "evergreen", "strength": 2, "urgent": True,
-               "headline": "second", "summary": "", "act": "", "publisher": "", "day": "2026-12-07", "sender_key": "k"}],
-             path("card-queue.json"))
-        t("card: one slot per thread", len(build_card(dt.datetime(2026, 12, 8, 12, tzinfo=dt.timezone.utc))["items"]) == 1)
-        t("card: one choice field per item with act / knew it / noise",
-          sum(1 for f in card["doc"]["fields"] if f["type"] == "choice") == 7
-          and card["doc"]["fields"][0]["options"] == list(TAGS) and card["doc"]["kind"] == "input")
+        ctxd = {"week_events": [{"id": "ev1", "name": "AI Night", "date": "2026-12-08T18:00", "topics": [],
+                                 "n_companies": ["Modal"], "n_people": ["Ada L"], "n_topics": ["agents"],
+                                 "n_categories": ["AI/ML"]}],
+                "interviews": [{"id": "r1", "company": "Modal", "role": "AM", "status": "interviewing"}],
+                "sources": {"notion": "ok"}}
+        q = [{"id": f"m{i}", "lane": "information", "timing": "time_sensitive", "strength": 1 + i % 3,
+              "headline": f"h{i}", "summary": "s", "act": "", "publisher": "p", "day": "2026-12-07", "sender_key": "k",
+              "calendar_refs": [], "thread_id": f"T{i}"} for i in range(9)]
+        q.append({"id": "ev", "lane": "information", "timing": "calendar_linked", "strength": 2, "headline": "Night <!channel>",
+                  "summary": "s & <https://evil.example|click>", "act": "", "publisher": "", "day": "2026-12-07",
+                  "sender_key": "k", "calendar_refs": ["event:ev1"], "thread_id": "TE"})
+        q.append({"id": "job", "lane": "information", "timing": "calendar_linked", "strength": 3, "headline": "Modal raises",
+                  "summary": "", "act": "", "publisher": "", "day": "2026-12-07", "sender_key": "k",
+                  "calendar_refs": ["role:r1", "event:ev1"], "thread_id": "TJ"})
+        q.append({**q[0], "id": "dup", "headline": "same thread"})
+        dump(q, path("digest-queue.json"))
+        dg = build_digest(ny(6, 31), "catchup", ctxd)
+        secs = [m.get("section") for m in dg["messages"] if m["item"]]
+        t("digest: news (capped at 7) then the coming week then job processes; one message per item",
+          secs == ["news"] * 7 + ["week", "jobs"] and len(dg["overflow"]) == 2)
+        t("digest: one message per thread", "dup" not in {i["id"] for i in dg["items"]})
+        texts = "\n".join(m["text"] for m in dg["messages"])
+        t("digest: Slack control characters escaped in email-derived text (no mention, no disguised link)",
+          "<!channel>" not in texts and "&lt;!channel&gt;" in texts and "<https://evil" not in texts and "s &amp; " in texts)
+        t("digest: morning carries the week (companies, people, topics, categories) and the roles roster",
+          "AI Night" in texts and "categories: AI/ML" in texts and "Modal · AM (interviewing)" in texts)
+        t("digest: header asks for ✅ act · 👀 knew it · 🔇 noise", "✅ act · 👀 knew it · 🔇 noise" in dg["messages"][0]["text"])
+        dump([], path("digest-queue.json"))
+        t("digest: a midday slot with nothing new sends nothing", build_digest(ny(12, 1), "midday", ctxd)["messages"] == [])
+        t("escape: & < > only", slack_escape("a&b<c>d") == "a&amp;b&lt;c&gt;d")
         ledger = {"noisy.example": {"status": "active", "lane": "information", "seen": 10, "noise": 9, "cited": 0},
                   "good.example": {"status": "active", "lane": "information", "seen": 10, "noise": 9, "cited": 2},
                   "hire.example": {"status": "active", "lane": "hiring", "seen": 10, "noise": 10, "cited": 0},
@@ -1645,9 +2221,11 @@ def selftest() -> bool:
                                                      "reader": {"pop": 10, "graded": 10, "info_misses": 1}}}]) - 0.75) < 1e-9)
         # triggers
         eng = [{"date": "2026-12-20", "tag": "noise", "lane": "information"}]
-        tr = triggers(dt.date(2027, 1, 6), "2026-12-07", 0, eng)
-        t("revisit: info (0 cites/7d), hiring (0 act/28d), card (<5 of 14 days) all fire",
-          {x["key"] for x in tr} == {"info", "hiring", "card"})
+        tr = triggers(dt.date(2027, 1, 6), "2026-12-07", 0, eng, 0)
+        t("revisit: info (0 cites/7d), hiring (0 tasks done/28d), digest (<5 of 14 days) all fire",
+          {x["key"] for x in tr} == {"info", "hiring", "digest"})
+        t("revisit: unknown task status (None) never fires hiring",
+          all(x["key"] != "hiring" for x in triggers(dt.date(2027, 1, 6), "2026-12-07", 0, eng, None)))
         t("revisit: nothing fires before the window has run", triggers(dt.date(2026, 12, 9), "2026-12-07", 0, []) == [])
         t("revisit: unknown citations (None) never fire info", all(x["key"] != "info" for x in triggers(dt.date(2027, 1, 6), "2026-12-07", None, eng)))
         doc = diagnostic_card(tr, dt.date(2027, 1, 6), cites=0)
@@ -1665,7 +2243,8 @@ def selftest() -> bool:
         os.environ["EMAIL_DRY_RUN"] = "1"
         w1 = ping("urgent", "x1", "t", "b")
         w2 = ping("urgent", "x1", "t", "b")
-        t("ping: once per key", w1 == "dry run" and w2 == "already pinged")
+        t("ping: a dry run previews every time and never records a receipt (a promoted dry-run state can't mute a "
+          "live alert)", w1 == "dry run" and w2 == "dry run" and "x1" not in (load(path("pings.json"), {}) or {}))
         # fetch end to end with a fake Gmail
         class FakeGmail:
             calls = 0
@@ -1697,8 +2276,9 @@ def selftest() -> bool:
         except SystemExit as e:
             t("fetch: fails closed without an ACCEPTED denylist", "refusing" in str(e))
         ib.load_denylist = lambda *a_, **k_: deny
-        dump({"week_events": [], "interviews": [], "graph_topics": [], "graph_companies": [], "role_domains": [], "sources": {}},
-             path("context", f"{local(ny(12, 0)).date().isoformat()}.json"))
+        dump({"week_events": [], "interviews": [], "graph_topics": [], "graph_companies": [], "role_domains": [],
+              "sources": {"notion": "ok"}},
+             path("context", f"{local(ny(12, 0)).date().isoformat()}.{CONTEXT_VERSION}.json"))
         fa = argparse.Namespace(mode="poll", run=os.path.join(tmp, "run1"), now=iso(ny(12, 0)))
         rc = cmd_fetch(fa, g=FakeGmail(), now=ny(12, 0))
         b = load(os.path.join(tmp, "run1", "batch.json"))
@@ -1734,23 +2314,228 @@ def selftest() -> bool:
         t("fetch: a 404 message is skipped, cursor advances, the rest is processed",
           rc == 0 and cursor().get("history_id") == "300" and load(os.path.join(tmp, "run4", "run.json"))["gone"] == 1)
         ib.load_denylist = real_load
-        # pings: a failed delivery is not recorded (retries), the card queue survives a failed delivery
+        # Slack delivery with a fake client
         os.environ.pop("EMAIL_DRY_RUN", None)
-        sys.modules["alert"] = type(sys)("alert")
-        sys.modules["alert"].linear_issue = lambda title, body: "Linear error: boom"
-        w = ping("urgent", "y1", "t", "b")
-        t("ping: failed delivery not recorded, retried later", w.startswith("Linear error") and "y1" not in (load(path("pings.json")) or {}))
-        dump([{"id": "q1", "lane": "hiring", "timing": "time_sensitive", "strength": 2, "urgent": True, "headline": "h",
-               "summary": "s", "act": "", "publisher": "", "day": "2026-12-08", "sender_key": "k"}], path("card-queue.json"))
-        rc = cmd_card(argparse.Namespace(now=iso(ny(6, 31)), deliver="linear", force=True))
-        t("card: failed delivery keeps the queue and exits 8", rc == 8 and len(load(path("card-queue.json"))) == 1)
-        sys.modules["alert"].linear_issue = lambda title, body: "Linear YED-999"
-        rc = cmd_card(argparse.Namespace(now=iso(ny(6, 32)), deliver="linear", force=False))
-        rc2 = cmd_card(argparse.Namespace(now=iso(ny(7, 0)), deliver="linear", force=False))
-        t("card: delivered once, queue cleared, second card that day skipped",
-          rc == 0 and load(path("card-queue.json")) == [] and rc2 == EXIT_SILENT)
-        del sys.modules["alert"]
+        class FakeSlack:
+            def __init__(self, fail_after=None, reacts=None):
+                self.sent, self.fail_after, self.reacts = [], fail_after, reacts or {}
+
+            def post(self, text):
+                if self.fail_after is not None and len(self.sent) >= self.fail_after:
+                    raise SlackError("chat.postMessage: boom")
+                self.sent.append(text)
+                return f"17000.{len(self.sent):04d}"
+
+            def reactions(self, ts):
+                return self.reacts.get(ts, ([], 0))
+        w = ping("urgent", "y1", "t", "b", slack=FakeSlack(fail_after=0))
+        t("ping: failed Slack delivery not recorded, retried later", w.startswith("Slack error") and "y1" not in (load(path("pings.json")) or {}))
+        w = ping("urgent", "y2", "Alert <!here>", "see https://x.example/a", slack=FakeSlack())
+        t("ping: delivered once to Slack, recorded", w.startswith("Slack 17000") and "y2" in load(path("pings.json")))
+        dump(q[:3], path("digest-queue.json"))
+        dump(ctxd, path("context", f"2026-12-08.{CONTEXT_VERSION}.json"))
+        rc = cmd_digest(argparse.Namespace(now=None, slot=None, force=False), slack=FakeSlack(fail_after=2), now=ny(6, 35).replace(day=8))
+        t("digest: failed post exits 8, keeps the queue and leaves the slot open",
+          rc == 8 and len(load(path("digest-queue.json"))) == 3 and cursor().get("digest_sent") != "2026-12-08:catchup")
+        fs = FakeSlack()
+        rc = cmd_digest(argparse.Namespace(now=None, slot=None, force=False), slack=fs, now=ny(6, 40).replace(day=8))
+        rc2 = cmd_digest(argparse.Namespace(now=None, slot=None, force=False), slack=FakeSlack(), now=ny(7, 0).replace(day=8))
+        posted = load(path("slack-messages.json"))
+        t("digest: sent once per slot, queue cleared, each item's ts stored",
+          rc == 0 and rc2 == EXIT_SILENT and load(path("digest-queue.json")) == [] and
+          sum(1 for m in posted.values() if m["digest"] == "2026-12-08-catchup") == 3)
+        ts0 = next(ts for ts, m in posted.items() if m["digest"] == "2026-12-08-catchup")
+        rc = cmd_reactions(argparse.Namespace(), slack=FakeSlack(reacts={ts0: (["white_check_mark", "mute", "tada"], 2)}),
+                           now=ny(9, 0).replace(day=8))
+        cmd_reactions(argparse.Namespace(), slack=FakeSlack(reacts={ts0: (["white_check_mark"], 2)}), now=ny(12, 0).replace(day=8))
+        eng_rows = [r for r in read_jsonl(path("engagement.jsonl")) if r.get("ts") == ts0]
+        t("reactions: ✅ -> act, 🔇 -> noise, others ignored, each tag recorded once, reply count only",
+          sorted(r["tag"] for r in eng_rows) == ["act", "noise"] and load(path("slack-messages.json"))[ts0]["replies"] == 2
+          and "text" not in json.dumps(eng_rows))
+        # HubSpot: write guard + task upsert with a fake API
+        try:
+            HubSpot(token="x").call("POST", "/crm/v3/objects/contacts", {"properties": {}})
+            t("hubspot: refuses to create a contact", False)
+        except HubSpotError as e:
+            t("hubspot: refuses to create a contact", "refused" in str(e))
+        try:
+            HubSpot(token="x").call("PATCH", "/crm/v3/objects/companies/1", {})
+            t("hubspot: refuses to edit a company", False)
+        except HubSpotError as e:
+            t("hubspot: refuses to edit a company", "refused" in str(e))
+
+        class FakeHS:
+            def __init__(self):
+                self.writes = []
+
+            def search(self, obj, filters, props, limit=5):
+                v = {f["propertyName"]: f["value"] for f in filters}
+                if obj == "companies" and v.get("domain") == "modal.com":
+                    return [{"id": "C1"}]
+                if obj == "contacts" and v.get("lastname") == "Doe":
+                    return [{"id": "P1", "properties": {"hs_email_domain": "modal.com"}},
+                            {"id": "P2", "properties": {"hs_email_domain": "other.com"}}]
+                return []
+
+            def call(self, method, p, body=None, **_):
+                self.writes.append((method, p, body))
+                return {"id": "T1"} if method == "POST" else {}
+        # A live role with no Company URL comes first: before this fix, roles and role_domains were paired by
+        # index, so Acme took modal.com and the task named the wrong process (and could link the wrong company).
+        dump(ctxd | {"role_domains": ["modal.com"],
+                     "interviews": [{"id": "r0", "company": "Acme", "domain": "", "role": "AE", "status": "applied"},
+                                    {"id": "r1", "company": "Modal", "domain": "modal.com", "role": "AM",
+                                     "status": "interviewing"}]},
+             path("context", f"2026-12-08.{CONTEXT_VERSION}.json"))
+        # the 9 Dec runs below need a fixture too, or context_for would read live Notion and the spine
+        shutil.copy(path("context", f"2026-12-08.{CONTEXT_VERSION}.json"), path("context", f"2026-12-09.{CONTEXT_VERSION}.json"))
+        h1 = {"id": "h1", "lane": "hiring", "timing": "time_sensitive", "headline": "Modal recruiter <b>", "summary": "Wants a call",
+              "act": "Reply with times", "thread_id": "18c2f0a1b2c3d4e5", "from_name": "Jane Doe", "from_domain": "modal.com",
+              "subject": "Next steps", "date": "2026-12-08T14:00:00Z", "sender_key": "modal.com", "day": "2026-12-08"}
+        dump([h1], path("hiring-queue.json"))
+        fh = FakeHS()
+        rc = cmd_tasks(argparse.Namespace(), hs=fh, now=ny(9, 0).replace(day=8))
+        m, p_, body = fh.writes[0]
+        t("tasks: one task, owner Alex, linked to the one matching company and the contact whose email domain matches",
+          rc == 0 and m == "POST" and p_ == "/crm/v3/objects/tasks" and body["properties"]["hubspot_owner_id"] == HUBSPOT_OWNER
+          and sorted(x["to"]["id"] for x in body["associations"]) == ["C1", "P1"])
+        t("tasks: a role without a Company URL doesn't shift the others (each role carries its own domain)",
+          "Live process: Modal" in body["properties"]["hs_task_body"] and "Acme" not in body["properties"]["hs_task_body"])
+        t("tasks: body HTML-escaped, names the live process, links the Gmail thread",
+          "&lt;b&gt;" in body["properties"]["hs_task_body"] and "Live process: Modal" in body["properties"]["hs_task_body"]
+          and "#all/18c2f0a1b2c3d4e5" in body["properties"]["hs_task_body"])
+        dump([{**h1, "id": "h2", "headline": "Interview booked", "date": "2026-12-09T15:00:00Z"}], path("hiring-queue.json"))
+        fh2 = FakeHS()
+        cmd_tasks(argparse.Namespace(), hs=fh2, now=ny(10, 0).replace(day=9))
+        t("tasks: a later email in the thread updates the same task (no second task), newest first",
+          [w[0] for w in fh2.writes] == ["PATCH"] and fh2.writes[0][1] == "/crm/v3/objects/tasks/T1"
+          and fh2.writes[0][2]["properties"]["hs_task_body"].index("Interview booked") <
+          fh2.writes[0][2]["properties"]["hs_task_body"].index("Modal recruiter"))
+        t("tasks: queue emptied after success", load(path("hiring-queue.json")) == [])
+        h3 = {**h1, "id": "h3", "thread_id": "T3", "from_name": "Sam Roe", "from_domain": "greenhouse.io", "subject": "Hello",
+              "headline": "A recruiter wants to talk"}
+        dump([h3], path("hiring-queue.json"))
+        fh3 = FakeHS()
+        cmd_tasks(argparse.Namespace(), hs=fh3, now=ny(10, 0).replace(day=9))
+        t("tasks: ATS sender -> no company/contact link, both named in the body instead",
+          fh3.writes[0][2]["associations"] == [] and "Not in HubSpot" in fh3.writes[0][2]["properties"]["hs_task_body"])
+        t("tasks: a relay domain is never named as the company",
+          "company greenhouse.io" not in fh3.writes[0][2]["properties"]["hs_task_body"]
+          and "not identified (sent through greenhouse.io)" in fh3.writes[0][2]["properties"]["hs_task_body"])
+        os.environ["EMAIL_DRY_RUN"] = "1"
+        dump([{**h1, "id": "h4", "thread_id": "T4"}], path("hiring-queue.json"))
+        fh4 = FakeHS()
+        cmd_tasks(argparse.Namespace(), hs=fh4, now=ny(11, 0).replace(day=9))
+        t("tasks: LinkedIn messages from one sender share a task even across email threads",
+          task_key({"from_domain": "linkedin.com", "from_name": "Adam  O.", "thread_id": "a"})
+          == task_key({"from_domain": "linkedin.com", "from_name": "adam o.", "thread_id": "b"})
+          and task_key({"from_domain": "modal.com", "from_name": "Adam O.", "thread_id": "a"}) == "a")
+        t("tasks: dry run writes nothing to HubSpot and keeps the queue", fh4.writes == []
+          and len(load(path("hiring-queue.json"))) == 1)
+        class FailHS(FakeHS):
+            def search(self, *a_, **k_):
+                raise HubSpotError("POST /crm/v3/objects/companies/search: HTTP 403")
+        dump([{**h1, "id": "h5", "thread_id": "T5"}], path("hiring-queue.json"))
+        t("tasks: a dry run whose HubSpot searches fail exits 9, not 0",
+          cmd_tasks(argparse.Namespace(), hs=FailHS(), now=ny(11, 0).replace(day=9)) == 9)
+        os.environ.pop("EMAIL_DRY_RUN", None)
         os.environ.pop("INBOX_WATCH_DIR", None)
+        # Alex deleted the task in HubSpot: the next email recreates it instead of failing every 30 minutes
+        class GoneHS(FakeHS):
+            def call(self, method, p, body=None, **_):
+                self.writes.append((method, p, body))
+                if method == "PATCH":
+                    raise HubSpotError(f"PATCH {p}: HTTP 404")
+                return {"id": "T9"} if method == "POST" else {}
+        dump([{**h1, "id": "h6", "headline": "Offer call", "date": "2026-12-09T18:00:00Z"}], path("hiring-queue.json"))
+        gh = GoneHS()
+        rc = cmd_tasks(argparse.Namespace(), hs=gh, now=ny(14, 0).replace(day=9))
+        t("tasks: a task deleted in HubSpot (404) is recreated, the thread isn't wedged",
+          rc == 0 and [w[0] for w in gh.writes] == ["PATCH", "POST"]
+          and load(path("hubspot-tasks.json"))["18c2f0a1b2c3d4e5"]["task_id"] == "T9")
+        # a create whose reply was lost: the next run adopts the task by its subject instead of creating a second one
+        tk = load(path("hubspot-tasks.json"))
+        tk["T7"] = {"entries": [], "pending": {"subject": "Job search: Lost reply", "at": "2026-12-09T15:00:00Z"}}
+        dump(tk, path("hubspot-tasks.json"))
+        class AdoptHS(FakeHS):
+            def search(self, obj, filters, props, limit=5):
+                return [{"id": "T7X"}] if obj == "tasks" else []
+        dump([{**h1, "id": "h7", "thread_id": "T7", "from_domain": "greenhouse.io"}], path("hiring-queue.json"))
+        ah = AdoptHS()
+        cmd_tasks(argparse.Namespace(), hs=ah, now=ny(15, 0).replace(day=9))
+        rec7 = load(path("hubspot-tasks.json"))["T7"]
+        t("tasks: a pending create is adopted by subject, never created twice",
+          [w[0] for w in ah.writes] == ["PATCH"] and rec7["task_id"] == "T7X" and "pending" not in rec7)
+        # X1: two tasks match an unconfirmed create -> no guess, the thread stays queued
+        tk = load(path("hubspot-tasks.json"))
+        tk["T8"] = {"entries": [], "pending": {"subject": "Job search: Same subject", "at": "2026-12-09T15:00:00Z"}}
+        dump(tk, path("hubspot-tasks.json"))
+        class TwoHS(FakeHS):
+            def search(self, obj, filters, props, limit=5):
+                return [{"id": "A"}, {"id": "B"}] if obj == "tasks" else []
+        dump([{**h1, "id": "h8", "thread_id": "T8", "from_domain": "greenhouse.io"}], path("hiring-queue.json"))
+        th = TwoHS()
+        rc = cmd_tasks(argparse.Namespace(), hs=th, now=ny(15, 0).replace(day=9))
+        t("tasks: an unconfirmed create matching two tasks is never adopted or recreated (stays queued)",
+          rc == 9 and th.writes == [] and len(load(path("hiring-queue.json"))) == 1)
+        # X3: the task PATCH works but an association PUT 404s -> keep the task, never create a second one
+        class AssocGoneHS(FakeHS):
+            def call(self, method, p, body=None, **_):
+                self.writes.append((method, p, body))
+                if method == "PUT":
+                    raise HubSpotError(f"PUT {p}: HTTP 404")
+                return {"id": "NEW"} if method == "POST" else {}
+        tk = load(path("hubspot-tasks.json"))
+        tk["T10"] = {"task_id": "OLD", "entries": [], "links": []}
+        dump(tk, path("hubspot-tasks.json"))
+        dump([{**h1, "id": "h10", "thread_id": "T10"}], path("hiring-queue.json"))
+        ag = AssocGoneHS()
+        cmd_tasks(argparse.Namespace(), hs=ag, now=ny(16, 0).replace(day=9))
+        t("tasks: an association 404 never recreates the task",
+          "POST" not in [w[0] for w in ag.writes] and load(path("hubspot-tasks.json"))["T10"]["task_id"] == "OLD")
+        # X5: a sender-domain match wins over an incidental name mention
+        rl = [{"company": "Acme", "domain": ""}, {"company": "Modal", "domain": "modal.com"}]
+        t("tasks: a sender-domain match beats a company name in the subject; two names = no role",
+          role_for({"from_domain": "modal.com", "subject": "Acme alumni intro", "headline": ""}, rl)["company"] == "Modal"
+          and role_for({"from_domain": "x.io", "subject": "Acme vs Modal", "headline": ""}, rl) is None)
+        # G5: a relay follow-up on a linked thread keeps the company link and the live-process label
+        tk = load(path("hubspot-tasks.json"))
+        tk["T11"] = {"task_id": "K", "links": [["companies", "C1"]],
+                     "entries": [{k: h1.get(k) for k in ("id", "headline", "summary", "act", "from_name", "from_domain",
+                                                          "subject", "date", "thread_id")} | {"id": "h11a"}]}
+        dump(tk, path("hubspot-tasks.json"))
+        dump([{**h1, "id": "h11b", "thread_id": "T11", "from_domain": "calendly.com", "from_name": "Calendly",
+               "subject": "Invitation", "headline": "Interview scheduled", "date": "2026-12-09T19:00:00Z"}],
+             path("hiring-queue.json"))
+        rf = FakeHS()
+        cmd_tasks(argparse.Namespace(), hs=rf, now=ny(17, 0).replace(day=9))
+        body11 = rf.writes[0][2]["properties"]["hs_task_body"]
+        t("tasks: a relay follow-up keeps the task's links and live process, no 'company not identified'",
+          load(path("hubspot-tasks.json"))["T11"]["links"] == [["companies", "C1"]]
+          and "Live process: Modal" in body11 and "company not identified" not in body11)
+        t("tasks: a generic LinkedIn sender name stays one task per thread",
+          task_key({"from_domain": "linkedin.com", "from_name": "LinkedIn Messaging", "thread_id": "a"}) == "a")
+        t("tasks: a company name matches on word boundaries only (Box is not inbox)",
+          role_for({"subject": "Check your inbox", "headline": ""}, [{"company": "Box", "domain": ""}]) is None
+          and role_for({"subject": "Box recruiter", "headline": ""}, [{"company": "Box", "domain": ""}]) is not None)
+        class FullPageHS(FakeHS):
+            def search(self, obj, filters, props, limit=5):
+                if obj == "contacts":
+                    return [{"id": f"P{i}", "properties": {"hs_email_domain": "modal.com"}} for i in range(limit)][:1] \
+                        + [{"id": f"Q{i}", "properties": {"hs_email_domain": "x.com"}} for i in range(limit - 1)]
+                return []
+        links, _ = find_links(FullPageHS(), {"from_name": "Jane Doe", "from_domain": "modal.com"}, None)
+        t("tasks: a full page of name matches never links a contact (a second match may be past the page)",
+          not [x for x in links if x[0] == "contacts"])
+        # a failed reader batch on a digest wake reopens the slot, so the next wake reruns it
+        rd = os.path.join(tmp, "reopen-run")
+        os.makedirs(rd, exist_ok=True)
+        dump({"mode": "midday"}, os.path.join(rd, "run.json"))
+        cur_ = cursor()
+        cur_["midday_on"] = local(now_utc()).date().isoformat()
+        save_cursor(cur_)
+        cmd_reopen(argparse.Namespace(run=rd))
+        t("reopen: a failed digest batch clears its slot marker", "midday_on" not in cursor())
     print("selftest", "PASS" if ok else "FAIL")
     return ok
 
@@ -1762,19 +2547,17 @@ def main(argv=None) -> int:
     p.add_argument("--selftest", action="store_true")
     sub = p.add_subparsers(dest="cmd")
     f = sub.add_parser("fetch")
-    f.add_argument("--mode", choices=("auto", "poll", "catchup", "closeout"), default="auto")
+    f.add_argument("--mode", choices=("auto", "poll") + DIGEST_MODES, default="auto")
     f.add_argument("--run")
     f.add_argument("--now")
-    for name in ("plan", "check", "route"):
+    for name in ("plan", "check", "route", "reopen"):
         sub.add_parser(name).add_argument("--run", required=True)
-    c = sub.add_parser("card")
-    c.add_argument("--deliver", choices=("linear", "file"), default="file")
+    sub.add_parser("tasks", help="hiring queue -> HubSpot tasks")
+    sub.add_parser("reactions", help="read reactions on recent digest messages")
+    c = sub.add_parser("digest", help="send this slot's Slack digest if it has not gone out")
+    c.add_argument("--slot", choices=DIGEST_MODES, help="force a slot (default: the latest slot at or before now)")
     c.add_argument("--now")
-    c.add_argument("--force", action="store_true")
-    sub.add_parser("cc-ops").add_argument("--date", required=True)
-    e = sub.add_parser("engage")
-    e.add_argument("--date", required=True)
-    e.add_argument("--answers", required=True)
+    c.add_argument("--force", action="store_true", help="send even if this slot already went out")
     sub.add_parser("prune").add_argument("--dry-run", action="store_true")
     s = sub.add_parser("sender")
     s.add_argument("--restore")
@@ -1792,8 +2575,8 @@ def main(argv=None) -> int:
         c = context_for(local(now_utc()).date(), refresh=a.refresh)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in c.items()}, indent=1))
         return 0
-    fn = {"fetch": cmd_fetch, "plan": cmd_plan, "check": cmd_check, "route": cmd_route, "card": cmd_card,
-          "cc-ops": cmd_cc_ops, "engage": cmd_engage, "prune": cmd_prune, "sender": cmd_sender, "audit": cmd_audit,
+    fn = {"fetch": cmd_fetch, "plan": cmd_plan, "check": cmd_check, "route": cmd_route, "reopen": cmd_reopen, "tasks": cmd_tasks,
+          "reactions": cmd_reactions, "digest": cmd_digest, "prune": cmd_prune, "sender": cmd_sender, "audit": cmd_audit,
           "spot-check": cmd_spot_check, "revisit": cmd_revisit, "heartbeat": cmd_heartbeat}.get(a.cmd)
     if not fn:
         p.print_help()
