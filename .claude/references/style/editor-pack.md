@@ -238,3 +238,134 @@ Cite rule IDs from this pack only. Precedence (top wins):
 - Every paragraph opening the same way; uniform paragraph lengths; checklist posts that satisfy every rule and all come out the same shape.
 - Generic hype: "brilliant talk", "incredible work" with no specific fact attached.
 - Explaining down to a reader who already knows the term (variants A and B).
+
+## Exemplars (Alex-approved posts; match this voice, never copy their facts)
+1. Ramp + MeritFirst, "Proof of work beat proxies, three times" (post-event night synthesis, published 21 Oct 2026, Alex's reworked variant B; https://lnkd.in/p/e4MhN69c). Leans GTM.
+   Why it works: one thesis carries three talks, each with a quote as its receipt, then Alex turns it into his own hiring test and ends on a question his readers can answer. The first comment is the PLAT-03 shape: four links, each with the reason to click.
+
+   > Three speakers, three seats, one hiring thesis: stop paying for proxies.
+   >
+   > That was the through-line at GTM Intelligence: AI Night in NYC, co-hosted by Ramp and MeritFirst: a talk on hiring, a talk on building, and a fireside with Ramp's SVP of Sales.
+   >
+   > 🎇  The hiring talk. Zack Ganieany, co-founder and CEO of MeritFirst, argued that AI-tailored applications have pushed teams back onto "historical proxies for capability, like where you went to school or the logos on your resume." The take-home doesn't fix it: "you really lose everything that happens between point A and point B."
+   >
+   > ➡️ MeritFirst puts candidates in a virtual computer with the tools of the job and lets the employer watch the work happen.
+   >
+   > 🎇 The building talk. Jack Molloy, who leads a Mid-Market AE team at Ramp, won the company's first AI hackathon with Mo, a live call copilot, over a similar build that Ramp co-founder Gene Lee posted the night before.
+   >
+   > ➡️ His reason: "I'm closer to the problem than Gene is."
+   >
+   > 🎇 The fireside. Max Freeman told the room Ramp's SDR team is "the talent vortex for Ramp," by design, and largely new grads. His best-performing AE ever, by his count, was a startup controller and former college club promoter Max recruited after selling to him. And for a team's first hires, he'd value learning pace and obsession at "a much higher premium than I have five years of quota carrying or SaaS experience."
+   >
+   > ➡️ It doesn't mean experience is worthless. It means experience has to show up as work, not tenure. If I were hiring a senior seller under Zack's and Max's rules, I'd test three things:
+   >
+   > 1. Learning rate on a new buyer. Hand them a product and a persona they've never sold to, and watch how they ramp in a week.
+   >
+   > 2. Builder instinct. Ask what they've built to make themselves faster. Jack's bar is a good one: does it solve a real problem, or is it just cool?
+   >
+   > 3. Max's question, aimed at experience: what's not on your résumé? For a veteran, the answer should be something they did recently, not something they did in 2019.
+   >
+   > If you hire experienced sellers: what's the work sample you'd ask for?
+   >
+   > #SalesHiring #SalesLeadership #GTM
+   >
+   > FIRST COMMENT (as posted):
+   >
+   > Go deeper:
+   >
+   > 1. 8VC, "From Credentials to Credibility: Introducing MeritFirst," the pedigree-vs-proficiency thesis: https://8vc.com/resources/from-credentials-to-credibility-introducing-meritfirst
+   > 2. MeritFirst, the work-sample assessments Zack described: https://meritfirst.us
+   > 3. Wayfinder Notes on how Ramp got ~800 people building, the culture behind Jack's hackathon: https://jctkerr.substack.com/p/how-ramp-got-800-people-building
+   > 4. TNW on Ramp's $60B round and $2B+ annualized revenue, the growth Max says keeps the ladder open: https://thenextweb.com/news/ramp-60bn-valuation-2bn-revenue-uk-europe
+2. Agents in Production: Durable State, "Two Stacks, One Rulebook" (post-event, published 13 Oct 2026, variant A as Alex edited it; https://lnkd.in/p/gwnZvaWm). Leans technical.
+   Why it works: a turf war expected, a convergence found. Three failure modes and three shared rules, each sourced to a speaker's slide or line, plus the speaker's own hedge kept intact, ending on a question for people running agents in production.
+
+   > Two vendors from opposite ends of the agent stack walked on stage Monday night and, without comparing notes, wrote the same rulebook.
+   >
+   > In short it's a storage and an architecture problem.
+   >
+   > The room: Agents in Production: Durable State, SurrealDB and Antimetal's AI Engineer week meetup, and thanks to Amazon Web Services (AWS) and Bond AI for co-hosting.
+   >
+   > → Tobie Morgan Hitchcock (CEO, SurrealDB) on shared agent memory
+   >
+   > → Shreyas Iyer (CTO, Antimetal) on a "world model" of production software.
+   >
+   > I went in with two questions: who owns an agent's state, the runtime, the workflow engine or the database? And based on that ownership what does it look like? I expected a turf war. I got a convergence.
+   >
+   > Tobie opened with a client story: "First six weeks were amazing, and then it just stopped working." Not a crash. Confidently wrong answers. His diagnosis: "Most multi-agent bugs are storage bugs. They're not a problem with the prompt. They're not a problem with the harness."
+   >
+   > His deck named three failure modes you probably already have if you run more than two agents:
+   >
+   > → Divergence: two agents, two answers, both citing real evidence, and nothing says which is current.
+   >
+   > → Handoff amnesia: the supervisor summarizes to delegate, and whatever missed the summary is gone.
+   >
+   > → No provenance: a fact nobody can trace back to a conversation.
+   >
+   > Shreyas came at it from production ops. Agents, he said, are "exactly like the guy in Memento": they wake up with no memory and rebuild the world from Polaroids and tattoos. Antimetal's world model is the Polaroids, in four layers: what exists, what changed, what causes what, and what it means to the business.
+   >
+   > Different products, same three rules:
+   >
+   > 1. State lives outside the agent. Tobie: shared memory "needs to be something that's external, that's infrastructure." Shreyas: agents read a pre-computed model of the system and write back what they learn.
+   > 2. Supersede, never delete. A fact that stops being current stays answerable. A service that vanishes from telemetry isn't deleted, it's tracked with a confidence.
+   > 3. Provenance travels with the fact. From Tobie's slide: "An agent that cannot cite itself cannot be audited."
+   >
+   > The number I wrote down: Tobie noted 3,000 to 5,000 tokens might be an optimized context especially with smaller and open models. Frontier windows hold a million. The fix isn't a bigger window, it's better picking.
+   >
+   > The most candid line came from the "autonomous production" vendor. Shreyas: "I don't think any of this stuff is yet at the confidence level for most companies to be doing things automatically." Not end to end, not yet.
+   >
+   > My read: agent state just got its first shared spec, and it came from two companies that sell different things. If you run more than two agents in production, tell me which failure mode bit you first.
+   >
+   > #AIAgents #AgenticAI #AgentMemory #AIInfrastructure
+3. Clay in NYC, "The Judge, Not the Filter" (post-event, published 1 Oct 2026, variant A; the live post merged the closing two lines into one paragraph and added an emoji before Eric's name). Leans GTM.
+   Why it works: it opens on two absurd slides, shows receipts with a baseline (standard filter → his process), then translates the method into what a CRO should do. Analysis from the seller's seat, not a recap.
+
+   > A New Jersey school district is listed on LinkedIn under Retail Luxury Goods & Jewelry. An FDIC-insured bank is filed under Construction.
+   >
+   > Those were two of the slides at Clay in NYC last night, a Clay Club NY evening at Clay's office hosted by Andreas Wernicke and Clay's community team (Munnawar Hashim, Siya Verma, Shriya Nevatia). Eric Nowoslawski (Growth Engine X) dry-ran his Sculpt talk on building the perfect company list, then took 30 minutes of questions.
+   >
+   > His opening claim: bad lists aren't the data provider's fault. Industry labels are self-reported, often by whoever set up the company page, so filters fail in both directions at once. They miss real fits (the jewelry-store school district) and they pull in junk. A plain Banking + United States filter returned 16,895 companies; about 10,500 of them weren't banks.
+   >
+   > His fix inverts the usual order. Use your customers only to learn which labels they actually use. Pull every one of those industries and keywords, wide on purpose. Then judge every single row with one yes/no question on a cheap decision model, i.e. Jev. His published runs put 900,000+ judgments at about $12.
+   >
+   > The receipts, scored against public registries (standard LinkedIn filters → his process):
+   >
+   > → SEC-registered advisers: 31% → 92%
+   >
+   > → New Jersey school districts: 54% → 80%
+   >
+   > → FDIC banks: 79% → 88%
+   >
+   > From the seller's seat, here's what I'd take to a CRO:
+   >
+   > → Coverage is a measurable number now, and it belongs on the planning deck next to TAM. Wherever a registry exists (banks, advisers, schools, licensed trades), you can know it instead of guessing.
+   >
+   > → The cost of judging moved from headcount to rounding error. The scarce input is the ICP question itself. Who writes it, who signs off on the edge cases, and how often it gets revisited is a GTM leadership decision, not an ops ticket.
+   >
+   > → Over-pulling stops being waste. Pulling five times the list and judging every row costs less than the rep hours spent on accounts that were never a fit.
+   >
+   > One more market signal from the Q&A: even Clay's heaviest power user drifted toward building outside Clay this year, and Clay Audiences is what pulled that work back. Tool loyalty is now earned feature by feature, which is exactly how buyers should want it.
+   >
+   > The finding got cheap. The judging is the job now.
+   >
+   > If you own a TAM: run it against a registry before you trust the filter, and tell me what coverage you got.
+   >
+   > #GTMEngineering #Clay #RevOps
+4. Daytona AI Builders, "Owning the Stack" (synthesis, published 10 Sep 2026; Alex picked it although it predates the 28 Sep cutoff). Leans technical.
+   Why it works: one frame (own the model, the environment, the harness, the factory) organizes four talks, and each technical term is explained in a clause for the general reader. Match the structure, not the punctuation: its em-dash asides predate VOX-13.
+
+   > If you're looking for where the frontier is and where its moving on to across the agentic stack then there was no better place to be than last night's Daytona AI Builders NYC event. Four talks really stood out, each circled the same idea, but from different altitudes: the teams building serious AI aren't renting their stack anymore — they're learning to own it, layer by layer.
+   >
+   > And thanks to Daytona for consistently running one of the best builder rooms in NYC — worth a follow on Luma if you want to stay plugged into the community.
+   >
+   > Own the model. Daniel Graviet (Daytona) took a 0.5B-parameter model — small enough to run on a laptop — and taught it a coding task live, on stage, using GRPO (Group Relative Policy Optimization): let the model try a problem several ways, score the attempts, and push it toward the better ones — no giant labeled dataset, no separate reward model. The score went 38 → 77 in the span of a demo. What used to take a research team and weeks now takes a sandbox and minutes — so you can own a small, cheap model tuned to your exact task instead of renting a general one.
+   >
+   > Own the environment. Ritiz Tambi (Veris AI) made the case for giving your agent a world, not a mock. A "mock" is a canned, stateless fake response — it tells you nothing about how an agent behaves across a real, multi-step job. Veris builds a high-fidelity simulation of production — every API, every database, even the humans — so an agent can rehearse, fail safely, and be trained against realistic conditions before it ever touches a real system. You couldn't safely practice an action-taking agent before; now you can, reproducibly, at scale.
+   >
+   > Own the harness. Edward Irby (You.com) showed agents that improve by reading their own "behavioral exhaust" — the trace of every decision and tool call the agent emits. Built on behavioral programming — a paradigm from David Harel's group — his harness flips the usual setup so the model is a tool, not the loop driver: it inspects what the model proposes before it acts, and reads its own runs to fix itself. Most agent loops are opaque scaffolding you hope works; this one you can inspect and let improve itself.
+   >
+   > Own the factory. Daria Shifrina (Obvious) showed what happens when you compose all of it into one system: a software factory. Connect your repos and an orchestrator plans the work as a DAG of tasks, fans it out to specialized sub-agents — each building and QA-ing in its own isolated sandbox — and hands you back a finished PR (one ran to ~17,000 lines) already reviewed by QA, security, and adversarial agents. Your job shrinks to reviewing the final PR — you own the assembly line, not just rent a dev shop.
+   >
+   > Model, environment, harness, factory — four layers, one move: stop renting the intelligence, own it.
+   >
+   > Deep dives on each coming this week. Worth a follow of all four — Daniel Graviet, Ritiz Tambi, Edward Irby, Daria Shifrina.
