@@ -519,7 +519,7 @@ def fetch_context(today: dt.date) -> dict:
     try:
         from event_slug import event_slug
         cards = {}
-        for f in os.listdir(wdir):
+        for f in (os.listdir(wdir) if os.path.isdir(wdir) else []):  # no watch cards yet = 0, not a failure
             if f.endswith(".watch.json"):
                 c = load(os.path.join(wdir, f), {}) or {}
                 cards[f[: -len(".watch.json")]] = c
