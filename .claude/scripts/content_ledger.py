@@ -12,11 +12,13 @@ Spec: .claude/references/three-model-content-loop.md §2 and §4. Prompt instruc
                           [--edits EDITS.json] [--out REPORT.json]
         Exit 0 pass, 4 fail. Prints a JSON report: violations per variant, and with --edits, each edit applied alone
         to its draft and checked on its own (the per-edit report).
-  content_ledger.py comment [--text COMMENT.txt] --scheduled yes|no [--verified-callback TEXT ...]
+  content_ledger.py comment [--text COMMENT.txt] --scheduled yes|no [--verified-link URL ...] [--hub URL]
+                            [--verified-callback TEXT ...]
         The first-comment handoff check (PLAT-03, FMT-18). Exit 4 when a scheduled post has a comment, the comment is
-        over 1,250 characters, it is not exactly one Hub link, or any sentence besides the link line is not a
-        callback passed as --verified-callback (confirmed against a published post). No verified callback: the
-        comment is the Hub link alone.
+        over 1,250 characters, it does not carry 3 to 5 Learn-More links each passed as --verified-link and each with
+        a few words on why it is worth the click, or any other sentence is not a short header ("Go deeper:") or a
+        callback passed as --verified-callback (confirmed against a published post). --hub adds the Hub link when
+        the Hub page exists.
   content_ledger.py --selftest
 
 Post file (DRAFTS and FINALS): {"variants": {"A": "...", "B": "...", "C": "..."},
@@ -478,27 +480,57 @@ def check_edits(drafts: dict, edits: list[dict], ledger: dict, channel: str = "l
 URL_RE = re.compile(r"https?://\S+")
 
 
-def comment_check(text: str, scheduled: bool, verified: list[str] = ()) -> list[str]:
+LEARN_MIN, LEARN_MAX = 3, 5
+WHY_MIN_WORDS = 3
+
+
+def _url(u: str) -> str:
+    return u.rstrip(".,;:)]>\"'")
+
+
+def comment_check(text: str, scheduled: bool, verified: list[str] = (), links: list[str] = (),
+                  hub: str | None = None) -> list[str]:
     """Problems with a first comment, [] when it may ship. Scheduled posts ship with no comment. Otherwise the comment
-    is one Hub link (its line may carry a short lead-in) plus, only when Claude confirmed the prior post exists, a
-    callback passed in `verified`; every other sentence fails. At most 1,250 characters."""
+    carries three to five Learn-More links, each passed in `links` (Claude opened it and it says what the line
+    claims) and each on a line that says in a few words why it is worth the click; plus `hub`, the Hub link, when the
+    Hub page exists; plus, only when Claude confirmed the prior post exists, a callback passed in `verified`. A short
+    header line ending in a colon ("Go deeper:") is allowed; every other sentence fails. At most 1,250 characters
+    (PLAT-03, D6 4 Dec 2026)."""
     text = (text or "").strip()
     if scheduled:
         return ["a scheduled post ships with no comment (PLAT-03): LinkedIn can't schedule one"] if text else []
     errs = []
     if len(text) > COMMENT_CAP:
         errs.append(f"the comment is {len(text)} characters; cap {COMMENT_CAP} (PLAT-03)")
-    urls = URL_RE.findall(text)
-    if len(urls) != 1:
-        errs.append(f"the comment carries {len(urls)} links; it is exactly one, the Hub link (sources stay in the "
-                    "Notion draft, PLAT-03)")
+    ok_links = {_url(u) for u in links if u.strip()}
+    hub = _url(hub) if hub else None
+    found = [_url(u) for u in URL_RE.findall(text)]
+    learn = [u for u in found if u != hub]
+    if not LEARN_MIN <= len(learn) <= LEARN_MAX:
+        errs.append(f"the comment carries {len(learn)} Learn-More links; it needs {LEARN_MIN} to {LEARN_MAX} "
+                    "verified resources (PLAT-03)")
+    if len(learn) != len(set(learn)):
+        errs.append("a Learn-More link appears twice (PLAT-03)")
+    if hub and found.count(hub) > 1:
+        errs.append("the Hub link appears more than once (PLAT-03)")
+    for u in learn:
+        if u not in ok_links:
+            errs.append(f"{u[:80]} is not a verified link: pass it as --verified-link only after opening it "
+                        "(PLAT-03)")
     ok_cb = [norm(v) for v in verified if v.strip()]
-    for s in sentences(text):
-        if URL_RE.search(s):
+    for line in (l.strip() for l in text.splitlines()):
+        if not line:
             continue
-        if not any(norm(s) in v for v in ok_cb):
-            errs.append(f"'{s[:80]}' is not a verified callback: with no confirmed prior post the comment is the Hub "
-                        "link alone (FMT-18: no match, no callback)")
+        if URL_RE.search(line):
+            why = URL_RE.sub("", line).strip(" -*\u2022:\u2013")
+            if _url(URL_RE.search(line).group(0)) != hub and len(why.split()) < WHY_MIN_WORDS:
+                errs.append(f"'{line[:80]}' is a bare link: say in a few words why it is worth the click (PLAT-03)")
+            continue
+        if line.endswith(":") and len(line) <= 40:
+            continue
+        for s in sentences(line):
+            if not any(norm(s) in v for v in ok_cb):
+                errs.append(f"'{s[:80]}' is not a verified callback or a link line (FMT-18: no match, no callback)")
     return errs
 
 
@@ -756,24 +788,39 @@ def round2_selftest() -> bool:
     case("X4: linkedin keeps the 3,000 cap (a 281-char post passes)",
          lambda: cli("check", *files({**xs, "A": "s" * 281}, {**xs, "A": "s" * 281}, empty)) == 0)
     # X7: the first comment
-    def comment(text, scheduled, *verified):
+    def comment(text, scheduled, *extra):
         pth = os.path.join(td, f"c{len(os.listdir(td))}.txt")
         open(pth, "w").write(text)
-        args = ["comment", "--text", pth, "--scheduled", scheduled]
-        for v in verified:
-            args += ["--verified-callback", v]
-        return cli(*args)
-    hub = "Full write-up and resources: https://hub.example/room-12"
+        return cli("comment", "--text", pth, "--scheduled", scheduled, *extra)
+    hub_url = "https://hub.example/room-12"
+    hub = "Full write-up: " + hub_url
+    L = ["https://arxiv.org/abs/2601.00001", "https://acme.example/blog/launch", "https://speaker.example/essay",
+         "https://pub.example/report", "https://more.example/six"]
+    lm = "\n".join(f"- The paper behind the eval numbers, part {i}: {u}" for i, u in enumerate(L[:3], 1))
     cb = "First surfaced at Room #9; four rooms later, the budget question held."
-    case("X7: a scheduled post with a comment exits 4", lambda: comment(hub, "yes") == 4)
+
+    def ok3(*extra):
+        return [*extra, *sum((["--verified-link", u] for u in L), [])]
+    case("X7: a scheduled post with a comment exits 4", lambda: comment(lm, "yes") == 4)
     case("X7: a scheduled post with no comment passes", lambda: comment("", "yes") == 0)
-    case("X7: a manual post with the Hub link alone passes (no callback)", lambda: comment(hub, "no") == 0)
-    case("X7: a manual post with an unverified callback exits 4", lambda: comment(hub + "\n" + cb, "no") == 4)
-    case("X7: a manual post with a verified callback passes", lambda: comment(hub + "\n" + cb, "no", cb) == 0)
-    case("X7: a comment over 1,250 characters exits 4", lambda: comment(hub + "\n" + cb * 20, "no", cb * 20) == 4)
-    case("X7: a sources link beside the Hub link exits 4",
-         lambda: comment(hub + "\nSource: https://example.com/report", "no") == 4)
-    case("X7: a manual post with no comment exits 4 (the Hub link is the comment)", lambda: comment("", "no") == 4)
+    case("X7: three verified Learn-More links with a why each pass (no Hub page yet)",
+         lambda: comment("Go deeper:\n" + lm, "no", *ok3()) == 0)
+    case("X7: Learn-More plus the Hub link plus a verified callback pass",
+         lambda: comment(lm + "\n" + hub + "\n" + cb, "no", *ok3("--hub", hub_url, "--verified-callback", cb)) == 0)
+    case("X7: the Hub link alone exits 4 (the comment carries the Learn-More set)",
+         lambda: comment(hub, "no", "--hub", hub_url) == 4)
+    case("X7: two Learn-More links exit 4", lambda: comment("\n".join(lm.splitlines()[:2]), "no", *ok3()) == 4)
+    case("X7: six Learn-More links exit 4",
+         lambda: comment(lm + "\n" + "\n".join(f"- Also worth reading here: {u}" for u in L[3:] + ["https://x.example/7"]),
+                         "no", *ok3("--verified-link", "https://x.example/7")) == 4)
+    case("X7: an unverified link exits 4", lambda: comment(lm, "no", "--verified-link", L[0], "--verified-link", L[1]) == 4)
+    case("X7: a bare link with no why exits 4",
+         lambda: comment(lm + "\n" + L[3], "no", *ok3()) == 4)
+    case("X7: an unverified callback exits 4", lambda: comment(lm + "\n" + cb, "no", *ok3()) == 4)
+    case("X7: a comment over 1,250 characters exits 4",
+         lambda: comment(lm + "\n" + cb * 20, "no", *ok3("--verified-callback", cb * 20)) == 4)
+    case("X7: a manual post with no comment exits 4 (the Learn-More set is the comment)",
+         lambda: comment("", "no") == 4)
     return ok
 
 
@@ -793,10 +840,13 @@ def main(argv) -> int:
     m.add_argument("--scheduled", required=True, choices=("yes", "no"))
     m.add_argument("--verified-callback", action="append", default=[],
                    help="a callback sentence confirmed against a published post (repeatable)")
+    m.add_argument("--verified-link", action="append", default=[],
+                   help="a Learn-More URL Claude opened and confirmed (repeatable; 3 to 5 in the comment)")
+    m.add_argument("--hub", help="the Hub long-read URL, when the Hub page exists")
     a = ap.parse_args(argv)
     if a.cmd == "comment":
         text = open(a.text, encoding="utf-8").read() if a.text else ""
-        errs = comment_check(text, a.scheduled == "yes", a.verified_callback)
+        errs = comment_check(text, a.scheduled == "yes", a.verified_callback, a.verified_link, a.hub)
         print(json.dumps({"ok": not errs, "chars": len(text.strip()), "scheduled": a.scheduled == "yes",
                           "problems": errs}, ensure_ascii=False, indent=1))
         return 4 if errs else 0

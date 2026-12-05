@@ -49,7 +49,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ d350b7773b9d)
+## Rule reference (generated from `style/registry.yaml` @ de36c45f6622)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -138,11 +138,11 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Pass: Cutting the trailing sources block first.
   Fail: Cutting the receipt to save 80 characters while the preamble stays.
   Scope: linkedin · advise · enforced by editor · source: Character budget rule, 10 Jun 2026
-- **PLAT-03** (tier 2, edit): One first comment only, at most 1,250 characters: the Hub link plus a verified callback to a prior post; sources stay in the Notion draft and never go in the post body.
-  Exception: Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post. A callback is text only (no second link); the Published URL only confirms the prior post exists.
-  Pass: Full write-up and resources: <Hub link>. First surfaced at Room #9; here's what changed.
-  Fail: A second "Sources" comment, or a sources block at the end of the post.
-  Scope: linkedin, comment · block · enforced by script · source: Alex, one-comment ruling; 2 Dec 2026 (Hub holds the Learn-More set)
+- **PLAT-03** (tier 2, edit): One first comment only, at most 1,250 characters, that shares value beyond the post: three to five verified Learn-More resources (the paper, the company announcement, the speaker's own writing, a strong publication), each a link with a few words on why it is worth the click; plus the Hub link once the Hub page exists, and a verified callback to a prior post when one fits. The full source list stays in the Notion draft; sources never go in the post body.
+  Exception: Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post. No Hub page yet: the comment is the Learn-More set without it. A callback is text only (no extra link); the Published URL only confirms the prior post exists.
+  Pass: Go deeper: the eval paper behind the 40% figure <link>; Acme's launch post with the pricing table <link>; the speaker's essay on agent memory <link>. Full write-up: <Hub link>.
+  Fail: A second "Sources" comment; a bare list of links with no reason to click; a comment that is only the Hub link; a sources block at the end of the post.
+  Scope: linkedin, comment · block · enforced by script · source: Alex, one-comment ruling 2 Dec 2026; 4 Dec 2026 (D6: researched references go back in the comment to share value)
 - **PLAT-04** (tier 2, edit): On X, each post is at most 280 characters, the thread hook under 200, at most one link (in the last post) and at most one hashtag per post.
   Pass: Post 1 stands alone in 180 characters; the Hub link is in post 6.
   Fail: The Hub link in post 1.
@@ -209,10 +209,10 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Pass: January: evals were a research topic. June: the first eval budgets. Today: ...
   Fail: A Past and Present pre-event post about only tonight's speaker.
   Scope: past-present · block · enforced by editor · source: Alex, 6 Oct 2026
-- **FMT-13** (tier 4, edit): The Hub long read is the web-native, media-rich long version of each event post, amended after the event; it holds the full Learn-More set of three to five verified resources and is the target of the first comment's link.
-  Pass: The Hub page carries the paper, the company announcement and the speaker's talk.
-  Fail: Five links crammed into the LinkedIn comment.
-  Scope: hub · advise · enforced by editor · source: Alex, 15 Oct 2026; 2 Dec 2026
+- **FMT-13** (tier 4, edit): The Hub long read is the web-native, media-rich long version of each event post, amended after the event; it can carry a longer reading list than the comment's Learn-More set, and the first comment links to it once it exists.
+  Pass: The Hub page carries the paper, the company announcement, the speaker's talk and the longer reading list.
+  Fail: A Hub page that only repeats the LinkedIn post.
+  Scope: hub · advise · enforced by editor · source: Alex, 15 Oct 2026; 2 Dec 2026; 4 Dec 2026 (D6)
 - **FMT-14** (tier 4, edit): X posts are native cuts of the approved angle, never chopped LinkedIn copy: one idea per post, post 1 stands alone, and post-event is one thread plus one single post linking the LinkedIn recap or the Hub.
   Pass: A 5-post thread that advances one beat per post.
   Fail: The LinkedIn post split at its paragraph breaks, or a "quote-post of the LinkedIn recap" (X can only quote X posts).
