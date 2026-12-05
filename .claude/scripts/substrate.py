@@ -71,6 +71,15 @@ Verbs (W1 four + the S1b-lite `merge`; record-usage / record-outcome stay out of
   approve-claims  --ids-file ids.txt [--include-prose] [--dry-run]
                   (YED-455) approve ONLY the listed ids that are candidate; never do_not_publish, never email_signal,
                   never prose unless --include-prose. No manifest; prints the batch's reviewed_at stamp.
+  register-content-doc --source-type linkedin_post|carousel|connection_note --title T --notion-page-id P
+                  --doc-date YYYY-MM-DD --produced-by pre-event-content [--event-id UUID|NOTION_ID] [--external-ref R]
+                  [--dry-run]   (YED-577) one documents row per shipped Content Drafts page, idempotent on
+                  (notion_page_id, source_type); prints the document id. visibility private, no body stored.
+  log-cited       --document UUID --ids c:<8>… | --ids-file F [--consumer content|published] [--dry-run]
+                  (YED-577) claim_usage for ONLY the claims a post cited. Prefixes resolve to full ids; a missing,
+                  ambiguous or malformed one refuses the run (exit 2, nothing written). email_signal rows are
+                  skipped and reported. --ids-file takes every c: token in any file (ledger.json, notes). Idempotent;
+                  `published` upgrades an existing 'content' pair (claim_usage is unique on claim + document).
   reconcile       --report | --queue [PATH] [--root DIR] [--baseline PRIOR.json]
                   (YED-384, plan B1) READ-ONLY completeness ledger: joins Event Content/ folders, event-transcripts/,
                   .claude/.state/{research,briefs,post-event}/ and prod (GETs only) by date + title; one row per event
@@ -2662,6 +2671,190 @@ def stage_v2(g: "Graph", judged: dict, manifest: dict, *, brief_md: str | None =
 
 
 # ---------------------------------------------------------------------------------------------
+# YED-577 — shipped content drafts as `documents` rows, and claim_usage for ONLY the claims a post cited.
+# register-content-doc: one row per shipped Notion draft page (a day post, a carousel or a connection note with its own
+# page), keyed on (notion_page_id, source_type), so a re-run returns the same id. No body is stored (the copy lives in
+# Notion), so sha256 is a digest of that key. visibility 'private', like every content-adjacent row today (0009 default;
+# no reader filters on public_ok yet, ADR-15 d11). log-cited: the `c:` ids a post actually cited -> claim_usage against
+# that document, through retrieve.log_usage (the one usage write loop, spine_client guarded). A prefix that is missing,
+# ambiguous or malformed refuses the whole run (nothing written). email_signal rows are reported and skipped.
+# claim_usage is unique on (claim_id, document_id), so `--consumer published` UPGRADES a pair already logged as
+# 'content' (a PATCH) instead of inserting a second row; a 'content' run never downgrades a 'published' pair.
+# ---------------------------------------------------------------------------------------------
+CONTENT_DOC_TYPES = ("linkedin_post", "carousel", "connection_note")   # all in documents_source_type_check (0022)
+CITED_CONSUMERS = ("content", "published")                           # in claim_usage_consumer_check (0022)
+CITED_EXIT_REFUSED = 2
+CITED_PREFIX_RE = re.compile(r"^[0-9a-f]{8}$")
+CITED_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])c:([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                            r"[0-9a-fA-F]{12})?)(?![0-9A-Za-z-])")
+DOC_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def content_doc_sha(source_type: str, notion_page_id: str) -> str:
+    """documents.sha256 for a body-less content row: the digest of its idempotency key (undashed page id)."""
+    return sha(f"content:{source_type}:notion:{pid_variants(notion_page_id)[0]}")
+
+
+def register_content_doc(g: "Graph", *, source_type: str, title: str, notion_page_id: str, doc_date: str,
+                         produced_by: str, event_ref: str | None = None, external_ref: str | None = None) -> str:
+    """One `documents` row per shipped content page; returns its id (the existing one on a re-run). event_ref is an
+    event uuid or the Event's Notion page id; a Notion id with no event row yet (pre-event research makes none,
+    ADR-10 D9) goes to metadata.notion_event_id instead of guessing."""
+    if source_type not in CONTENT_DOC_TYPES:
+        raise SystemExit(f"register-content-doc: --source-type must be one of {', '.join(CONTENT_DOC_TYPES)}")
+    pids = pid_variants(notion_page_id)
+    if len(pids) != 2:                            # pid_variants echoes a non-32-hex input back as one element
+        raise SystemExit("register-content-doc: --notion-page-id is not a Notion page id")
+    if not (title or "").strip():
+        raise SystemExit("register-content-doc: --title is required")
+    if not DOC_DATE_RE.match(doc_date or ""):
+        raise SystemExit("register-content-doc: --doc-date must be YYYY-MM-DD")
+    cur = g.get(f"/documents?notion_page_id=in.({','.join(pids)})&source_type=eq.{source_type}"
+                f"&is_current=is.true&select=id&limit=1")
+    if cur:
+        g.stats.bump("documents", "matched")
+        return cur[0]["id"]
+    event_id, md = None, {}
+    if event_ref:
+        # A dashed Notion page id is uuid-shaped too: an event uuid first, then the Event's Notion page id.
+        if UUID_RE.match(event_ref) and g.get(f"/event?id=eq.{event_ref}&select=id&limit=1"):
+            event_id = event_ref
+        elif len(pid_variants(event_ref)) == 2:
+            row = g.by_pid("event", event_ref, select="id,metadata")
+            if row:
+                event_id = row["id"]
+            else:
+                md["notion_event_id"] = pid_variants(event_ref)[0]
+        else:
+            raise SystemExit("register-content-doc: --event-id must be an event uuid or a Notion page id")
+    if external_ref:
+        clash = g.get(f"/documents?external_ref=eq.{q(external_ref)}&is_current=is.true&select=id,source_type&limit=1")
+        if clash:   # documents_external_ref_current_uq (0009): one current row per ref
+            raise SystemExit(f"register-content-doc: --external-ref {external_ref} is already current on document "
+                             f"{clash[0]['id']} ({clash[0]['source_type']}); omit it or pass this page's own ref")
+    row = {k: v for k, v in {
+        "title": title.strip(), "source_type": source_type, "sha256": content_doc_sha(source_type, notion_page_id),
+        "external_ref": external_ref, "doc_date": doc_date, "event_id": event_id, "produced_by": produced_by,
+        "visibility": "private", "is_current": True, "notion_page_id": pids[-1], "metadata": md,
+    }.items() if v not in (None, "", {})}
+    g.stats.bump("documents", "created")
+    return g.post("documents", row)[0]["id"]
+
+
+def cited_tokens(text: str) -> list[str]:
+    """Every `c:<8 hex>` / `c:<uuid>` token in a file (ledger.json, working notes), plus lines that are a bare id.
+    Lowercased, de-duplicated, order kept. Bare 8-hex words inside prose are NOT taken (they could be any hash)."""
+    out = [m.lower() for m in CITED_TOKEN_RE.findall(text)]
+    for line in text.splitlines():
+        s = line.strip().removeprefix("c:").lower()
+        if CITED_PREFIX_RE.match(s) or UUID_RE.match(s):
+            out.append(s)
+    return list(dict.fromkeys(out))
+
+
+def resolve_cited(g: "Graph", tokens: list[str]) -> tuple[dict[str, dict], list[str]]:
+    """token -> its one claim row (id, provenance_tier), or an error line per token that is malformed, matches no
+    claim, or matches more than one. An 8-char prefix is a uuid range read (uuid has no LIKE in PostgREST)."""
+    found, errors = {}, []
+    for raw in tokens:
+        t = raw.strip().removeprefix("c:").lower()
+        if UUID_RE.match(t):
+            rows = g.get(f"/claim?id=eq.{t}&select=id,provenance_tier&limit=2")
+        elif CITED_PREFIX_RE.match(t):
+            rows = g.get(f"/claim?id=gte.{t}-0000-0000-0000-000000000000&id=lte.{t}-ffff-ffff-ffff-ffffffffffff"
+                         f"&select=id,provenance_tier&limit=2")
+        else:
+            errors.append(f"c:{raw}: malformed (want 8 hex characters or a full claim uuid)")
+            continue
+        if not rows:
+            errors.append(f"c:{t}: no claim has this id")
+        elif len(rows) > 1:
+            errors.append(f"c:{t}: ambiguous ({', '.join(r['id'] for r in rows)}…); pass the full uuid")
+        else:
+            found[t] = rows[0]
+    return found, errors
+
+
+def log_cited(g: "Graph", document_id: str, tokens: list[str], consumer: str) -> tuple[int, str]:
+    """claim_usage for the cited ids only -> (exit code, one `usage: …` line). Exit 2 = refused, nothing written."""
+    import spine_client
+    from retrieve import log_usage                  # lazy: retrieve imports this module
+    if consumer not in CITED_CONSUMERS:
+        return CITED_EXIT_REFUSED, f"usage: REFUSED (--consumer must be one of {', '.join(CITED_CONSUMERS)})"
+    if not UUID_RE.match(document_id or ""):
+        return CITED_EXIT_REFUSED, "usage: REFUSED (--document must be a documents uuid)"
+    note = ""
+    if not g.get(f"/documents?id=eq.{document_id}&select=id&limit=1"):
+        if not g.dry:
+            return CITED_EXIT_REFUSED, f"usage: REFUSED (no documents row {document_id}; run register-content-doc first)"
+        note = " · document not found (dry-run continues)"
+    found, errors = resolve_cited(g, list(dict.fromkeys(tokens)))
+    if errors:
+        for e in errors:
+            print(f"  ✗ {e}", file=sys.stderr)
+        return CITED_EXIT_REFUSED, f"usage: REFUSED ({len(errors)} of {len(tokens)} ids did not resolve; nothing written)"
+    rows = list({r["id"]: r for r in found.values()}.values())
+    email = [r["id"] for r in rows if r.get("provenance_tier") == "email_signal"]
+    keep = [r["id"] for r in rows if r["id"] not in email]
+    existing = {r["claim_id"]: r.get("consumer") for r in
+                g.get(f"/claim_usage?document_id=eq.{document_id}&select=claim_id,consumer&limit=2000")}
+    new = [c for c in keep if c not in existing]
+    upgrade = [c for c in keep if consumer == "published" and existing.get(c) == "content"]
+    already = len(keep) - len(new) - len(upgrade)
+    tail = ((f" · {len(upgrade)} content→published" if upgrade else "")
+            + (f" · {already} already logged" if already else "")
+            + (f" · {len(email)} email_signal skipped ({', '.join('c:' + e[:8] for e in email)})" if email else "")
+            + note)
+    if g.dry:
+        return 0, (f"usage: DRY-RUN would log {len(new)} cited claims → doc {document_id} (consumer {consumer})"
+                   + tail + "".join(f"\n  {t} → {r['id']} [{r.get('provenance_tier')}]" for t, r in found.items()))
+    n = 0
+    if new:
+        res = log_usage(new, document_id, consumer, get_fn=g.get,
+                        write_fn=lambda *a, **k: spine_client.write(*a, **k))   # resolved per call (patchable)
+        if res.startswith("logged "):
+            n = int(res.split()[1])
+        elif not res.startswith("not logged ("):  # 'already logged': a concurrent writer landed them; nothing to do
+            return 1, f"usage: NOT LOGGED (claim_usage write {res}; re-run to retry — read-before-write skips what landed)"
+    for i in range(0, len(upgrade), 50):
+        g.patch("claim_usage", f"document_id=eq.{document_id}&consumer=eq.content&claim_id=in.({','.join(upgrade[i:i + 50])})",
+                {"consumer": "published"})
+    g.stats.bump("claim_usage", "created", n)
+    g.stats.bump("claim_usage", "upgraded", len(upgrade))
+    return 0, f"usage: logged {n} cited claims → doc {document_id} (consumer {consumer})" + tail
+
+
+def content_usage_main(a, g: "Graph", ap) -> int:
+    """CLI for register-content-doc and log-cited (kept apart from main's manifest verbs)."""
+    tag = "DRY-RUN " if a.dry_run else ""
+    if a.verb == "register-content-doc":
+        missing = [f for f, v in (("--source-type", a.source_type), ("--title", a.title),
+                                  ("--notion-page-id", a.notion_page_id), ("--doc-date", a.doc_date),
+                                  ("--produced-by", a.produced_by)) if not v]
+        if missing:
+            ap.error(f"register-content-doc needs {', '.join(missing)}")
+        did = register_content_doc(g, source_type=a.source_type, title=a.title, notion_page_id=a.notion_page_id,
+                                   doc_date=a.doc_date, produced_by=a.produced_by, event_ref=a.event_id,
+                                   external_ref=a.external_ref)
+        print(did)
+        made = "would create" if a.dry_run else "created"
+        print(f"{tag}register-content-doc: {'matched' if g.stats.c.get('documents', {}).get('matched') else made}"
+              f" {a.source_type} → {did}", file=sys.stderr)
+        return 0
+    if not a.document or not (a.ids or a.ids_file):
+        ap.error("log-cited needs --document and --ids or --ids-file")
+    tokens = [t.strip().removeprefix("c:").lower() for t in (a.ids or [])]
+    if a.ids_file:
+        tokens += cited_tokens(open(a.ids_file, encoding="utf-8").read())
+    if not tokens:
+        print(f"usage: logged 0 cited claims → doc {a.document} (consumer {a.consumer}) · no c: ids found")
+        return 0
+    rc, line = log_cited(g, a.document, list(dict.fromkeys(tokens)), a.consumer)
+    print(line)
+    return rc
+
+
+# ---------------------------------------------------------------------------------------------
 # YED-149 — roles -> graph (spec: docs/archive/notes/yed-149-spec-2026-09-27.md). Input = Notion Roles DB rows in the
 # SQL-mode shape `notion-query-data-sources` returns (column names verbatim), so role-radar Step 5.5 and the
 # one-time backfill feed the SAME verb. Output = one ordinary ensure-event manifest per role.
@@ -4607,6 +4800,146 @@ def _link_research_selftest(ok) -> None:
     ok("link-research: 0022 not applied -> refused, nothing written", link_research(ng).get("refused") and len(ng.t["event"]) == 1)
 
 
+def _cited_selftest(ok) -> None:
+    """YED-577 register-content-doc + log-cited, offline. spine_client.write is faked onto _FakeGraph's claim_usage
+    table with the unique (claim_id, document_id) pair Postgres enforces (as _usage_selftest does)."""
+    import contextlib, io
+    import spine_client
+    real_write, calls = spine_client.write, []
+    page, evpage = "5c1d3699c2db816a828ec6410801d5de", "5c2d3699c2db816a828ec6410801d5de"
+
+    def fake(fg):
+        def w(table, rows, prefer=None, **kw):
+            calls.append((table, len(rows)))
+            tname, _, qs = table.partition("?")
+            skip = "on_conflict=claim_id,document_id" in qs and "ignore-duplicates" in (prefer or "")
+            for r in rows:
+                guard(tname, r)
+                if any(u["claim_id"] == r["claim_id"] and u["document_id"] == r["document_id"] for u in fg.t[tname]):
+                    if skip:
+                        continue
+                    return 409, {"code": "23505"}
+                fg.t[tname].append({**r, "id": fg.uuid()})
+            return 201, None
+        return w
+
+    def cited(fg, doc, toks, consumer="content"):
+        spine_client.write, err = fake(fg), io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                rc, line = log_cited(fg, doc, toks, consumer)
+        finally:
+            spine_client.write = real_write
+        return rc, line, err.getvalue()
+
+    def reg(fg, **kw):
+        base = dict(source_type="linkedin_post", title="Fixture — Pre-Event Post (Fri, 12-05)", notion_page_id=page,
+                    doc_date="2026-12-05", produced_by="pre-event-content")
+        return register_content_doc(fg, **{**base, **kw})
+
+    def refused(fn) -> bool:
+        try:
+            fn()
+            return False
+        except SystemExit:
+            return True
+
+    fg = _FakeGraph()
+    d1 = reg(fg)
+    row = fg.t["documents"][0] if fg.t["documents"] else {}
+    ok("register-content-doc: one row, linkedin_post, private, current, dashed page id, produced_by, no body",
+       len(fg.t["documents"]) == 1 and row.get("source_type") == "linkedin_post" and row.get("visibility") == "private"
+       and row.get("is_current") is True and row.get("notion_page_id") == pid_variants(page)[1]
+       and row.get("produced_by") == "pre-event-content" and row.get("sha256") == content_doc_sha("linkedin_post", page)
+       and "word_count" not in row and "event_id" not in row and "metadata" not in row)
+    ok("register-content-doc: a re-run (dashed id form) returns the same id, no new row",
+       reg(fg, notion_page_id=pid_variants(page)[1]) == d1 and len(fg.t["documents"]) == 1)
+    d_car = reg(fg, source_type="carousel")
+    ok("register-content-doc: same page, another source_type -> its own row", d_car != d1 and len(fg.t["documents"]) == 2)
+    n = len(fg.t["documents"])
+    dry = reg(_dry_fake(fg), notion_page_id="5c3d3699c2db816a828ec6410801d5de")
+    ok("register-content-doc --dry-run: nothing written, a dry id back", str(dry).startswith("dry:") and len(fg.t["documents"]) == n)
+    ok("register-content-doc --dry-run on an existing page returns the real id", reg(_dry_fake(fg)) == d1)
+    ok("register-content-doc: refuses a bad source_type, page id, date or empty title",
+       refused(lambda: reg(_FakeGraph(), source_type="research_brief")) and refused(lambda: reg(_FakeGraph(), notion_page_id="nope"))
+       and refused(lambda: reg(_FakeGraph(), doc_date="12/05/2026")) and refused(lambda: reg(_FakeGraph(), title=" ")))
+    eg = _FakeGraph()
+    eg.t["event"].append({"id": "00000000-0000-4000-8000-0000000000e1", "notion_page_id": pid_variants(evpage)[1]})
+    reg(eg, event_ref=evpage)
+    ok("register-content-doc: an Event Notion id with an event row -> event_id",
+       eg.t["documents"][0].get("event_id") == "00000000-0000-4000-8000-0000000000e1")
+    ng = _FakeGraph()
+    reg(ng, event_ref=evpage)
+    ok("register-content-doc: an Event Notion id with no event row -> metadata.notion_event_id, no event_id",
+       "event_id" not in ng.t["documents"][0] and ng.t["documents"][0]["metadata"] == {"notion_event_id": evpage})
+    dg = _FakeGraph()
+    reg(dg, event_ref=pid_variants(evpage)[1])
+    ok("register-content-doc: a DASHED Event Notion id (uuid-shaped, no event row) -> metadata.notion_event_id",
+       dg.t["documents"][0]["metadata"] == {"notion_event_id": evpage})
+    ok("register-content-doc: an --event-id that is neither an event uuid nor a Notion id refuses",
+       refused(lambda: reg(_FakeGraph(), event_ref="AI Week")))
+    xg = _FakeGraph()
+    xg.t["documents"].append({"id": "doc-brief", "external_ref": "notion:" + evpage, "is_current": True,
+                              "source_type": "research_brief"})
+    ok("register-content-doc: an --external-ref already current on another row refuses (0009 unique index)",
+       refused(lambda: reg(xg, external_ref="notion:" + evpage)) and len(xg.t["documents"]) == 1)
+
+    a1, a2 = "cc39531f-0000-4000-8000-000000000001", "9cd00ae0-0000-4000-8000-000000000002"
+    amb1, amb2 = "abcdef12-0000-4000-8000-000000000003", "abcdef12-0000-4000-8000-000000000004"
+    em = "eeee0001-0000-4000-8000-000000000005"
+    fg.t["claim"] += [{"id": a1, "provenance_tier": "first_hand"}, {"id": a2, "provenance_tier": "web_verified"},
+                      {"id": amb1, "provenance_tier": "first_hand"}, {"id": amb2, "provenance_tier": "first_hand"},
+                      {"id": em, "provenance_tier": "email_signal"}]
+    rc, line, _ = cited(fg, d1, ["cc39531f", "9CD00AE0"])
+    ok("log-cited: two 8-char prefixes (any case) -> 2 claim_usage rows on the doc, consumer content",
+       rc == 0 and line.startswith(f"usage: logged 2 cited claims → doc {d1} (consumer content)")
+       and {(u["claim_id"], u["document_id"], u["consumer"]) for u in fg.t["claim_usage"]}
+       == {(a1, d1, "content"), (a2, d1, "content")})
+    k = len(calls)
+    rc, line, _ = cited(fg, d1, ["cc39531f", a2])
+    ok("log-cited: re-run (prefix + full uuid) writes nothing, says already logged",
+       rc == 0 and len(fg.t["claim_usage"]) == 2 and len(calls) == k and "logged 0" in line and "2 already logged" in line)
+    for what, toks, why in (("ambiguous", ["cc39531f", "abcdef12"], "ambiguous"),
+                            ("missing", ["cc39531f", "00000000"], "no claim has this id"),
+                            ("malformed", ["cc39531f", "xyz"], "malformed")):
+        g2 = _FakeGraph()
+        g2.t = {**fg.t, "claim_usage": []}
+        rc, line, err = cited(g2, d1, toks)
+        ok(f"log-cited: a {what} prefix refuses the whole run (exit 2, nothing written, reason named)",
+           rc == CITED_EXIT_REFUSED and line.startswith("usage: REFUSED") and g2.t["claim_usage"] == [] and why in err)
+    g3 = _FakeGraph()
+    g3.t = {**fg.t, "claim_usage": []}
+    rc, line, _ = cited(g3, d1, ["cc39531f", "eeee0001"])
+    ok("log-cited: an email_signal claim is reported and skipped, the rest logged",
+       rc == 0 and [u["claim_id"] for u in g3.t["claim_usage"]] == [a1] and "1 email_signal skipped (c:eeee0001)" in line)
+    g4 = _FakeGraph()
+    g4.t = {**fg.t, "claim_usage": []}
+    k = len(calls)
+    rc, line, _ = cited(_dry_fake(g4), d1, ["cc39531f", "9cd00ae0"])
+    ok("log-cited --dry-run: resolves and reports, writes nothing",
+       rc == 0 and line.startswith("usage: DRY-RUN would log 2") and f"cc39531f → {a1}" in line
+       and g4.t["claim_usage"] == [] and len(calls) == k)
+    rc, line, _ = cited(_dry_fake(g4), "00000000-0000-4000-8000-00000000dead", ["cc39531f"])
+    ok("log-cited --dry-run: an unknown document still resolves, noted", rc == 0 and "document not found (dry-run" in line)
+    rc, line, _ = cited(g4, "00000000-0000-4000-8000-00000000dead", ["cc39531f"])
+    ok("log-cited: an unknown document refuses live (exit 2)", rc == CITED_EXIT_REFUSED and g4.t["claim_usage"] == [])
+    ok("log-cited: a non-uuid document or a bad consumer refuses",
+       cited(g4, "doc-1", ["cc39531f"])[0] == CITED_EXIT_REFUSED and cited(g4, d1, ["cc39531f"], "event")[0] == CITED_EXIT_REFUSED)
+    rc, line, _ = cited(fg, d1, ["cc39531f", "9cd00ae0"], "published")
+    ok("log-cited --consumer published: upgrades the content pairs in place (claim_usage is unique on claim + doc)",
+       rc == 0 and len(fg.t["claim_usage"]) == 2 and all(u["consumer"] == "published" for u in fg.t["claim_usage"])
+       and "2 content→published" in line)
+    rc, line, _ = cited(fg, d1, ["cc39531f"])
+    ok("log-cited: a later content run never downgrades a published pair",
+       rc == 0 and all(u["consumer"] == "published" for u in fg.t["claim_usage"]) and "1 already logged" in line)
+    ledger = json.dumps({"items": [{"kind": "claim", "text": "x", "source": "rooms c:cc39531f (Demo Night)"},
+                                   {"kind": "number", "text": "40%", "source": "brief §4 · c:9CD00AE0"},
+                                   {"kind": "claim", "text": "sha 0123abcd in prose", "source": "brief §2"}]})
+    ok("cited_tokens: takes c: tokens from ledger.json text and bare-id lines; ignores bare hex inside prose",
+       cited_tokens(ledger) == ["cc39531f", "9cd00ae0"] and cited_tokens("c:cc39531f\n9cd00ae0\n" + a1 + "\n")
+       == ["cc39531f", "9cd00ae0", a1])
+
+
 def _dry_fake(fg: "_FakeGraph") -> "_FakeGraph":
     """A dry-run view over the same in-memory tables (reads real, writes suppressed)."""
     d = _FakeGraph()
@@ -4758,6 +5091,7 @@ def selftest() -> bool:
     _prose_selftest(ok)          # YED-384 stage-prose
     _v2_selftest(ok)             # YED-384 / ADR-15 stage-v2
     _link_research_selftest(ok)  # YED-386 backfill
+    _cited_selftest(ok)          # YED-577 register-content-doc + log-cited
     from reconcile import selftest as _reconcile_selftest   # YED-384: offline fixture tree + stubbed req
     _reconcile_selftest(ok)
 
@@ -4780,7 +5114,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("verb", choices=["ensure-entity", "ensure-event", "ensure-document", "stage-claims",
                                      "backfill", "backfill-questions", "preview-claims", "approve-claims", "merge",
                                      "stage-research", "ensure-roles", "stage-prose", "stage-v2", "reject-claims",
-                                     "demote-claims", "link-research"])
+                                     "demote-claims", "link-research",
+                                     "register-content-doc", "log-cited"])   # YED-577
     ap.add_argument("--checked", metavar="BRIEF.llm.checked.json",
                     help="(stage-prose) prose_extract.py check output · (stage-v2) claim_extract_v2.py judge output")
     ap.add_argument("--preview-out", metavar="ROWS.json",
@@ -4824,6 +5159,17 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--aliases-from", metavar="REGISTRY.md",
                     help="(ensure-roles) the target-company registry; board slugs + names resolve to the graph's "
                          "existing company names (explicit company_aliases in the manifest win)")
+    # YED-577: register-content-doc / log-cited (content_usage_main)
+    ap.add_argument("--source-type", choices=CONTENT_DOC_TYPES, help="(register-content-doc) the shipped page's type")
+    ap.add_argument("--title", help="(register-content-doc) the Notion draft page title")
+    ap.add_argument("--notion-page-id", help="(register-content-doc) the Content Drafts page id (idempotency key)")
+    ap.add_argument("--event-id", help="(register-content-doc) event uuid or the Event's Notion page id (optional)")
+    ap.add_argument("--doc-date", metavar="YYYY-MM-DD", help="(register-content-doc) the post's date")
+    ap.add_argument("--produced-by", help="(register-content-doc) e.g. pre-event-content")
+    ap.add_argument("--external-ref", metavar="notion:<id>", help="(register-content-doc) optional external_ref")
+    ap.add_argument("--document", metavar="UUID", help="(log-cited) the documents row the post is")
+    ap.add_argument("--ids", nargs="+", metavar="C_ID", help="(log-cited) cited claim ids: c:<8 hex>, 8 hex or uuid")
+    ap.add_argument("--consumer", choices=CITED_CONSUMERS, default="content", help="(log-cited) claim_usage.consumer")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -4840,6 +5186,8 @@ def main(argv: list[str]) -> int:
         return 0 if items else 3
     stats = Stats()
     g = Graph(a.dry_run, stats)
+    if a.verb in ("register-content-doc", "log-cited"):   # YED-577
+        return content_usage_main(a, g, ap)
     if a.verb == "merge":
         if not (a.table and a.merge_from):
             ap.error("merge needs --table and --from (+ --into and --reason, or --revert)")
