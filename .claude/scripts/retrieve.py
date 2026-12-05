@@ -9,6 +9,8 @@ Prior-Context Pack's graph pull; it is ADR-10 D4's one retrieval path (Amendment
 
     .venv/bin/python .claude/scripts/retrieve.py --lens event --seed seed.json [--budget-tokens 6000]
                      [--out pack.md] [--json] [--log-usage event --usage-document <documents.uuid>]
+    .venv/bin/python .claude/scripts/retrieve.py --ask "<question>" [--before YYYY-MM-DD] [--exclude-event UUID]...
+                     [--budget-tokens 6000] [--json]     (YED-567: no seeds; Rooms vs Web says; read-only)
     .venv/bin/python .claude/scripts/retrieve.py --selftest      (offline: job-lens isolation + company lens + usage, YED-149/260/262)
 
 seed.json: {"entities": [{"type": "person|company|topic", "name": "...", "notion_page_id": "..."}],
@@ -244,10 +246,13 @@ def semantic_claims(text: str, ids: list[str], n: int) -> list[dict]:
 
 
 def score_claims(claims: list[dict], seed_ids: set[str], nb_event_ids: set[str], w: dict) -> list[dict]:
+    """sem comes from the claim's own match_claims_hybrid rank (`_sem_rank`, set at merge time), never from its
+    position in the merged dict, where neighbourhood claims sit first (YED-567: a big neighbourhood used to push
+    every semantic hit's rank down)."""
     now = dt.datetime.now(dt.timezone.utc)
-    n = max(len(claims), 1)
-    for rank, c in enumerate(claims, 1):
-        sem = 1 - (rank - 1) / n if c.get("_semantic") else 0.0
+    n_sem = max(sum(1 for c in claims if c.get("_sem_rank")), 1)
+    for c in claims:
+        sem = 1 - (c["_sem_rank"] - 1) / n_sem if c.get("_sem_rank") else 0.0
         rel = 1.0 if c.get("_direct") else 0.5 if c.get("event_id") in nb_event_ids else 0.0
         when = c.get("asserted_at")
         age = (now - dt.datetime.fromisoformat(when.replace("Z", "+00:00"))).days if when else 365
@@ -312,8 +317,8 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
         for c in extra:
             claims.setdefault(c["id"], c)
     if live and seed.get("text"):
-        for c in semantic_claims(seed["text"], ids, 30):
-            claims.setdefault(c["id"], c)["_semantic"] = True
+        for r, c in enumerate(semantic_claims(seed["text"], ids, 30), 1):
+            claims.setdefault(c["id"], c)["_sem_rank"] = r     # its own hybrid rank, kept on a neighbourhood claim too
     nb_ev = {e["id"] for e in nb["events"]}
     ranked = score_claims(list(claims.values()), set(ids), nb_ev, w)
     if lens == "company":                          # PRD §4: company-specific first, room context after
@@ -433,7 +438,238 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
     return "\n".join(lines), {**audit, "audit_line": audit_line}, rc
 
 
-# ---- usage logging (YED-262) -------------------------------------------------------------------
+# ---- ask mode (YED-567): a question, no entity seeds ----------------------------------------------
+# Content and build questions have no seed, so the event/company lenses can't serve them. --ask runs one unscoped
+# match_claims_hybrid pull, splits it into what was said in a room (first_hand) and what the web says (every other
+# tier, PROV order), and hydrates each kept claim with its event, speaker and quote. Read-only: no writes, no usage
+# rows. Recency weight is 0 here: the order is match_claims_hybrid's own fused rank.
+ASK_COUNTS = (200, 400)        # match_count, then one retry when too few room claims survive the filters
+ASK_MIN_ROOM = 10
+ASK_ROOM_SHARE = .75           # the room block may spend this share of the budget; web gets the rest
+ASK_WEB_MAX = 10               # the web block stays short
+ASK_TOP_ROOM = 25              # relevance cut-off per block, after the filters: top N room claims by fused rank
+ASK_TOP_WEB = 30               # ... and top N web claims (before the ASK_WEB_MAX render cap). Per block so web
+                               # volume can't crowd room claims out of a shared window
+
+
+def claim_day(c: dict) -> str:
+    """YYYY-MM-DD the claim was said (asserted_at), else when it landed (created_at); '' if neither."""
+    return str(c.get("asserted_at") or c.get("created_at") or "")[:10]
+
+
+def ask_filter(rows: list[dict], before: str | None, exclude_events: set[str],
+               job_events: set[str]) -> tuple[list[dict], dict]:
+    """Pure. Drop rejected claims, excluded events, job-lens events (YED-149) and, with --before, anything said on
+    or after that day (leak-free replays). A claim with no date at all fails --before closed. Returns (kept, drops)."""
+    kept, drops = [], {"rejected": 0, "excluded_event": 0, "job_lens": 0, "not_before": 0}
+    for c in rows:
+        if c.get("status") == "rejected":
+            drops["rejected"] += 1
+        elif c.get("event_id") in exclude_events:
+            drops["excluded_event"] += 1
+        elif c.get("event_id") in job_events:
+            drops["job_lens"] += 1
+        elif before and not (claim_day(c) and claim_day(c) < before):
+            drops["not_before"] += 1
+        else:
+            kept.append(c)
+    return kept, drops
+
+
+def relevance_cut(rows: list[dict], top: int) -> tuple[list[dict], int]:
+    """Pure. Keep the top `top` rows by fused rank (_sem_rank). Applied per block AFTER the filters, so a --before
+    replay still gets a full window and the 400 retry can bring new room claims into it. Returns (kept, cut count)."""
+    ranked = sorted(rows, key=lambda c: c.get("_sem_rank") or 10 ** 9)
+    return ranked[:top], max(len(ranked) - top, 0)
+
+
+def partition(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Pure. Room = first_hand; web = every other tier, ordered by PROV weight then rank (stable).
+    Takes raw claim rows (provenance_tier) or hydrated ones (tier)."""
+    tier = lambda c: c.get("tier") or c.get("provenance_tier")
+    room = [c for c in rows if tier(c) == "first_hand"]
+    web = sorted((c for c in rows if tier(c) != "first_hand"), key=lambda c: -PROV.get(tier(c), .5))
+    return room, web
+
+
+def claim_flags(c: dict) -> list[str]:
+    """Pure. The same markers the pack renderer uses: metadata.do_not_publish and the ADR-16 private tier tag.
+    visibility is not flagged: every claim is 'private' today (no reader filters on it yet, spine_client ALLOW note)."""
+    out = ["do-not-publish"] if (c.get("metadata") or {}).get("do_not_publish") else []
+    tag = public_tiers.private_tag(c.get("provenance_tier")).strip()
+    return out + ([tag.strip("[]")] if tag else [])
+
+
+def chunked_get(table: str, col: str, ids, select: str, extra: str = "") -> list[dict]:
+    ids = sorted({str(i) for i in ids if i})
+    out: list[dict] = []
+    for i in range(0, len(ids), 80):
+        out += get(f"/{table}?{col}=in.({','.join(ids[i:i + 80])}){extra}&select={select}") or []
+    return out
+
+
+def ask_search(question: str, before: str | None, exclude_events: set[str]) -> tuple[list[dict], dict, dict]:
+    """Network. Pull, filter, retry once if the room block is thin. Returns (kept rows in rank order, events by id,
+    search audit). created_at + source_quote are not in the RPC's return shape, so one batched GET adds them."""
+    from dockb_common import embed_query, vec_literal
+    vec = vec_literal(embed_query(question))
+    extra: dict[str, dict] = {}
+    events: dict[str, dict] = {}
+    tries = []
+    for n in ASK_COUNTS:
+        # candidate_n caps BOTH the dense and keyword lists (default 40), so it rises with match_count
+        st, body = rpc("match_claims_hybrid", {"query_embedding": vec, "query_text": question, "match_count": n,
+                                               "candidate_n": n, "filter_entity_ids": None})
+        hits = body if st == 200 and isinstance(body, list) else []
+        for r in chunked_get("claim", "id", {h["id"] for h in hits} - set(extra), "id,created_at,source_quote"):
+            extra[r["id"]] = r
+        for e in chunked_get("event", "id", {h.get("event_id") for h in hits} - set(events),
+                             "id,title,event_date,kind"):
+            events[e["id"]] = e
+        rows = [{**h, **extra.get(h["id"], {}), "_sem_rank": i} for i, h in enumerate(hits, 1)]
+        job = {i for i, e in events.items() if e.get("kind") in JOB_LENS_KINDS}
+        kept, drops = ask_filter(rows, before, exclude_events, job)
+        room_c, web_c = partition(kept)
+        room_c, drops["cut_room"] = relevance_cut(room_c, ASK_TOP_ROOM)
+        web_c, drops["cut_web"] = relevance_cut(web_c, ASK_TOP_WEB)
+        kept = sorted(room_c + web_c, key=lambda c: c["_sem_rank"])
+        room = len(room_c)                                 # the retry counts room claims after the room cut
+        tries.append({"match_count": n, "rpc_status": st, "hits": len(hits), "room": room, "drops": drops})
+        if room >= ASK_MIN_ROOM or st != 200:
+            break
+    return kept, events, {"tries": tries}
+
+
+def hydrate(claims: list[dict], events: dict[str, dict]) -> list[dict]:
+    """Network (3 batched GETs at most). Event title/date, the asserted_by speaker and their company. No link ->
+    'speaker unlinked', with the locator's speaker text beside it when the extractor recorded one."""
+    ab = chunked_get("claim_entity", "claim_id", {c["id"] for c in claims}, "claim_id,entity_id",
+                     "&role=eq.asserted_by&entity_type=eq.person")
+    speaker_of: dict[str, str] = {}
+    for r in ab:
+        speaker_of.setdefault(r["claim_id"], r["entity_id"])
+    people = {p["id"]: p for p in chunked_get("person", "id", set(speaker_of.values()), "id,name,company_id")}
+    cos = {c["id"]: c["name"] for c in chunked_get("company", "id", {p.get("company_id") for p in people.values()},
+                                                   "id,name")}
+    out = []
+    for c in claims:
+        p = people.get(speaker_of.get(c["id"]))
+        loc = c.get("locator") if isinstance(c.get("locator"), dict) else {}
+        ev = events.get(c.get("event_id")) or {}
+        quote, qkind = (c.get("quote"), "speaker") if c.get("quote") else (c.get("source_quote"), "source")
+        out.append({"id": str(c["id"]), "text": c.get("claim_text"), "status": c.get("status"),
+                    "tier": c.get("provenance_tier"), "sem_rank": c.get("_sem_rank"),
+                    "speaker": p["name"] if p else None, "speaker_id": p["id"] if p else None,
+                    "speaker_hint": None if p else loc.get("speaker"),
+                    "company": cos.get(p.get("company_id")) if p else None,
+                    "quote": quote or None, "quote_kind": qkind if quote else None, "locator": c.get("locator"),
+                    "event_id": c.get("event_id"), "event_title": ev.get("title"),
+                    "event_date": str(ev.get("event_date") or "")[:10] or None, "said_on": claim_day(c) or None,
+                    "visibility": c.get("visibility"), "flags": claim_flags(c)})
+    return out
+
+
+def who(h: dict) -> str:
+    if h["speaker"]:
+        return f"{h['speaker']} ({h['company'] or 'company unlinked'})"
+    hint = f" (locator: {h['speaker_hint']})" if h["speaker_hint"] else ""
+    return f"speaker unlinked{hint}"
+
+
+def ask_line(h: dict, room: bool) -> str:
+    q_ = f' — "{h["quote"]}"' if h["quote"] else ""
+    flags = "".join(f" ⚠ {f}" for f in h["flags"])
+    if room:
+        return f"- [{h['status']}] {who(h)}: {h['text']}{q_} c:{h['id'][:8]}{flags}"
+    where = f" ({h['event_title'][:40]}, {h['event_date']})" if h["event_title"] else ""
+    return f"- [{h['status']} · {h['tier']}] {h['text']}{q_}{where} c:{h['id'][:8]}{flags}"
+
+
+def coverage(room: list[dict]) -> dict:
+    """Pure. Breadth of the room block (not convergence: N people saying it is not N people agreeing)."""
+    days = sorted(d for d in (h["event_date"] or h["said_on"] for h in room) if d)
+    return {"room_claims": len(room),
+            "speakers": len({h["speaker_id"] or f"hint:{h['speaker_hint']}" for h in room
+                             if h["speaker_id"] or h["speaker_hint"]}),
+            "companies": len({h["company"] for h in room if h["company"]}),
+            "events": len({h["event_id"] for h in room if h["event_id"]}),
+            "date_range": [days[0], days[-1]] if days else None}
+
+
+def ask_fill(room: list[dict], web: list[dict], budget: int) -> tuple[list[dict], list[dict], int]:
+    """Pure. Rank order within each block; the room block may spend ASK_ROOM_SHARE of the budget, the web block
+    takes what is left (at most ASK_WEB_MAX lines). Returns (room kept, web kept, cut count)."""
+    used, keep_r, keep_w, cut = 0, [], [], 0
+    for h in room:
+        t = tokens(ask_line(h, True))
+        if used + t > budget * ASK_ROOM_SHARE:
+            cut += 1
+            continue
+        used += t
+        keep_r.append(h)
+    for h in web:
+        t = tokens(ask_line(h, False))
+        if len(keep_w) >= ASK_WEB_MAX or used + t > budget:
+            cut += 1
+            continue
+        used += t
+        keep_w.append(h)
+    return keep_r, keep_w, cut
+
+
+def by_event(room: list[dict]) -> list[dict]:
+    """Pure. Room claims grouped by event; groups ordered by their best-ranked claim (fork 3), rank order inside.
+    The date stays on each heading."""
+    groups: dict[str, list[dict]] = {}
+    for h in room:
+        groups.setdefault(h["event_id"] or "", []).append(h)
+    best = lambda c: c.get("sem_rank") or 10 ** 9
+    out = [{"event_id": k or None, "title": g[0]["event_title"], "date": g[0]["event_date"] or g[0]["said_on"],
+            "best_rank": best(min(g, key=best)), "claims": sorted(g, key=best)} for k, g in groups.items()]
+    return sorted(out, key=lambda g: g["best_rank"])
+
+
+def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov: dict, audit_line: str) -> str:
+    """Pure. Markdown: header, Coverage, Rooms (by event, best-ranked event first; rank order inside), Web says,
+    audit."""
+    excl = len(filt["exclude_events"])
+    head = (f"# Ask: \"{question}\" · before {filt['before'] or 'any date'} · {excl} event{'s' if excl != 1 else ''} "
+            f"excluded · {len(room)} room / {len(web)} web claims")
+    dr = f"{cov['date_range'][0]} → {cov['date_range'][1]}" if cov["date_range"] else "no dates"
+    lines = [head, "", f"**Coverage:** {cov['room_claims']} room claims · {cov['speakers']} speakers · "
+             f"{cov['companies']} companies · {cov['events']} events · {dr}", "", "## Rooms", ""]
+    for g in by_event(room):
+        lines += [f"### {g['title'] or '(no event)'} · {g['date'] or 'undated'}"]
+        lines += [ask_line(h, True) for h in g["claims"]] + [""]
+    if not room:
+        lines += ["- (no room claims)", ""]
+    lines += ["## Web says", ""] + ([ask_line(h, False) for h in web] or ["- (none)"]) + ["", f"_{audit_line}_"]
+    return "\n".join(lines)
+
+
+def ask(question: str, before: str | None, exclude_events: list[str], budget: int) -> tuple[str, dict]:
+    excl = {str(e) for e in exclude_events}
+    rows, events, srch = ask_search(question, before, excl)
+    room_all, web_all = partition(hydrate(rows, events))      # hydrate first: line length sets the budget fill
+    room, web, cut = ask_fill(room_all, web_all, budget)
+    cov = coverage(room)
+    t = srch["tries"]
+    used = sum(tokens(ask_line(h, True)) for h in room) + sum(tokens(ask_line(h, False)) for h in web)
+    drops = t[-1]["drops"]
+    audit_line = (f"AUDIT · mode=ask · room hits " + ", ".join(f"{x['room']}@{x['match_count']}" for x in t)
+                  + f" (stopped at match_count={t[-1]['match_count']}, {t[-1]['hits']} hits, rpc {t[-1]['rpc_status']})"
+                  + f" · dropped: {drops['not_before']} not-before, {drops['excluded_event']} excluded-event, "
+                  f"{drops['job_lens']} job-lens, {drops['rejected']} rejected, {drops['cut_room']} room beyond top-{ASK_TOP_ROOM}, {drops['cut_web']} web beyond top-{ASK_TOP_WEB} · kept {len(room)} room/{len(web)} web, "
+                  f"{cut} cut · tokens {used}/{budget} · recency weight 0 · read-only (no usage logged)")
+    filt = {"before": before, "exclude_events": sorted(excl)}
+    data = {"question": question, "filters": filt, "coverage": cov,
+            "rooms": by_event(room), "web": web,
+            "audit": {"tries": t, "kept_room": len(room), "kept_web": len(web), "cut": cut, "tokens": used,
+                      "budget": budget, "audit_line": audit_line}}
+    return render_ask(question, filt, room, web, cov, audit_line), data
+
+
+# ---- usage logging (YED-262)-------------------------------------------------------------------
 
 def usage_plan(kept_ids: list[str], document_id: str | None, existing: set[str],
                consumer: str) -> tuple[list[dict], str | None]:
@@ -593,6 +829,92 @@ def selftest() -> bool:
         ("usage: the write is idempotent at the database (on_conflict on the unique pair + ignore-duplicates)",
          USAGE_WRITE_PATH == "claim_usage?on_conflict=claim_id,document_id" and "ignore-duplicates" in USAGE_PREFER),
     ]
+    # ---- YED-567: rank fix + ask mode — pure helpers on inline fixtures, no network ------------------
+    w_sem = {"sem": 1.0, "rel": 0.0, "rec": 0.0, "prov": 0.0, "conf": 0.0, "use": 0.0}
+    def sem_top(n_nb: int) -> float:
+        nb_ = [{"id": f"n{i}", "_direct": True} for i in range(n_nb)]
+        sem_ = [{"id": f"s{i}", "_sem_rank": i} for i in range(1, 31)]
+        return {c["id"]: c["_score"] for c in score_claims(nb_ + sem_, set(), set(), w_sem)}["s1"]
+    both = score_claims([{"id": "x", "_direct": True, "_sem_rank": 2}, {"id": "y", "_sem_rank": 1}], set(), set(), w_sem)
+    d = lambda i, ev=None, tier="first_hand", st="approved", at=None, ca=None, md=None: {
+        "id": i, "event_id": ev, "provenance_tier": tier, "status": st, "asserted_at": at, "created_at": ca,
+        "metadata": md or {}}
+    rows = [d("a", "e1", at="2026-11-02T00:00:00+00:00"), d("b", "e2", at="2026-11-25T00:00:00+00:00"),
+            d("c", "e3", ca="2026-11-01T09:00:00+00:00"), d("u", "e1"), d("x", "eX", at="2026-10-01T00:00:00+00:00"),
+            d("j", "ej", at="2026-10-01T00:00:00+00:00"), d("r", "e1", st="rejected", at="2026-10-01T00:00:00+00:00")]
+    kept_f, drops_f = ask_filter(rows, "2026-11-20", {"eX"}, {"ej"})
+    part_r, part_w = partition([d("w1", tier="reference"), d("f1"), d("w2", tier="web_verified"),
+                                d("m1", tier="email_signal"), d("f2")])
+    hyd = lambda i, ev, date, sp=None, hint=None, co=None, tier="first_hand", rk=None: {
+        "id": i + "0000000-x", "text": f"claim {i}", "status": "approved", "tier": tier, "speaker": sp, "sem_rank": rk,
+        "speaker_id": sp and f"p-{sp}", "speaker_hint": hint, "company": co, "quote": None, "event_id": ev,
+        "event_title": f"Event {ev}", "event_date": date, "said_on": date, "flags": []}
+    rm = [hyd("a", "e1", "2026-11-02", sp="Ana", co="Visdom", rk=3), hyd("b", "e2", "2026-11-10", hint="Bo", rk=5),
+          hyd("c", "e1", "2026-11-02", sp="Ana", co="Visdom", rk=1), hyd("d", "e3", "2026-09-01", rk=2)]
+    cut_rows = [{"id": f"k{i}", "_sem_rank": i} for i in (70, 3, 61, 1, 60, 2)]
+    cut_kept, cut_n = relevance_cut(cut_rows, top=3)
+    def block_case():
+        """ask_search's per-block cut on a fake RPC: 100 web hits ranked 1..100, then 70 room hits 101..170."""
+        hits = ([{"id": f"w{i}", "provenance_tier": "web_verified", "status": "approved"} for i in range(1, 101)]
+                + [{"id": f"r{i}", "provenance_tier": "first_hand", "status": "approved"} for i in range(1, 71)])
+        g, saved = globals(), {k: globals()[k] for k in ("rpc", "chunked_get")}
+        import types
+        fake_dc = types.SimpleNamespace(embed_query=lambda t: [0.0], vec_literal=lambda v: "[0]")
+        real_dc = sys.modules.get("dockb_common")
+        sys.modules["dockb_common"] = fake_dc
+        g["rpc"], g["chunked_get"] = (lambda name, args: (200, hits)), (lambda *a, **k: [])
+        try:
+            kept_, _, srch = ask_search("q", None, set())
+        finally:
+            g.update(saved)
+            if real_dc is not None:
+                sys.modules["dockb_common"] = real_dc
+            else:
+                sys.modules.pop("dockb_common", None)
+        d_ = srch["tries"][-1]["drops"]
+        return kept_, srch["tries"][-1]["room"], {"cut_room": d_["cut_room"], "cut_web": d_["cut_web"]}
+    block_kept, block_room, block_cuts = block_case()
+    md_ = render_ask("q", {"before": None, "exclude_events": []}, rm, [], coverage(rm), "AUDIT")
+    many_w = [hyd(f"w{i}", None, None, tier="web_verified") for i in range(30)]
+    fr, fw, fcut = ask_fill(rm, many_w, 6000)
+    checks += [
+        ("rank fix: neighbourhood size can't push down the semantic rank (0 vs 50 nb claims ahead -> same sem)",
+         sem_top(0) == sem_top(50) == 1.0),
+        ("rank fix: a neighbourhood claim keeps its own semantic rank (rank 1 > rank 2, insertion order ignored)",
+         {c["id"]: c["_score"] for c in both}["y"] > {c["id"]: c["_score"] for c in both}["x"] > 0),
+        ("ask --before: asserted_at < day kept, created_at used when asserted_at is null, undated fails closed",
+         [c["id"] for c in kept_f] == ["a", "c"] and drops_f["not_before"] == 2),
+        ("ask --exclude-event + job-lens events + rejected are dropped and counted",
+         drops_f == {"rejected": 1, "excluded_event": 1, "job_lens": 1, "not_before": 2}),
+        ("ask: no --before keeps undated claims", [c["id"] for c in ask_filter([d("u", "e1")], None, set(), set())[0]]
+         == ["u"]),
+        ("ask partition: room = first_hand only; web = every other tier, PROV order",
+         [c["id"] for c in part_r] == ["f1", "f2"] and [c["id"] for c in part_w] == ["w2", "m1", "w1"]),
+        ("ask flags: do_not_publish and email_signal kept but flagged; plain claim unflagged",
+         claim_flags(d("z", md={"do_not_publish": True})) == ["do-not-publish"]
+         and claim_flags(d("z", tier="email_signal")) == ["private: email_signal"]
+         and claim_flags(d("z")) == []),
+        ("ask render: event groups ordered by best-ranked claim (not date), date on each heading; locator hint shown",
+         md_.index("### Event e1 · 2026-11-02") < md_.index("### Event e3 · 2026-09-01")
+         < md_.index("### Event e2 · 2026-11-10")
+         and "speaker unlinked (locator: Bo)" in md_ and "Ana (Visdom): claim a" in md_),
+        ("ask ordering: claims inside a group in rank order; group best_rank carried in JSON",
+         [h["id"][0] for h in by_event(rm)[0]["claims"]] == ["c", "a"]
+         and [g["best_rank"] for g in by_event(rm)] == [1, 2, 5]
+         and md_.index("claim c") < md_.index("claim a")),
+        ("ask relevance cut: top N by fused rank kept in rank order, the rest counted",
+         [c["id"] for c in cut_kept] == ["k1", "k2", "k3"] and cut_n == 3
+         and relevance_cut(cut_rows[:2], top=60) == ([cut_rows[1], cut_rows[0]], 0)
+         and (ASK_TOP_ROOM, ASK_TOP_WEB) == (25, 30)),
+        ("ask relevance cut is per block: 100 web claims ranked ahead can't push room claims out",
+         block_room == 25 and block_cuts == {"cut_room": 45, "cut_web": 70}
+         and [c["id"] for c in block_kept][:3] == ["w1", "w2", "w3"]),
+        ("ask coverage: room claims · speakers (linked + locator) · companies · events · date range",
+         coverage(rm) == {"room_claims": 4, "speakers": 2, "companies": 1, "events": 3,
+                          "date_range": ["2026-09-01", "2026-11-10"]} and "**Coverage:** 4 room claims" in md_),
+        ("ask fill: web block capped at ASK_WEB_MAX, room kept whole when it fits",
+         len(fr) == 4 and len(fw) == ASK_WEB_MAX and fcut == 30 - ASK_WEB_MAX),
+    ]
     checks += [_main_sidecar_check()]
     for name, good in checks:
         print(f"  {'✓' if good else '✗'} {name}")
@@ -606,7 +928,11 @@ def main(argv: list[str]) -> int:
         return 0 if selftest() else 1
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--lens", choices=sorted(LENSES), default="event")
-    ap.add_argument("--seed", required=True)
+    ap.add_argument("--seed")
+    ap.add_argument("--ask", help="a question; no entity seeds (YED-567). Read-only: never logs usage")
+    ap.add_argument("--exclude-event", action="append", default=[], help="--ask: drop claims from this event uuid")
+    ap.add_argument("--before", type=lambda s: dt.date.fromisoformat(s).isoformat(),
+                    help="--ask: only claims said before YYYY-MM-DD (asserted_at, else created_at)")
     ap.add_argument("--budget-tokens", type=int)
     ap.add_argument("--out")
     ap.add_argument("--json", action="store_true")
@@ -615,6 +941,17 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--usage-document",
                     help="documents.id the pack fed; required with --log-usage (claim_usage FK)")
     a = ap.parse_args(argv)
+    if a.ask:
+        if a.seed or a.out or a.log_usage:
+            ap.error("--ask takes no --seed, --out or --log-usage (read-only, prints to stdout)")
+        md, data = ask(a.ask, a.before, a.exclude_event, a.budget_tokens or LENSES["event"]["budget"])
+        print(json.dumps(data, indent=1) if a.json else md)
+        print(data["audit"]["audit_line"], file=sys.stderr)
+        return 0
+    if a.exclude_event or a.before:
+        ap.error("--exclude-event / --before apply to --ask only")
+    if not a.seed:
+        ap.error("--seed is required (or use --ask \"<question>\")")
     if a.log_usage and not a.usage_document:
         ap.error("--log-usage needs --usage-document <documents.id> — claim_usage requires the "
                  "consuming document; without it the audit line will say 'not logged'")
