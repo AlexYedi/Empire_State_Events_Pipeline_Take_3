@@ -86,7 +86,7 @@ MAX_READER_RETRIES = 2
 DIGESTS = (("catchup", dt.time(6, 30)), ("midday", dt.time(12, 0)), ("closeout", dt.time(17, 0)))
 DIGEST_MODES = tuple(m for m, _ in DIGESTS)
 WEEK_DAYS = 6                # the coming week = today + 6 days
-CONTEXT_VERSION = "v2"       # bump when fetch_context's shape changes: an older day's cache is then refetched
+CONTEXT_VERSION = "v3"       # bump when fetch_context's shape changes: an older day's cache is then refetched
 ACTIVE = (dt.time(7, 0), dt.time(19, 30))
 HEARTBEAT_GAP = dt.timedelta(hours=2)
 EXIT_SILENT = 10
@@ -588,11 +588,7 @@ def fetch_context(today: dt.date) -> dict:
     except Exception as e:
         ctx["sources"]["watch_cards"] = f"failed ({type(e).__name__})"
     for ev in ctx["week_events"]:     # the reader sees one name list per event: watch card + Notion relations
-        merged = []
-        for x in ev["topics"] + ev.get("n_topics", []) + ev.get("n_companies", []) + ev.get("n_people", []):
-            if x and x not in merged:
-                merged.append(x)
-        ev["topics"] = merged[:24]
+        ev["topics"] = reader_names(ev)
     try:
         from spine_client import req
         for table, key in (("topic", "graph_topics"), ("company", "graph_companies")):
@@ -603,6 +599,17 @@ def fetch_context(today: dt.date) -> dict:
     except (Exception, SystemExit) as e:
         ctx["sources"]["graph"] = f"failed ({type(e).__name__})"
     return ctx
+
+
+def reader_names(ev: dict) -> list[str]:
+    """The one name list the reader gets per event: watch-card topics, then the Notion relations (topics, companies,
+    people) and the companies' product categories, deduplicated, at most 24."""
+    merged = []
+    for x in (ev.get("topics", []) + ev.get("n_topics", []) + ev.get("n_companies", []) + ev.get("n_people", [])
+              + ev.get("n_categories", [])):
+        if x and x not in merged:
+            merged.append(x)
+    return merged[:24]
 
 
 def context_for(today: dt.date, refresh=False) -> dict:
@@ -1046,7 +1053,9 @@ def ping(kind: str, key: str, title: str, body: str, slack=None) -> str:
 
 
 def delivered(where: str) -> bool:
-    return where in ("dry run", "already pinged") or (where.startswith("Slack ") and not where.startswith("Slack error"))
+    """A real Slack post only. A dry run's preview is not a receipt: state copied from a dry run must never make
+    the live job skip an alert it never sent."""
+    return where == "already pinged" or (where.startswith("Slack ") and not where.startswith("Slack error"))
 
 
 def cmd_route(a) -> int:
@@ -1193,12 +1202,13 @@ def role_for(h: dict, roles: list[dict]) -> dict | None:
     role's company name appears in the subject or headline."""
     dom = (h.get("from_domain") or "").lower()
     text = f"{h.get('subject', '')} {h.get('headline', '')}".lower()
-    for r in roles:                   # each role carries its own domain (a role without a Company URL has "")
+    for r in roles:                   # sender domain first: each role carries its own domain ("" without a URL)
         host = r.get("domain") or ""
-        name = (r.get("company") or "").lower()
-        if (host and domain_in(dom, (host,))) or (len(name) >= 3 and re.search(rf"\b{re.escape(name)}\b", text)):
+        if host and domain_in(dom, (host,)):
             return r
-    return None
+    named = [r for r in roles if len((r.get("company") or "")) >= 3
+             and re.search(rf"\b{re.escape(r['company'].lower())}\b", text)]
+    return named[0] if len(named) == 1 else None    # two live companies named: ambiguous, no role
 
 
 def find_links(hs, h: dict, role: dict | None) -> tuple[list[tuple[str, str]], list[str]]:
@@ -1305,7 +1315,8 @@ def cmd_tasks(a, hs=None, now=None) -> int:
         entries = rec["entries"] + [{k: x.get(k) for k in ("id", "headline", "summary", "act", "from_name",
                                                             "from_domain", "subject", "date", "thread_id")}
                                     for x in new if x["id"] not in known]
-        role = role_for(new[-1], roles)
+        role = next((r for r in (role_for(x, roles) for x in sorted(entries, key=lambda y: y["date"] or "",
+                                                                   reverse=True)) if r), None)
         try:
             if dry_run():
                 links, named = (find_links(hs, new[-1], role) if hs else ([], ["(dry run: no HubSpot search)"]))
@@ -1314,26 +1325,41 @@ def cmd_tasks(a, hs=None, now=None) -> int:
                                  "task_id": rec.get("task_id"), "links": links, "properties": props})
                 continue
             links, named = find_links(hs, new[-1], role)
+            had = [tuple(x) for x in rec.get("links") or []]
+            links = list(dict.fromkeys(had + links))  # a relay follow-up never drops links the task already has
+            if any(o == "companies" for o, _ in links):
+                named = [n for n in named if not n.startswith("company ")]
             props = task_props(entries, role, named, now)
             action = None
             if not rec.get("task_id") and rec.get("pending"):
-                # an earlier create may have landed without its reply: adopt it rather than create a second task
-                hit = hs.search("tasks", [{"propertyName": "hs_task_subject", "operator": "EQ",
-                                           "value": rec["pending"]["subject"]}], ["hs_task_subject"])
-                if hit:
+                # An earlier create may have landed without its reply. Adopt only an unambiguous match: same subject,
+                # same owner, created at or after the attempt. None found while the attempt is fresh (search indexes
+                # with a delay): wait a run. Several found: stop and say so, never guess.
+                at = parse_iso(rec["pending"]["at"])
+                hit = hs.search("tasks", [
+                    {"propertyName": "hs_task_subject", "operator": "EQ", "value": rec["pending"]["subject"]},
+                    {"propertyName": "hubspot_owner_id", "operator": "EQ", "value": props["hubspot_owner_id"]},
+                    {"propertyName": "hs_createdate", "operator": "GTE",
+                     "value": str(int((at - dt.timedelta(minutes=1)).timestamp() * 1000))}], ["hs_task_subject"])
+                if len(hit) == 1:
                     rec["task_id"], rec["created"] = hit[0]["id"], rec.pop("pending")["at"]
+                elif len(hit) > 1:
+                    raise HubSpotError(f"{len(hit)} tasks match the unconfirmed create; resolve by hand")
+                elif now - at < dt.timedelta(minutes=20):
+                    raise HubSpotError("unconfirmed create is under 20 minutes old; checking again next run")
             if rec.get("task_id"):
                 try:
                     hs.call("PATCH", f"/crm/v3/objects/tasks/{rec['task_id']}", {"properties": props})
-                    for obj, oid in links:
-                        if (obj, oid) not in {tuple(x) for x in rec.get("links") or []}:
-                            hs.call("PUT", f"/crm/v4/objects/tasks/{rec['task_id']}/associations/default/{obj}/{oid}")
                     action = "updated"
                 except HubSpotError as e:
                     if "HTTP 404" not in str(e):
                         raise
-                    rec.pop("task_id")    # Alex deleted the task in HubSpot: start a new one, don't wedge the thread
+                    rec.pop("task_id")    # the TASK is gone (Alex deleted it): start a new one with every link
                     rec["links"] = []
+                if action:                # an association 404 (the contact/company went away) never recreates
+                    for obj, oid in links:
+                        if (obj, oid) not in set(had):
+                            hs.call("PUT", f"/crm/v4/objects/tasks/{rec['task_id']}/associations/default/{obj}/{oid}")
             if not action:
                 rec["pending"] = {"subject": props["hs_task_subject"], "at": iso(now)}
                 tasks[tid] = rec
@@ -2125,6 +2151,9 @@ def selftest() -> bool:
     t("context: event people, companies, topics and product categories (Companies' Industry / Space); cached",
       r1 == {"people": ["Ada L"], "companies": ["Modal"], "topics": ["agents"], "categories": ["AI/ML", "Developer Tools"]}
       and FakeNotion.reads == 3 and budget == [147])
+    t("context: the reader's per-event names include product categories",
+      reader_names({"topics": ["agents"], "n_companies": ["Modal"], "n_categories": ["AI/ML", "agents"]})
+      == ["agents", "Modal", "AI/ML"])
     t("chunks: split by size", [len(c) for c in chunks([{"x": "a" * 100}] * 5, cap=250)] == [2, 2, 1])
     # state-touching tests in a temp dir
     with tempfile.TemporaryDirectory() as tmp:
@@ -2214,7 +2243,8 @@ def selftest() -> bool:
         os.environ["EMAIL_DRY_RUN"] = "1"
         w1 = ping("urgent", "x1", "t", "b")
         w2 = ping("urgent", "x1", "t", "b")
-        t("ping: once per key", w1 == "dry run" and w2 == "already pinged")
+        t("ping: a dry run previews every time and never records a receipt (a promoted dry-run state can't mute a "
+          "live alert)", w1 == "dry run" and w2 == "dry run" and "x1" not in (load(path("pings.json"), {}) or {}))
         # fetch end to end with a fake Gmail
         class FakeGmail:
             calls = 0
@@ -2436,6 +2466,53 @@ def selftest() -> bool:
         rec7 = load(path("hubspot-tasks.json"))["T7"]
         t("tasks: a pending create is adopted by subject, never created twice",
           [w[0] for w in ah.writes] == ["PATCH"] and rec7["task_id"] == "T7X" and "pending" not in rec7)
+        # X1: two tasks match an unconfirmed create -> no guess, the thread stays queued
+        tk = load(path("hubspot-tasks.json"))
+        tk["T8"] = {"entries": [], "pending": {"subject": "Job search: Same subject", "at": "2026-12-09T15:00:00Z"}}
+        dump(tk, path("hubspot-tasks.json"))
+        class TwoHS(FakeHS):
+            def search(self, obj, filters, props, limit=5):
+                return [{"id": "A"}, {"id": "B"}] if obj == "tasks" else []
+        dump([{**h1, "id": "h8", "thread_id": "T8", "from_domain": "greenhouse.io"}], path("hiring-queue.json"))
+        th = TwoHS()
+        rc = cmd_tasks(argparse.Namespace(), hs=th, now=ny(15, 0).replace(day=9))
+        t("tasks: an unconfirmed create matching two tasks is never adopted or recreated (stays queued)",
+          rc == 9 and th.writes == [] and len(load(path("hiring-queue.json"))) == 1)
+        # X3: the task PATCH works but an association PUT 404s -> keep the task, never create a second one
+        class AssocGoneHS(FakeHS):
+            def call(self, method, p, body=None, **_):
+                self.writes.append((method, p, body))
+                if method == "PUT":
+                    raise HubSpotError(f"PUT {p}: HTTP 404")
+                return {"id": "NEW"} if method == "POST" else {}
+        tk = load(path("hubspot-tasks.json"))
+        tk["T10"] = {"task_id": "OLD", "entries": [], "links": []}
+        dump(tk, path("hubspot-tasks.json"))
+        dump([{**h1, "id": "h10", "thread_id": "T10"}], path("hiring-queue.json"))
+        ag = AssocGoneHS()
+        cmd_tasks(argparse.Namespace(), hs=ag, now=ny(16, 0).replace(day=9))
+        t("tasks: an association 404 never recreates the task",
+          "POST" not in [w[0] for w in ag.writes] and load(path("hubspot-tasks.json"))["T10"]["task_id"] == "OLD")
+        # X5: a sender-domain match wins over an incidental name mention
+        rl = [{"company": "Acme", "domain": ""}, {"company": "Modal", "domain": "modal.com"}]
+        t("tasks: a sender-domain match beats a company name in the subject; two names = no role",
+          role_for({"from_domain": "modal.com", "subject": "Acme alumni intro", "headline": ""}, rl)["company"] == "Modal"
+          and role_for({"from_domain": "x.io", "subject": "Acme vs Modal", "headline": ""}, rl) is None)
+        # G5: a relay follow-up on a linked thread keeps the company link and the live-process label
+        tk = load(path("hubspot-tasks.json"))
+        tk["T11"] = {"task_id": "K", "links": [["companies", "C1"]],
+                     "entries": [{k: h1.get(k) for k in ("id", "headline", "summary", "act", "from_name", "from_domain",
+                                                          "subject", "date", "thread_id")} | {"id": "h11a"}]}
+        dump(tk, path("hubspot-tasks.json"))
+        dump([{**h1, "id": "h11b", "thread_id": "T11", "from_domain": "calendly.com", "from_name": "Calendly",
+               "subject": "Invitation", "headline": "Interview scheduled", "date": "2026-12-09T19:00:00Z"}],
+             path("hiring-queue.json"))
+        rf = FakeHS()
+        cmd_tasks(argparse.Namespace(), hs=rf, now=ny(17, 0).replace(day=9))
+        body11 = rf.writes[0][2]["properties"]["hs_task_body"]
+        t("tasks: a relay follow-up keeps the task's links and live process, no 'company not identified'",
+          load(path("hubspot-tasks.json"))["T11"]["links"] == [["companies", "C1"]]
+          and "Live process: Modal" in body11 and "company not identified" not in body11)
         t("tasks: a generic LinkedIn sender name stays one task per thread",
           task_key({"from_domain": "linkedin.com", "from_name": "LinkedIn Messaging", "thread_id": "a"}) == "a")
         t("tasks: a company name matches on word boundaries only (Box is not inbox)",
