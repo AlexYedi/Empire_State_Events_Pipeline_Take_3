@@ -19,12 +19,13 @@ Modes:
       Re-runs check 1 over a past window and says, for each startup failure, whether check 2 would also have
       fired on that commit. Read-only; never alerts. This is how the watcher is proved against the 4-5 Dec outage.
 
-Alerts go to Slack through an incoming webhook (SLACK_WEBHOOK_URL in this checkout's .env or the environment),
-plus a line on stdout. The message carries PR numbers, branch names, run links and times only; never PR text.
+Alerts go to Slack from the one ESEP app: on the mini as the ESEP bot, into Alex's DM (the bot token and slack.json
+in ~/Developer/esep-private, as for alert.py); in the cloud copy through that app's incoming webhook into
+#esep-alerts (secret SLACK_WEBHOOK_URL), plus a line on stdout. The message carries PR numbers, branch names, run links and times only; never PR text.
 Reads GitHub's public REST API with no token (the repo is public; ~6 calls a run), or GITHUB_TOKEN if set.
 Stdlib only. Never prints the webhook or a token.
 """
-import argparse, json, os, sys, urllib.error, urllib.request
+import argparse, json, os, sys, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
 REPO = os.environ.get("GATE_WATCH_REPO", "AlexYedi/Empire_State_Events_Pipeline_Take_3")
@@ -117,12 +118,38 @@ def findings(now, lookback):
     return found
 
 
+def bot_dm(text):
+    """On the mini: post to Alex's DM as the ESEP bot (the same app and DM as the email digests and alert.py).
+    Returns None when the bot files are absent (the cloud copy), so the caller falls back to the webhook.
+    Text is escaped (& < >) so a branch name can't ping or link."""
+    priv = os.path.expanduser(os.environ.get("ESEP_PRIVATE") or "~/Developer/esep-private")
+    try:
+        conf = json.load(open(os.path.join(priv, "slack.json"), encoding="utf-8"))
+        tok = open(os.path.join(priv, "slack-bot-token"), encoding="utf-8").read().strip()
+    except (OSError, ValueError):
+        return None
+    esc = str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    data = urllib.parse.urlencode({"channel": conf["dm_channel"], "text": esc, "parse": "none",
+                                   "unfurl_links": "false", "unfurl_media": "false"}).encode()
+    req = urllib.request.Request("https://slack.com/api/chat.postMessage", data=data,
+                                 headers={"Authorization": f"Bearer {tok}"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            out = json.load(r)
+        return "Slack DM (bot)" if out.get("ok") else f"Slack bot error: {out.get('error')}"
+    except Exception as e:
+        return f"Slack bot send failed ({type(e).__name__})"
+
+
 def slack(text, dry):
-    url = env_key("SLACK_WEBHOOK_URL")
     if dry:
         return "dry run; Slack skipped"
+    via_bot = bot_dm(text)          # mini: the ESEP bot's DM
+    if via_bot is not None:
+        return via_bot
+    url = env_key("SLACK_WEBHOOK_URL")   # cloud copy: the ESEP app's incoming webhook (#esep-alerts)
     if not url:
-        return "no SLACK_WEBHOOK_URL; stdout only"
+        return "no Slack bot or SLACK_WEBHOOK_URL; stdout only"
     req = urllib.request.Request(url, data=json.dumps({"text": text}).encode(),
                                  headers={"Content-Type": "application/json"})
     try:
