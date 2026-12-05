@@ -35,6 +35,7 @@ For each person that gets research:
 
 ```
 #### [Name] — [Title, Company] ([Role])
+- **Pronouns:** [as stated by a source you fetched — e.g. `she/her — <url>`] OR `unstated` (YED-292: never from a name or photo; `unstated` means they/them or the name in every line you and later stages write)
 - **Known POV / Bio:** [what they're known for, public positioning, where they sit in the discourse]
 - **Career arc (historical spine, added 2026-08-21):** the sourced through-line — prior roles / companies founded / notable prior work → **how their current POV formed** (the experiences that shaped it) → where they landed now. Dates and named prior work, not adjectives. This is raw material for the Deep Read's people narrative; gather *facts*, not prose. Cite anything specific in the Evidence Ledger. If the arc isn't discoverable, say so plainly.
 - **Recent activity (last 6mo):** [talks, posts, articles, podcast appearances — name specific items, link or date]
