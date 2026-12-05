@@ -65,7 +65,7 @@ def main():
     ch = dm["channel"]["id"]
     call(tok, "chat.postMessage", channel=ch,
          text="ESEP is connected. News digests (06:30, 12:00, 17:00) will arrive here. "
-              "React to an item with ✅ act, 👀 knew it or 🔇 noise; reply in its thread to ask for more.")
+              "React to an item with ✅ act, 👀 knew it or 🔇 noise. Thread replies aren't read yet (ADR-19).")
     old = os.umask(0o077)
     try:
         with open(OUT, "w") as f:

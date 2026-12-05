@@ -15,7 +15,8 @@ PY="${PY:-.venv/bin/python}"
 EC=.claude/scripts/email_channel.py
 BUDGET="${EMAIL_BUDGET_USD:-4}"
 MODE="${EMAIL_MODE:-${1:-auto}}"   # EMAIL_MODE=catchup forces a digest batch (dry runs)
-FAIL=0
+FAIL=0       # reader / check / route / digest
+TFAIL=0      # HubSpot tasks, kept apart so a task failure can't mask a failed reader batch
 
 OUT="$("$PY" "$EC" fetch --mode "$MODE")"; RC=$?
 RUN="${OUT##*$'\n'}"
@@ -40,7 +41,7 @@ fi
 
 # Hiring -> HubSpot tasks on every run (a failed write stays queued and retries here next run).
 "$PY" "$EC" tasks; TRC=$?
-[[ $TRC -ne 0 && $TRC -ne 10 ]] && { echo "   tasks failed (exit $TRC); hiring stays queued"; FAIL=9; }
+[[ $TRC -ne 0 && $TRC -ne 10 ]] && { echo "   tasks failed (exit $TRC); hiring stays queued"; TFAIL=9; }
 
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
 if [[ "$M" == (catchup|midday|closeout) ]]; then
@@ -51,8 +52,9 @@ if [[ "$M" == (catchup|midday|closeout) ]]; then
     "$PY" "$EC" prune; PRC=$?; [[ $PRC -ne 0 && $PRC -ne 10 ]] && echo "   prune failed (exit $PRC)"
   fi
 fi
-if [[ $FAIL -ne 0 && $FAIL -ne 9 && "$M" == (catchup|midday|closeout) ]]; then
-  echo "   reader/check/route failed: no digest this run; the next wake retries the slot with a clean batch"
+if [[ $FAIL -ne 0 && "$M" == (catchup|midday|closeout) ]]; then
+  "$PY" "$EC" reopen --run "$RUN"
+  echo "   reader/check/route failed: no digest this run; slot reopened, the next wake reruns the batch"
 else
   # The digest goes out once per slot (06:30, 12:00, 17:00). It runs on every wake, so a failed send retries on the
   # next one; `digest` decides whether the current slot is still owed.
@@ -71,5 +73,6 @@ if [[ "$M" == "catchup" ]]; then
   "$PY" "$EC" revisit; RRC=$?
   [[ $RRC -ne 0 && $RRC -ne 10 ]] && echo "   revisit failed (exit $RRC)"
 fi
+[[ $FAIL -eq 0 ]] && FAIL=$TFAIL
 echo "EMAIL: done ($M), exit $FAIL"
 exit $FAIL

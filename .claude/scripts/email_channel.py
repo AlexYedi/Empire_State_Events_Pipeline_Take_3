@@ -625,12 +625,28 @@ def digest_slot(now: dt.datetime) -> str | None:
 
 def mode_for(now: dt.datetime, cur: dict) -> str:
     """auto mode: the first wake at/after 06:30 runs the catch-up, at/after 12:00 the midday batch, at/after 17:00
-    the close-out, else a code-only poll. A late wake runs the latest missed batch, which reads everything an
-    earlier missed one would have (at most once per local day each)."""
-    slot = digest_slot(now)
-    if slot and cur.get(f"{slot}_on") != local(now).date().isoformat():
-        return slot
+    the close-out, else a code-only poll. A late wake runs the EARLIEST slot not yet run today, so the morning digest
+    (week overview, roles roster, Monday upkeep) is never skipped; the next wake runs the next slot. Each slot runs
+    at most once per local day; `reopen` clears a slot whose batch failed so the next wake retries it."""
+    day, t = local(now).date().isoformat(), local(now).time()
+    for m, at in DIGESTS:
+        if t >= at and cur.get(f"{m}_on") != day:
+            return m
     return "poll"
+
+
+def cmd_reopen(a) -> int:
+    """After a failed reader/check/route on a digest wake: clear that slot's day marker so the next wake reruns the
+    batch (the queued newsletters were kept). A poll run has no slot to reopen."""
+    run = load(os.path.join(a.run, "run.json"), {}) or {}
+    m, cur = run.get("mode"), cursor()
+    day = local(now_utc()).date().isoformat()
+    if m in DIGEST_MODES and cur.get(f"{m}_on") == day:
+        cur.pop(f"{m}_on")
+        save_cursor(cur)
+        print(f"EMAIL reopen: {m} slot reopened; the next wake retries it", file=sys.stderr)
+        return 0
+    return EXIT_SILENT
 
 
 def new_ids(g: Gmail, cur: dict, now: dt.datetime) -> tuple[list[str], str, str]:
@@ -1108,7 +1124,9 @@ class HubSpot:
             raise HubSpotError("no HUBSPOT_PRIVATE_APP_TOKEN in .env")
         self.calls = 0
 
-    def call(self, method: str, p: str, body=None) -> dict:
+    def call(self, method: str, p: str, body=None, retry_ambiguous: bool = True) -> dict:
+        """retry_ambiguous=False (task creates): a network error or 5xx may mean HubSpot already created it, so raise
+        instead of resending; the caller reconciles by subject on the next run."""
         is_search = method == "POST" and p.endswith("/search") and p.startswith("/crm/v3/objects/")
         is_batch_read = method == "POST" and p == "/crm/v3/objects/tasks/batch/read"
         if method != "GET" and not is_search and not is_batch_read and not p.startswith(TASK_WRITE_PATHS):
@@ -1124,12 +1142,12 @@ class HubSpot:
                     raw = r.read()
                     return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as e:
-                if e.code in (429, 502, 503, 504) and n < 3:
+                if (e.code == 429 or (e.code in (502, 503, 504) and retry_ambiguous)) and n < 3:
                     time.sleep(2 * (n + 1))
                     continue
                 raise HubSpotError(f"{method} {p.split('?')[0]}: HTTP {e.code}")
             except (urllib.error.URLError, TimeoutError) as e:
-                if n < 3:
+                if retry_ambiguous and n < 3:
                     time.sleep(2 * (n + 1))
                     continue
                 raise HubSpotError(f"{method} {p}: {type(e).__name__}")
@@ -1157,7 +1175,7 @@ class _ReadOnly:
     def search(self, *a, **k):
         return self._hs.search(*a, **k)
 
-    def call(self, method, p, body=None):
+    def call(self, method, p, body=None, **_):
         raise HubSpotError(f"dry run: refused {method} {p}")
 
 
@@ -1177,7 +1195,8 @@ def role_for(h: dict, roles: list[dict]) -> dict | None:
     text = f"{h.get('subject', '')} {h.get('headline', '')}".lower()
     for r in roles:                   # each role carries its own domain (a role without a Company URL has "")
         host = r.get("domain") or ""
-        if (host and domain_in(dom, (host,))) or (len(r.get("company") or "") >= 3 and r["company"].lower() in text):
+        name = (r.get("company") or "").lower()
+        if (host and domain_in(dom, (host,))) or (len(name) >= 3 and re.search(rf"\b{re.escape(name)}\b", text)):
             return r
     return None
 
@@ -1203,7 +1222,9 @@ def find_links(hs, h: dict, role: dict | None) -> tuple[list[tuple[str, str]], l
     if len(parts) >= 2 and dom:
         res = hs.search("contacts", [{"propertyName": "firstname", "operator": "EQ", "value": parts[0]},
                                      {"propertyName": "lastname", "operator": "EQ", "value": parts[-1]}],
-                        ["firstname", "lastname", "hs_email_domain"])
+                        ["firstname", "lastname", "hs_email_domain"], limit=100)
+        if len(res) >= 100:           # a full page can hide a second match: uniqueness unknown, so no link
+            res = []
         res = [r for r in res if ((r.get("properties") or {}).get("hs_email_domain") or "").lower() == dom]
         if len(res) == 1:
             contact = res[0]["id"]
@@ -1216,8 +1237,9 @@ def find_links(hs, h: dict, role: dict | None) -> tuple[list[tuple[str, str]], l
 def task_key(h: dict) -> str:
     """One task per Gmail thread. LinkedIn starts a new email thread for every message in one conversation, so
     LinkedIn relays key on the sender's display name instead."""
-    if domain_in(h.get("from_domain") or "", ("linkedin.com",)) and h.get("from_name"):
-        return "li:" + " ".join(h["from_name"].lower().split())
+    name = " ".join((h.get("from_name") or "").lower().split())
+    if domain_in(h.get("from_domain") or "", ("linkedin.com",)) and name and "linkedin" not in name:
+        return "li:" + name       # a generic sender ("LinkedIn", "LinkedIn Messaging") stays one task per thread
     return h.get("thread_id") or h["id"]
 
 
@@ -1238,7 +1260,8 @@ def task_body(entries: list[dict], role: dict | None, named: list[str]) -> str:
     tid = entries[-1].get("thread_id")
     if tid and re.fullmatch(r"[0-9a-f]{8,24}", tid):
         out.append(f'<p><a href="https://mail.google.com/mail/u/0/#all/{tid}">Open the thread in Gmail</a></p>')
-    out.append("<p>Logged by the ESEP email channel (YED-584). Log notes here as the process moves.</p>")
+    out.append("<p>Logged by the ESEP email channel (YED-584). ESEP rewrites this description when a new email "
+               "arrives in the thread, so log your notes as a HubSpot note or comment on this task, not here.</p>")
     return "".join(out)
 
 
@@ -1292,21 +1315,39 @@ def cmd_tasks(a, hs=None, now=None) -> int:
                 continue
             links, named = find_links(hs, new[-1], role)
             props = task_props(entries, role, named, now)
+            action = None
+            if not rec.get("task_id") and rec.get("pending"):
+                # an earlier create may have landed without its reply: adopt it rather than create a second task
+                hit = hs.search("tasks", [{"propertyName": "hs_task_subject", "operator": "EQ",
+                                           "value": rec["pending"]["subject"]}], ["hs_task_subject"])
+                if hit:
+                    rec["task_id"], rec["created"] = hit[0]["id"], rec.pop("pending")["at"]
             if rec.get("task_id"):
-                hs.call("PATCH", f"/crm/v3/objects/tasks/{rec['task_id']}", {"properties": props})
-                for obj, oid in links:
-                    if (obj, oid) not in {tuple(x) for x in rec.get("links") or []}:
-                        hs.call("PUT", f"/crm/v4/objects/tasks/{rec['task_id']}/associations/default/{obj}/{oid}")
-                action = "updated"
-            else:
+                try:
+                    hs.call("PATCH", f"/crm/v3/objects/tasks/{rec['task_id']}", {"properties": props})
+                    for obj, oid in links:
+                        if (obj, oid) not in {tuple(x) for x in rec.get("links") or []}:
+                            hs.call("PUT", f"/crm/v4/objects/tasks/{rec['task_id']}/associations/default/{obj}/{oid}")
+                    action = "updated"
+                except HubSpotError as e:
+                    if "HTTP 404" not in str(e):
+                        raise
+                    rec.pop("task_id")    # Alex deleted the task in HubSpot: start a new one, don't wedge the thread
+                    rec["links"] = []
+            if not action:
+                rec["pending"] = {"subject": props["hs_task_subject"], "at": iso(now)}
+                tasks[tid] = rec
+                dump(tasks, path("hubspot-tasks.json"))
                 r = hs.call("POST", "/crm/v3/objects/tasks", {"properties": props, "associations": [
                     {"to": {"id": oid}, "types": [{"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": ASSOC[obj]}]}
-                    for obj, oid in links]})
+                    for obj, oid in links]}, retry_ambiguous=False)
                 rec["task_id"] = r["id"]
                 rec["created"] = iso(now)
+                rec.pop("pending", None)
                 action = "created"
             rec.update({"entries": entries, "links": [list(x) for x in links], "updated": iso(now)})
             tasks[tid] = rec
+            dump(tasks, path("hubspot-tasks.json"))   # persisted per task: a crash later can't lose this id
             done |= {x["id"] for x in new}
             print(f"  task {action}: {rec['task_id']} ({len(links)} link(s), {len(entries)} email(s) in thread)",
                   file=sys.stderr)
@@ -1316,8 +1357,11 @@ def cmd_tasks(a, hs=None, now=None) -> int:
         f = path("previews", f"tasks-{now.strftime('%Y%m%dT%H%M%SZ')}.json")
         dump(previews, f)
         print(f)
-        print(f"EMAIL tasks (dry run): {len(previews)} task(s) previewed, nothing sent; queue kept", file=sys.stderr)
-        return 0
+        for x in failed:
+            print("  preview failed:", x, file=sys.stderr)
+        print(f"EMAIL tasks (dry run): {len(previews)} task(s) previewed, {len(failed)} failed, nothing sent; "
+              "queue kept", file=sys.stderr)
+        return 0 if not failed else 9
     dump(tasks, path("hubspot-tasks.json"))
     dump([h for h in hq if h["id"] not in done], path("hiring-queue.json"))
     for x in failed:
@@ -2028,8 +2072,8 @@ def selftest() -> bool:
     t("mode: late wake still runs the missed catch-up", mode_for(ny(9, 0), {}) == "catchup")
     t("mode: 12:00 = midday", mode_for(ny(12, 0), {"catchup_on": "2026-12-07"}) == "midday")
     t("mode: 17:00 = closeout", mode_for(ny(17, 0), {"catchup_on": "2026-12-07", "midday_on": "2026-12-07"}) == "closeout")
-    t("mode: a late 13:00 wake with nothing run takes the midday batch (it reads the morning's queue too)",
-      mode_for(ny(13, 0), {}) == "midday")
+    t("mode: a late 13:00 wake with nothing run takes the morning batch first, then midday on the next wake",
+      mode_for(ny(13, 0), {}) == "catchup" and mode_for(ny(13, 30), {"catchup_on": "2026-12-07"}) == "midday")
     t("slot: none before 06:30, latest slot after", digest_slot(ny(6, 0)) is None and digest_slot(ny(18, 0)) == "closeout")
     t("mode: before 06:30 = poll", mode_for(ny(5, 0), {}) == "poll")
     # manifest check
@@ -2303,7 +2347,7 @@ def selftest() -> bool:
                             {"id": "P2", "properties": {"hs_email_domain": "other.com"}}]
                 return []
 
-            def call(self, method, p, body=None):
+            def call(self, method, p, body=None, **_):
                 self.writes.append((method, p, body))
                 return {"id": "T1"} if method == "POST" else {}
         # A live role with no Company URL comes first: before this fix, roles and role_domains were paired by
@@ -2358,8 +2402,63 @@ def selftest() -> bool:
           and task_key({"from_domain": "modal.com", "from_name": "Adam O.", "thread_id": "a"}) == "a")
         t("tasks: dry run writes nothing to HubSpot and keeps the queue", fh4.writes == []
           and len(load(path("hiring-queue.json"))) == 1)
+        class FailHS(FakeHS):
+            def search(self, *a_, **k_):
+                raise HubSpotError("POST /crm/v3/objects/companies/search: HTTP 403")
+        dump([{**h1, "id": "h5", "thread_id": "T5"}], path("hiring-queue.json"))
+        t("tasks: a dry run whose HubSpot searches fail exits 9, not 0",
+          cmd_tasks(argparse.Namespace(), hs=FailHS(), now=ny(11, 0).replace(day=9)) == 9)
         os.environ.pop("EMAIL_DRY_RUN", None)
         os.environ.pop("INBOX_WATCH_DIR", None)
+        # Alex deleted the task in HubSpot: the next email recreates it instead of failing every 30 minutes
+        class GoneHS(FakeHS):
+            def call(self, method, p, body=None, **_):
+                self.writes.append((method, p, body))
+                if method == "PATCH":
+                    raise HubSpotError(f"PATCH {p}: HTTP 404")
+                return {"id": "T9"} if method == "POST" else {}
+        dump([{**h1, "id": "h6", "headline": "Offer call", "date": "2026-12-09T18:00:00Z"}], path("hiring-queue.json"))
+        gh = GoneHS()
+        rc = cmd_tasks(argparse.Namespace(), hs=gh, now=ny(14, 0).replace(day=9))
+        t("tasks: a task deleted in HubSpot (404) is recreated, the thread isn't wedged",
+          rc == 0 and [w[0] for w in gh.writes] == ["PATCH", "POST"]
+          and load(path("hubspot-tasks.json"))["18c2f0a1b2c3d4e5"]["task_id"] == "T9")
+        # a create whose reply was lost: the next run adopts the task by its subject instead of creating a second one
+        tk = load(path("hubspot-tasks.json"))
+        tk["T7"] = {"entries": [], "pending": {"subject": "Job search: Lost reply", "at": "2026-12-09T15:00:00Z"}}
+        dump(tk, path("hubspot-tasks.json"))
+        class AdoptHS(FakeHS):
+            def search(self, obj, filters, props, limit=5):
+                return [{"id": "T7X"}] if obj == "tasks" else []
+        dump([{**h1, "id": "h7", "thread_id": "T7", "from_domain": "greenhouse.io"}], path("hiring-queue.json"))
+        ah = AdoptHS()
+        cmd_tasks(argparse.Namespace(), hs=ah, now=ny(15, 0).replace(day=9))
+        rec7 = load(path("hubspot-tasks.json"))["T7"]
+        t("tasks: a pending create is adopted by subject, never created twice",
+          [w[0] for w in ah.writes] == ["PATCH"] and rec7["task_id"] == "T7X" and "pending" not in rec7)
+        t("tasks: a generic LinkedIn sender name stays one task per thread",
+          task_key({"from_domain": "linkedin.com", "from_name": "LinkedIn Messaging", "thread_id": "a"}) == "a")
+        t("tasks: a company name matches on word boundaries only (Box is not inbox)",
+          role_for({"subject": "Check your inbox", "headline": ""}, [{"company": "Box", "domain": ""}]) is None
+          and role_for({"subject": "Box recruiter", "headline": ""}, [{"company": "Box", "domain": ""}]) is not None)
+        class FullPageHS(FakeHS):
+            def search(self, obj, filters, props, limit=5):
+                if obj == "contacts":
+                    return [{"id": f"P{i}", "properties": {"hs_email_domain": "modal.com"}} for i in range(limit)][:1] \
+                        + [{"id": f"Q{i}", "properties": {"hs_email_domain": "x.com"}} for i in range(limit - 1)]
+                return []
+        links, _ = find_links(FullPageHS(), {"from_name": "Jane Doe", "from_domain": "modal.com"}, None)
+        t("tasks: a full page of name matches never links a contact (a second match may be past the page)",
+          not [x for x in links if x[0] == "contacts"])
+        # a failed reader batch on a digest wake reopens the slot, so the next wake reruns it
+        rd = os.path.join(tmp, "reopen-run")
+        os.makedirs(rd, exist_ok=True)
+        dump({"mode": "midday"}, os.path.join(rd, "run.json"))
+        cur_ = cursor()
+        cur_["midday_on"] = local(now_utc()).date().isoformat()
+        save_cursor(cur_)
+        cmd_reopen(argparse.Namespace(run=rd))
+        t("reopen: a failed digest batch clears its slot marker", "midday_on" not in cursor())
     print("selftest", "PASS" if ok else "FAIL")
     return ok
 
@@ -2374,7 +2473,7 @@ def main(argv=None) -> int:
     f.add_argument("--mode", choices=("auto", "poll") + DIGEST_MODES, default="auto")
     f.add_argument("--run")
     f.add_argument("--now")
-    for name in ("plan", "check", "route"):
+    for name in ("plan", "check", "route", "reopen"):
         sub.add_parser(name).add_argument("--run", required=True)
     sub.add_parser("tasks", help="hiring queue -> HubSpot tasks")
     sub.add_parser("reactions", help="read reactions on recent digest messages")
@@ -2399,7 +2498,7 @@ def main(argv=None) -> int:
         c = context_for(local(now_utc()).date(), refresh=a.refresh)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in c.items()}, indent=1))
         return 0
-    fn = {"fetch": cmd_fetch, "plan": cmd_plan, "check": cmd_check, "route": cmd_route, "tasks": cmd_tasks,
+    fn = {"fetch": cmd_fetch, "plan": cmd_plan, "check": cmd_check, "route": cmd_route, "reopen": cmd_reopen, "tasks": cmd_tasks,
           "reactions": cmd_reactions, "digest": cmd_digest, "prune": cmd_prune, "sender": cmd_sender, "audit": cmd_audit,
           "spot-check": cmd_spot_check, "revisit": cmd_revisit, "heartbeat": cmd_heartbeat}.get(a.cmd)
     if not fn:
