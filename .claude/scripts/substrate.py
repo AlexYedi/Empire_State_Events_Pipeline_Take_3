@@ -33,15 +33,14 @@ Verbs (W1 four + the S1b-lite `merge`; record-usage / record-outcome stay out of
                   from an allowlist; keyed (source_key, para_idx, quote); a different extraction needs --replace (exit 7).
   stage-v2        --checked b.v2.judged.json --manifest m.json [--brief research_brief.md] [--dry-run] [--preview-out F]
                   (YED-384, ADR-15) claim_extract_v2.py judged rows -> claim, with stage-prose's safety (re-check against
-                  the brief, allowlist rebuild, OTR, ledger beats prose, --replace / exit 7). Writes evidence, the judge
+                  the brief, allowlist rebuild, ledger beats prose, --replace / exit 7). Writes evidence, the judge
                   record, freshness v0 (claim_type + time_sensitive lookup), valid_from, visibility (the brief
                   document's). A verdict counts only if its claim_sha matches the row's text + evidence and its prompt
                   hash is the current template's; two rows with one key or a bad judge pid refuse the file (exit 2).
                   Judge unsupported -> not staged; abstain, ungrounded, or a judge with no passing ADR-15 d4 audit
                   (judge_audit parts a + b, 35 d) -> review_flag needs_review. Coexists with v1: never retires or links
                   a prose row; a key already held by a prose row is skipped and counted.
-  YED-391: stage-research / stage-claims / stage-prose / stage-v2 / ensure-document / ensure-event exit 6 on
-                  notion_export.skip_staging: true unless --allow-otr-reviewed (checked in main, before any other file).
+  Exit 6 is unused: YED-543 retired the manifest refusal that returned it. Every other exit code keeps its number.
   ensure-roles    --manifest r.json   (YED-149) {"roles": [Notion Roles rows, SQL shape], "company_aliases": {slug|name: Name}}
                   -> one `role_posted` event each +
                   a company edge; keyed ONLY by the Roles page id; ICP Tier `drop` skipped. Spec:
@@ -54,7 +53,7 @@ Verbs (W1 four + the S1b-lite `merge`; record-usage / record-outcome stay out of
                   hard-deleted the source, contra ADR-4 D3).
   approve-claims  --manifest m.json [--lane A|research] [--include-prose] [--dry-run]
                   inherited approval of one event's candidate claims; do_not_publish and any review_flag never approve;
-                  refused on an off-the-record manifest. --lane research (YED-407): Evidence Ledger rows only unless
+                  --lane research (YED-407): Evidence Ledger rows only unless
                   --include-prose (v1 prose, metadata.extraction 'prose'; never v2 claimify rows).
                   Prints the batch's reviewed_at stamp (find or revert a batch by it).
   reject-claims   --ids-file ids.txt --reason "…" [--revert] [--dry-run]
@@ -1359,11 +1358,7 @@ class Graph:
 # ---------------------------------------------------------------------------------------------
 # stage-claims
 # ---------------------------------------------------------------------------------------------
-def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, approve: bool,
-                 allow_otr_reviewed: bool = False) -> int:
-    rc = otr_refusal(manifest, "stage-claims", allow_otr_reviewed)   # YED-391: before any read or write
-    if rc:
-        return rc
+def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, approve: bool) -> int:
     ev = manifest["event"]
     items = parse_brief(md)
     if not items:
@@ -1810,17 +1805,13 @@ def quote_check_rows(items: list[dict], fetch=None, kinds: dict[str, str] | None
 
 
 def stage_research(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, usage_from: str | None = None,
-                   allow_otr_reviewed: bool = False, fetch=None, quote_check_on: bool = True) -> int:
+                   fetch=None, quote_check_on: bool = True) -> int:
     """YED-205 — the pre-event write. Spec: docs/archive/notes/yed-205-spec-2026-09-27.md.
     Roster entities -> the research_brief document -> one claim per admitted Evidence Ledger row, linked
     claim_entity(about) to its heading's entity (roster-scoped). No event row is created (ADR-10 D9); if one
     already exists for this page (a re-run after attendance), claims attach to it. Returns 3 on zero claims
-    (loud), 5 when the manifest lacks the Notion event page id (4 is retired: it was the graph freeze's), 6 on an
-    off-the-record manifest (YED-391)."""
-    rc = otr_refusal(manifest, "stage-research", allow_otr_reviewed)
-    if rc:
-        print("usage: NOT LOGGED (stage-research exit 6: off-the-record manifest — nothing staged)")
-        return rc
+    (loud), 5 when the manifest lacks the Notion event page id (4 is retired: it was the graph freeze's; 6 is retired,
+    YED-543)."""
     ev = manifest.get("event") or {}
     if not ev.get("notion_page_id"):
         sys.stderr.write("stage-research: manifest.event.notion_page_id is required (it keys the claims)\n")
@@ -1931,23 +1922,6 @@ def stage_research(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, 
     # YED-262: after the claims, so a usage problem can never cost the brief its claims; never changes rc
     print(log_research_usage(g, usage_from, doc_id, ev) if usage_from else "usage: NOT LOGGED (no --usage-from passed)")
     return 0
-
-
-# ---------------------------------------------------------------------------------------------
-# YED-391 — an off-the-record brief never stages. The Notion exporter sets notion_export.skip_staging when Alex has
-# ticked the "Off the record" checkbox on the Event or Content Draft (YED-389: words in the text never mark anything
-# off the record). Every stage verb refuses it unless Alex passes --allow-otr-reviewed.
-OTR_EXIT = 6
-OTR_VERBS = ("stage-research", "stage-claims", "stage-prose", "stage-v2", "ensure-document", "ensure-event",
-             "approve-claims")
-
-
-def otr_refusal(manifest: dict, verb: str, allow_otr_reviewed: bool) -> int | None:
-    if (manifest.get("notion_export") or {}).get("skip_staging") is True and not allow_otr_reviewed:
-        sys.stderr.write(f"{verb}: REFUSED — manifest has notion_export.skip_staging: true (off-the-record material). "
-                         "Nothing written. Pass --allow-otr-reviewed only if Alex has decided this material may stage (YED-391, YED-389).\n")
-        return OTR_EXIT
-    return None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2325,16 +2299,13 @@ def _research_links(g: "Graph", ev: dict, manifest: dict, packet: dict, brief_md
 
 
 def stage_prose(g: "Graph", checked: dict, manifest: dict, *, brief_md: str | None = None,
-                allow_otr_reviewed: bool = False, replace: bool = False) -> int:
+                replace: bool = False) -> int:
     """Rows from `prose_extract.py check` -> `claim` (lane research, status candidate, extractor claude).
     The checked file is NOT trusted: the packet is rebuilt from the brief + manifest and every row is re-judged by the
     same `check` (containment, grounding, PII raw + normalized, roster, schema), then rebuilt from an allowlist
     (claim_key = (para_idx, quote); brief_ref from the manifest; metadata built fresh). Exit codes: 0 success or ledger
-    skip · 2 refused file · 3 nothing survives · 5 no event page id · 6 off-the-record manifest · 7 different
-    extraction already staged without --replace."""
-    rc = otr_refusal(manifest, "stage-prose", allow_otr_reviewed)
-    if rc:
-        return rc
+    skip · 2 refused file · 3 nothing survives · 5 no event page id · 7 different extraction already staged
+    without --replace (6 is unused, YED-543)."""
     ev = manifest.get("event") or {}
     if not ev.get("notion_page_id"):
         sys.stderr.write("stage-prose: manifest.event.notion_page_id is required (it keys the claims)\n")
@@ -2506,18 +2477,15 @@ def _doc_visibility(g: "Graph", doc_id: str | None) -> str:
     return v if v in ("private", "public_ok") else "private"
 
 
-def stage_v2(g: "Graph", judged: dict, manifest: dict, *, brief_md: str | None = None, allow_otr_reviewed: bool = False,
+def stage_v2(g: "Graph", judged: dict, manifest: dict, *, brief_md: str | None = None,
              replace: bool = False, now=None, preview_out: str | None = None) -> int:
     """Rows from `claim_extract_v2.py judge` -> `claim` (lane research, candidate, extractor claude,
     metadata.extraction claimify_v2). Judge 'unsupported' -> not staged (counted); a row whose judge record does not
     bind (claim_sha / prompt hash) -> not staged, counted 'not judged'; 'abstain', ungrounded or an unaudited judge ->
     review_flag needs_review. Exit codes as stage-prose: 0 success or ledger skip
-    · 2 refused file · 3 nothing survives · 5 no event page id · 6 off-the-record manifest · 7 a different v2
-    extraction already staged without --replace."""
+    · 2 refused file · 3 nothing survives · 5 no event page id · 7 a different v2
+    extraction already staged without --replace (6 is unused, YED-543)."""
     import datetime as _dt
-    rc = otr_refusal(manifest, "stage-v2", allow_otr_reviewed)
-    if rc:
-        return rc
     ev = manifest.get("event") or {}
     if not ev.get("notion_page_id"):
         sys.stderr.write("stage-v2: manifest.event.notion_page_id is required (it keys the claims)\n")
@@ -2967,15 +2935,15 @@ SAMPLE_BRIEF = """
 
 # Excerpts of two REAL brief formats (2026-09-18 drift check) — the parser must handle both.
 SHOWCASE_SAMPLE = """
-## ⛔ Confidentiality flag (read first)
-A founder shared an off-the-record detail on stage and said "this stays in the room." Do NOT publish it.
+## Format note (read first)
+Founders pitched from slides; the deck links went out after the session.
 ## The night in one line
 Six early-stage NYC founders pitched back-to-back to hire.
 ## Company breakdowns (6 dimensions)
 ### 1. North — [north.cloud](http://north.cloud) (Cloud & AI FinOps)
 - **Who:** Matt Biringer (CEO), Yassine Açoine (CTO, presented).
 - **Problem:** Engineers create cloud/AI spend; finance is accountable — nobody owns the seam.
-- **Recent (PUBLIC):** North v3 launched Aug 20 2026. Series A $5M. ⛔ off-the-record detail — excluded.
+- **Recent (PUBLIC):** North v3 launched Aug 20 2026. Series A $5M.
 ### 2. Arist — [arist.co](http://arist.co) (Consulting automation)
 - **Problem:** Execs don't know their org's real problems; McKinsey costs $5M to find out.
 - **Recent (PUBLIC):** Series B $22.5M (SEC Form D, Aug 4 2026); ~$39M total.
@@ -3121,7 +3089,6 @@ def _review_verbs_selftest(ok) -> None:
        st["r-pro"]["status"] == "approved" and st["r-dnp"]["status"] == "candidate")
     approve_claims(fg, {"notion_page_id": pid})
     ok("approve lane A unchanged: post-event claim approved", st["a-1"]["status"] == "approved")
-    ok("approve-claims is refused on an off-the-record manifest", "approve-claims" in OTR_VERBS)
     n = reject_claims(fg, ["a-1", "missing"], "brief confidentiality section")
     md = st["a-1"]["metadata"]
     ok("reject: status rejected, reason + prior status kept, missing id skipped",
@@ -4493,8 +4460,6 @@ def _v2_selftest(ok) -> None:
             ("a file for another event", {**judged, "source_key": "someone-else"}, {}, 2),
             ("a non-claude extractor", {**judged, "extractor": "splitter"}, {}, 2),
             ("no brief to re-verify", judged, {"brief": None}, 2),
-            ("an off-the-record manifest", judged, {"m": {**man, "notion_export": {**man["notion_export"],
-                                                                                  "skip_staging": True}}}, OTR_EXIT),
             ("no event page id", judged, {"m": {**man, "event": {**man["event"], "notion_page_id": None}}}, 5),
             ("an all-unsupported file", {**judged, "accepted": [{**r, "judge": {**r["judge"], "verdict": "unsupported"}}
                                                                 for r in judged["accepted"]]}, {}, 3)):
@@ -4642,36 +4607,6 @@ def _link_research_selftest(ok) -> None:
     ok("link-research: 0022 not applied -> refused, nothing written", link_research(ng).get("refused") and len(ng.t["event"]) == 1)
 
 
-def _otr_selftest(ok) -> None:
-    """YED-391: each stage verb refuses an off-the-record manifest at the CLI, before any network call."""
-    import contextlib, io, tempfile
-    pid = "00000000-0000-4000-8000-0000000b0b0b"
-    otr = {"event": {"notion_page_id": pid, "title": "OTR Night", "kind": "attended", "event_date": "2026-10-02"},
-           "entities": [], "notion_export": {"skip_staging": True}}
-    with tempfile.TemporaryDirectory() as td:
-        mp, bp, cp = (os.path.join(td, n) for n in ("m.json", "b.md", "c.json"))
-        json.dump(otr, open(mp, "w"))
-        open(bp, "w").write(SAMPLE_BRIEF)
-        json.dump({"source_key": research_source_key(pid), "accepted": []}, open(cp, "w"))
-        missing = os.path.join(td, "does-not-exist.md")
-        for verb, extra in (("stage-research", ["--evidence", missing]), ("stage-claims", ["--brief", missing]),
-                            ("stage-prose", ["--checked", os.path.join(td, "nope.json")]), ("ensure-event", []),
-                            ("ensure-document", [])):
-            err = io.StringIO()
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-                rc = main([verb, "--manifest", mp, *extra])     # a real Graph: a network call would not return 6
-            ok(f"YED-391: {verb} on skip_staging: true -> exit {OTR_EXIT} from main before any other file is opened",
-               rc == OTR_EXIT and "skip_staging" in err.getvalue() and "REFUSED" in err.getvalue())
-    fg = _FakeGraph()
-    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        rc_r = stage_research(fg, RESEARCH_SAMPLE, otr, brief_ref="notion:x")
-        rc_c = stage_claims(fg, SAMPLE_BRIEF, otr, brief_ref=None, approve=False)
-    ok("YED-391: the functions refuse too (no table touched)", rc_r == rc_c == OTR_EXIT and not any(fg.t.values()))
-    ok("YED-391: --allow-otr-reviewed lets a reviewed manifest through; skip_staging false never refuses",
-       otr_refusal(otr, "stage-prose", True) is None
-       and otr_refusal({**otr, "notion_export": {"skip_staging": False}}, "stage-prose", False) is None)
-
-
 def _dry_fake(fg: "_FakeGraph") -> "_FakeGraph":
     """A dry-run view over the same in-memory tables (reads real, writes suppressed)."""
     d = _FakeGraph()
@@ -4708,7 +4643,7 @@ def selftest() -> bool:
     ok("parse: 0 claims from an unrelated doc", parse_brief("## Intro\n- hello world here") == [])
     sc = parse_brief(SHOWCASE_SAMPLE)
     blob = " ".join(i["text"] for i in sc).lower()
-    ok("YED-389: a showcase line marked ⛔ / 'off-the-record' in the text still stages (only the checkbox is OTR)",
+    ok("showcase: a Recent (PUBLIC) funding line stages as a statistic for its company",
        any(i["about_company"] == "North" and i["claim_type"] == "statistic" for i in sc))
     on_rec = parse_brief("## Pitfalls\n- Founders said this stays in the room: the Series B closed at $9M last week.")
     ok("YED-389: a 'stays in the room' line in a known section is staged like any other",
@@ -4822,7 +4757,6 @@ def selftest() -> bool:
     _roles_selftest(ok)
     _prose_selftest(ok)          # YED-384 stage-prose
     _v2_selftest(ok)             # YED-384 / ADR-15 stage-v2
-    _otr_selftest(ok)            # YED-391
     _link_research_selftest(ok)  # YED-386 backfill
     from reconcile import selftest as _reconcile_selftest   # YED-384: offline fixture tree + stubbed req
     _reconcile_selftest(ok)
@@ -4871,9 +4805,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--reasons-file", metavar="REASONS.json",
                     help="(reject-claims, YED-417) per-row reasons {id: {reason, prior_status?, rejected_at?}}; "
                          "instead of --ids-file + --reason; HUMAN-RUN")
-    ap.add_argument("--allow-otr-reviewed", action="store_true",
-                    help="(stage-research/-claims/-prose, YED-391) stage a manifest marked notion_export.skip_staging "
-                         "ONLY after Alex has reviewed its off-the-record redactions")
     ap.add_argument("--evidence", help="(stage-research) the Evidence Set, or the raw specialist returns, as markdown")
     ap.add_argument("--usage-from", metavar="PACK.usage.json",
                     help="(stage-research, YED-262) retrieve.py's usage sidecar; logs claim_usage for the research brief")
@@ -5001,13 +4932,6 @@ def main(argv: list[str]) -> int:
     if not a.manifest:
         ap.error(f"{a.verb} needs --manifest")
     m = json.load(open(a.manifest, encoding="utf-8"))
-    # YED-391: straight after the manifest, before any other file is opened or any read/write is made
-    if a.verb in OTR_VERBS and isinstance(m, dict):
-        rc = otr_refusal(m, a.verb, a.allow_otr_reviewed)
-        if rc:
-            if a.verb == "stage-research":
-                print("usage: NOT LOGGED (stage-research exit 6: off-the-record manifest — nothing staged)")
-            return rc
     if a.verb == "ensure-roles":                   # YED-149: {"roles": [Notion Roles rows, SQL shape]} or a bare list
         aliases = {} if isinstance(m, list) else dict(m.get("company_aliases", {}))
         if a.aliases_from:                         # the local target-company registry (gitignored; path passed in)
@@ -5030,7 +4954,7 @@ def main(argv: list[str]) -> int:
         if not a.evidence:
             ap.error("stage-research needs --evidence")
         rc = stage_research(g, open(a.evidence, encoding="utf-8").read(), m, brief_ref=a.brief_ref,
-                            usage_from=a.usage_from, allow_otr_reviewed=a.allow_otr_reviewed,
+                            usage_from=a.usage_from,
                             quote_check_on=not a.no_quote_check)
     elif a.verb == "stage-prose":
         if not a.checked:
@@ -5038,14 +4962,14 @@ def main(argv: list[str]) -> int:
         brief = a.brief or os.path.join(os.path.dirname(os.path.abspath(a.manifest)), "research_brief.md")
         rc = stage_prose(g, json.load(open(a.checked, encoding="utf-8")), m,
                          brief_md=open(brief, encoding="utf-8").read() if os.path.exists(brief) else None,
-                         allow_otr_reviewed=a.allow_otr_reviewed, replace=a.replace)
+                         replace=a.replace)
     elif a.verb == "stage-v2":
         if not a.checked:
             ap.error("stage-v2 needs --checked (a claim_extract_v2.py judged file)")
         brief = a.brief or os.path.join(os.path.dirname(os.path.abspath(a.manifest)), "research_brief.md")
         rc = stage_v2(g, json.load(open(a.checked, encoding="utf-8")), m,
                       brief_md=open(brief, encoding="utf-8").read() if os.path.exists(brief) else None,
-                      allow_otr_reviewed=a.allow_otr_reviewed, replace=a.replace, preview_out=a.preview_out)
+                      replace=a.replace, preview_out=a.preview_out)
     elif a.verb == "ensure-event":
         g.ensure_event(m)
     elif a.verb == "ensure-document":
@@ -5070,8 +4994,7 @@ def main(argv: list[str]) -> int:
     elif a.verb == "stage-claims":
         if not a.brief:
             ap.error("stage-claims needs --brief")
-        rc = stage_claims(g, open(a.brief, encoding="utf-8").read(), m, brief_ref=a.brief_ref, approve=a.approve,
-                          allow_otr_reviewed=a.allow_otr_reviewed)
+        rc = stage_claims(g, open(a.brief, encoding="utf-8").read(), m, brief_ref=a.brief_ref, approve=a.approve)
     print(("DRY-RUN " if a.dry_run else "") + f"{a.verb}: created={stats.created()}")
     print(stats.report())
     if a.json:

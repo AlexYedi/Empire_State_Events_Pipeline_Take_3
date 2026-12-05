@@ -43,8 +43,8 @@ enrichment and text only: **no Notion, HubSpot or Gmail writes** (CLAUDE.md inva
 
 Each agent returns four deliverables:
 
-1. **Evergreen post** (≤3,000 chars) in **3 inline hook variants** (same body, different openers;
-   CLAUDE.md §6). Lead with the framework, teach it so a reader can use it Monday, credit the speaker
+1. **Evergreen post** (≤3,000 chars) in **3 reader variants** (A, B, C; each a complete post for
+   its reader, same evidence; FMT-01 to FMT-04, CLAUDE.md §6). Lead with the framework, teach it so a reader can use it Monday, credit the speaker
    and company throughout. No "last week I attended" urgency: the event is the source, not the occasion.
 2. **Visual brief** (3–5 slides) that renders the speaker's own framework cleanly (diagram, matrix,
    sequence), not a quote echo, per `.claude/skills/content-patterns/visual-briefs.md`. Note which
@@ -74,7 +74,7 @@ One Content Draft per speaker, search-before-create on the title (CLAUDE.md inva
 - Title `Deep-Dive — <Speaker> (<framework>)`; `Content Type: linkedin_post_post`;
   `Event Phase: post_event`; `Content Status: needs_review`; `Event` relation; `People` relation to
   the speaker; Goal/Target per `.claude/skills/content-patterns/goal-tagging.md`.
-- Body: the 3 hook variants, the post body, `## Visual Brief — N-slide carousel`, the connection
+- Body: the 3 reader variants (A, B, C; FMT-01 to FMT-04), each a complete post, `## Visual Brief — N-slide carousel`, the connection
   note(s), then `## Radar note (private)`. All as **plain paragraphs, never code blocks**
   (`.claude/references/notion-write-gotchas.md`). Ship every variant; never pre-select.
 - **Carousel: render on publish.** Keep the brief now; render with headless Chrome per

@@ -16,6 +16,7 @@ endpoints only — never LinkedIn or X scraping.
 An item is a plain dict: {title, url, published (ISO-8601 UTC or None), summary,
 feed (source feed URL), kind ("rss"|"atom"|"youtube")}.
 """
+from __future__ import annotations  # PEP 604 `X | None` hints must not evaluate on the system python3 3.9 (YED-542)
 import hashlib
 import re
 import sys

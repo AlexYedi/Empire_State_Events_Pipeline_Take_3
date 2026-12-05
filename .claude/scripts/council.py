@@ -6,10 +6,11 @@ Nothing passes through the orchestrating session. Every turn is written word for
 manifest.json, so Alex reads every voice directly (`tail -f` the transcript while it runs).
 
   python3 .claude/scripts/council.py start BRIEF.md [--rounds 2] [--seats gemini,claude,codex]
+                                     [--attach PATH ...] [--repo-context]
                                      [--claude-model fable] [--gemini-model gemini-4-neon-high] [--codex-model M]
   python3 .claude/scripts/council.py say RUN_DIR "Alex's message"   (every seat answers Alex)
   python3 .claude/scripts/council.py round RUN_DIR                   (one more exchange: each answers the others' last turns)
-  python3 .claude/scripts/council.py verify RUN_DIR                  (re-hash every turn against the manifest)
+  python3 .claude/scripts/council.py verify RUN_DIR                  (re-derive turns, fetches and the outbound ledger)
 
 Round 0: every seat answers the brief blind. Each later round: each model gets every other seat's previous turn
 verbatim and responds to it, then gives its updated position. Each is asked to speak in its own voice and
@@ -22,7 +23,14 @@ the transcript. No seat can read local files (canary-tested 26 Nov):
   * Codex: `codex exec`, read-only sandbox, empty folder, with the shell, exec, browser and apps tools DISABLED.
     Its read-only sandbox alone still lets it read any file on disk, so the disables are mandatory.
   * Claude: `claude -p` with no tools and no MCP servers.
-All three run on subscriptions (Google AI Pro, ChatGPT, Claude); nothing here bills per token.
+More context without the disk (YED-534, seat_context.py): `--attach` inlines tracked repo files, `--repo-context`
+adds the file manifest at the pinned origin/main SHA, and any seat may end a reply with `REQUEST: <path>` lines; the
+broker serves those files from git objects at the pinned SHA in that seat's next prompt. Every fetch is logged
+(path, status, sha256) in the transcript, with the real denial reason only in manifest.json; `verify` re-hashes
+each fetch block and re-derives each served file from git.
+Claude leads; Gemini and Codex advise. All three run on subscriptions (Claude $100, Google AI Pro and ChatGPT about
+$20 each); nothing here bills per token, but the smaller plans run out sooner. `run_claude` is also the Claude seat
+for `review.py rank` (a fresh `claude -p` context, no tools, no MCP servers, an empty folder outside the repo).
 """
 from __future__ import annotations
 import argparse, datetime as dt, hashlib, json, os, subprocess, sys, tempfile
@@ -30,6 +38,7 @@ import argparse, datetime as dt, hashlib, json, os, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import second_opinion as so  # noqa: E402
+import seat_context as sc  # noqa: E402
 
 SEATS = ("gemini", "claude", "codex")
 PEERS = {"claude": "Claude (Anthropic)", "gemini": "Gemini (Google)", "codex": "Codex (OpenAI)"}
@@ -41,9 +50,31 @@ REPLY = ("The other council members said, verbatim:\n\n{blocks}\n\nRespond to ea
 
 def frame(seat: str, seats: list[str]) -> str:
     others = " and ".join(PEERS[x] for x in seats if x != seat)
-    return (f"You are {PEERS[seat]}, in a council with {others}. Alex, the operator, reads every one of you "
-            "verbatim. Speak in your own voice, be concrete, and disagree where you disagree. Do not defer to the "
-            "others to be polite, and do not dismiss them to protect your own answer.")
+    lead = ("You lead: you drive the work, decide what to propose to Alex, and make every change."
+            if seat == "claude" else
+            "Claude (Anthropic) leads: it drives the work and makes every change. You advise, judge and challenge.")
+    return (f"You are {PEERS[seat]}, in a council with {others}. {lead} Alex, the operator, reads every one of you "
+            "verbatim and decides. Speak in your own voice, be concrete, and disagree where you disagree. Do not "
+            "defer to the others to be polite, and do not dismiss them to protect your own answer. " + sc.HOWTO)
+
+
+def run_claude(prompt: str, *, model: str, cwd: str, system: str | None = None, session: str | None = None,
+               timeout_s: int = 1200) -> dict:
+    """One `claude -p` turn with no tools and no MCP servers, from `cwd` (an empty folder outside any repo).
+    Returns the CLI's JSON (`result`, `session_id`, ...)."""
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config"]
+    if system:
+        cmd += ["--append-system-prompt", system]
+    if session:
+        cmd += ["--resume", session]
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout_s, stdin=subprocess.DEVNULL)
+    try:
+        d = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        raise SystemExit(f"claude -p returned no JSON (exit {p.returncode}): {p.stderr.strip()[:400]}")
+    if d.get("is_error"):
+        raise SystemExit(f"claude -p error: {json.dumps(d)[:400]}")
+    return d
 
 
 def now() -> str:
@@ -51,6 +82,8 @@ def now() -> str:
 
 
 class Council:
+    gate_fn = None                                 # None = second_opinion.gate (selftests inject a fixture gate)
+
     def __init__(self, run: str):
         self.run = run
         self.state_path = os.path.join(run, "state.json")
@@ -96,9 +129,40 @@ class Council:
 
     # model calls -------------------------------------------------------------
     def call(self, seat: str, prompt: str):
-        if seat != "claude":                       # leaves Anthropic: public-only gate on the exact prompt
-            so.gate("visibility: public\n" + prompt)
-        return getattr(self, "_" + seat)(prompt)
+        pending = self.state.get("pending", {}).get(seat)
+        if pending:                                # files this seat requested last turn, served verbatim
+            prompt = pending + "\n\n" + prompt
+        if seat != "claude":                       # leaves Anthropic: public-only gate on the exact assembled prompt
+            (self.gate_fn or so.gate)("visibility: public\n" + prompt)
+            ob = self.state.setdefault("outbound", [])     # ledger: the exact prompt, kept before it is sent
+            rec = sc.ledger(os.path.join(self.run, "outbound"), f"{len(ob):03d}-{seat}.txt", prompt)
+            ob.append({"n": len(ob), "seat": seat, "after_fetches": len(self.state.get("fetches", [])), "at": now(),
+                       **rec})
+            self.save()
+        out = getattr(self, "_" + seat)(prompt)
+        self.state.get("pending", {}).pop(seat, None)
+        return out, prompt
+
+    def fetch(self, seat: str, reply: str, seen: str, gate_fn=None):
+        """Serve the strict trailing REQUEST block of this seat's own reply into its next prompt. `seen` is the
+        prompt it was given, so a REQUEST line quoted from a peer or a served file never triggers a fetch."""
+        reqs = sc.parse_requests(reply, seen)
+        if not reqs:
+            return False
+        cap = self.state.get("fetch_rounds", 0) >= sc.MAX_FETCH_ROUNDS
+        block, recs = sc.serve(reqs, self.state.get("repo", so.ROOT), self.state["pin"], gate_fn=gate_fn,
+                               cap_reached=cap)
+        fx = self.state.setdefault("fetches", [])
+        os.makedirs(os.path.join(self.run, "fetches"), exist_ok=True)
+        path = os.path.join(self.run, "fetches", f"{len(fx):02d}-{seat}.md")
+        open(path, "w", encoding="utf-8").write(block)
+        fx.append({"n": len(fx), "seat": seat, "after_turn": len(self.state["turns"]) - 1, "at": now(),
+                   "block": os.path.relpath(path, self.run), "block_sha256": hashlib.sha256(
+                       block.encode("utf-8")).hexdigest(), "requests": recs})
+        self.state.setdefault("pending", {})[seat] = block
+        self.save()
+        self.log("\n" + sc.public_log(self.name(seat), recs))
+        return any(r["status"] == "served" for r in recs)
 
     def _gemini(self, prompt: str):
         d = so.run_agy(prompt, model=self.state["gemini_model"], conversation=self.state.get("gemini_conv"),
@@ -107,18 +171,8 @@ class Council:
         return d.get("response", ""), d
 
     def _claude(self, prompt: str):
-        cmd = ["claude", "-p", prompt, "--model", self.state["claude_model"], "--output-format", "json",
-               "--tools", "", "--strict-mcp-config", "--append-system-prompt", frame("claude", self.seats)]
-        if self.state.get("claude_session"):
-            cmd += ["--resume", self.state["claude_session"]]
-        p = subprocess.run(cmd, cwd=self.cwd("claude"), capture_output=True, text=True,
-                           timeout=1200)
-        try:
-            d = json.loads(p.stdout)
-        except json.JSONDecodeError:
-            raise SystemExit(f"claude -p returned no JSON (exit {p.returncode}): {p.stderr.strip()[:400]}")
-        if d.get("is_error"):
-            raise SystemExit(f"claude -p error: {json.dumps(d)[:400]}")
+        d = run_claude(prompt, model=self.state["claude_model"], cwd=self.cwd("claude"),
+                       system=frame("claude", self.seats), session=self.state.get("claude_session"))
         self.state["claude_session"] = d.get("session_id") or self.state.get("claude_session")
         return d.get("result", ""), d
 
@@ -133,15 +187,20 @@ class Council:
         return next(t["text"] for t in reversed(self.state["turns"]) if t["speaker"] == speaker)
 
     def exchange(self, label: str, prompts: dict):
-        out = {}
+        out, sent = {}, {}
         for seat in self.seats:                    # every call finishes before anything is written: same footing
             try:
-                out[seat] = self.call(seat, prompts[seat])
+                out[seat], sent[seat] = self.call(seat, prompts[seat])
             except so.Refused as e:
                 self.log(f"\n> **Stopped:** the prompt for {PEERS[seat]} was refused by the public-only gate ({e}).\n")
                 raise
+        served = False
         for seat in self.seats:
             self.record(seat, out[seat][0], out[seat][1], label)
+            if self.state.get("pin"):
+                served |= self.fetch(seat, out[seat][0], sent[seat])
+        if served:
+            self.state["fetch_rounds"] = self.state.get("fetch_rounds", 0) + 1
         self.save()
 
     def round(self):
@@ -154,15 +213,22 @@ class Council:
         self.exchange(f"round {k}", prompts)
 
 
-def start(brief: str, rounds: int, seats: list[str], models: dict) -> str:
+def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), repo_context=False,
+          attach_working=False) -> str:
     text = open(brief, encoding="utf-8").read()
     so.gate(text)
     body = text.split("\n", 1)[1]
+    pin = sc.pin_main()                            # fetch, then pin origin/main for the whole run
+    extra, att = sc.attachments(list(attach), pin=pin, working=attach_working)
+    ctx, ctx_recs = sc.repo_context(pin, diff=False) if repo_context else ("", {})
+    body = "\n\n".join(x for x in (body, extra, ctx) if x)
+    so.gate("visibility: public\n" + body)        # the assembled brief: two clean pieces can still match together
     run = os.path.join(so.ALT_DIR, "council-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
     os.makedirs(os.path.join(run, "turns"), exist_ok=True)
     open(os.path.join(run, "brief.md"), "w", encoding="utf-8").write(text)
     c = Council(run)
-    c.state = {"brief": "brief.md", "seats": seats, "turns": [], **{f"{k}_model": v for k, v in models.items()}}
+    c.state = {"brief": "brief.md", "seats": seats, "turns": [], "pin": pin, "attachments": att,
+               "repo_context": ctx_recs, **{f"{k}_model": v for k, v in models.items()}}
     c.save()
     c.log(f"# Council transcript\n\nBrief: `brief.md` · seats: {', '.join(c.name(s) for s in seats)} · started "
           f"{now()}\n\nEvery turn below is verbatim model output. Hashes: manifest.json.\n\n## Brief\n\n{body}\n\n---\n")
@@ -184,20 +250,68 @@ def say(run: str, message: str):
 
 
 def write_manifest(c: Council):
-    m = [{k: t[k] for k in ("n", "speaker", "label", "at", "sha256", "raw")} for t in c.state["turns"]]
+    m = {"pin": c.state.get("pin"), "attachments": c.state.get("attachments", []),
+         "repo_context": c.state.get("repo_context", []),
+         "turns": [{k: t[k] for k in ("n", "speaker", "label", "at", "sha256", "raw")} for t in c.state["turns"]],
+         "fetches": c.state.get("fetches", []),       # real denial reasons live here, never in the transcript
+         "outbound": c.state.get("outbound", [])}
     json.dump(m, open(os.path.join(c.run, "manifest.json"), "w"), indent=1)
 
 
-def verify(run: str) -> bool:
+def verify(run: str, quiet: bool = False, gate_fn=None) -> bool:
+    """Not self-attesting: every claim is re-derived or cross-checked. Turns re-hash against their raw JSON. Each
+    fetch block is REBUILT from git at the pin and compared byte for byte. state.json, manifest.json, the transcript's
+    REQUEST lines and the files on disk must all agree (no missing or relabelled fetch). Every outbound prompt
+    re-hashes, passes the gate again, and carries the fetch block it was supposed to deliver."""
     c = Council(run)
-    ok = True
-    for t in c.state["turns"]:
+    st, ok = c.state, True
+    say_ = (lambda *a: None) if quiet else print
+
+    def mark(good, *label):
+        nonlocal ok
+        ok &= bool(good)
+        say_(("ok  " if good else "FAIL"), *label)
+    for t in st["turns"]:
         raw = json.load(open(os.path.join(run, t["raw"])))
         src = {"gemini": raw.get("response"), "claude": raw.get("result"), "codex": raw.get("result")}.get(
             t["speaker"], t["text"])
-        good = hashlib.sha256((src or "").encode("utf-8")).hexdigest() == t["sha256"] and src == t["text"]
-        ok &= good
-        print(("ok  " if good else "FAIL"), t["n"], t["speaker"], t["label"])
+        mark(hashlib.sha256((src or "").encode("utf-8")).hexdigest() == t["sha256"] and src == t["text"],
+             t["n"], t["speaker"], t["label"])
+    fx, ob = st.get("fetches", []), st.get("outbound", [])
+    mp = os.path.join(run, "manifest.json")
+    man = json.load(open(mp)) if os.path.exists(mp) else None
+    if fx or ob or isinstance(man, dict):
+        mark(isinstance(man, dict) and man.get("fetches", []) == fx and man.get("outbound", []) == ob
+             and man.get("pin") == st.get("pin"), "manifest.json agrees with state.json")
+    on_disk = lambda d: sorted(os.listdir(os.path.join(run, d))) if os.path.isdir(os.path.join(run, d)) else []  # noqa: E731
+    mark(on_disk("fetches") == sorted(os.path.basename(f["block"]) for f in fx), "fetch files = fetch records")
+    mark(on_disk("outbound") == sorted(o["file"] for o in ob), "outbound files = ledger records")
+    repo = st.get("repo", so.ROOT)
+    for f in fx:
+        block = open(os.path.join(run, f["block"]), encoding="utf-8").read()
+        try:
+            rebuilt = sc.rebuild(f["requests"], repo, st["pin"])
+        except (sc.RequestRefused, UnicodeDecodeError, KeyError):
+            rebuilt = None
+        mark(sc.sha(block) == f["block_sha256"] and rebuilt == block, "fetch", f["n"], f["seat"], "rebuilt from git")
+    tx = open(os.path.join(run, "transcript.md"), encoding="utf-8").read() if os.path.exists(
+        os.path.join(run, "transcript.md")) else ""
+    logged = [l for l in tx.splitlines() if l.startswith("> REQUEST from ")]
+    expect = [l for f in fx for l in sc.public_log(c.name(f["seat"]), f["requests"]).splitlines()]
+    mark(logged == expect, "transcript REQUEST lines = fetch records")
+    for o in ob:
+        text = open(os.path.join(run, "outbound", o["file"]), encoding="utf-8").read()
+        try:
+            (gate_fn or so.gate)("visibility: public\n" + text); gated = True
+        except so.Refused:
+            gated = False
+        mark(sc.sha(text) == o["sha256"] and gated, "outbound", o["n"], o["seat"], "re-hashed and re-gated")
+    for f in fx:                                   # the block reached the seat's next prompt (third-party seats)
+        nxt = next((o for o in ob if o["seat"] == f["seat"] and o["after_fetches"] > f["n"]), None)
+        if nxt:
+            sent = open(os.path.join(run, "outbound", nxt["file"]), encoding="utf-8").read()
+            block = open(os.path.join(run, f["block"]), encoding="utf-8").read()
+            mark(block in sent, "fetch", f["n"], "delivered in outbound", nxt["n"])
     return ok
 
 
@@ -208,6 +322,11 @@ def main(argv):
     s.add_argument("--seats", default=",".join(SEATS))
     s.add_argument("--claude-model", default="fable"); s.add_argument("--gemini-model", default=so.DEFAULT_MODEL)
     s.add_argument("--codex-model", default=None)
+    s.add_argument("--attach", action="append", default=[], help="a git-tracked repo file to inline (repeatable)")
+    s.add_argument("--repo-context", action="store_true", help="add the origin/main file manifest to the brief")
+    s.add_argument("--attach-working", action="store_true",
+                   help="allow an --attach file whose working copy differs from origin/main, if its own first line "
+                        "is `visibility: public`")
     y = sub.add_parser("say"); y.add_argument("run"); y.add_argument("message")
     r = sub.add_parser("round"); r.add_argument("run")
     v = sub.add_parser("verify"); v.add_argument("run")
@@ -219,7 +338,8 @@ def main(argv):
             if bad or len(seats) < 2:
                 raise SystemExit(f"--seats needs 2+ of {SEATS}; got {seats}")
             models = {"claude": a.claude_model, "gemini": a.gemini_model, "codex": a.codex_model}
-            run = start(a.brief, a.rounds, seats, {k: v for k, v in models.items() if k in seats})
+            run = start(a.brief, a.rounds, seats, {k: v for k, v in models.items() if k in seats}, a.attach,
+                        a.repo_context, a.attach_working)
             print(os.path.join(run, "transcript.md"))
         elif a.cmd == "say":
             say(a.run, a.message)

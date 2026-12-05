@@ -28,6 +28,7 @@ Before any Agent dispatch:
 | Notion write from a validated payload | `.claude/scripts/notion_payload.py` prints VALID → `notion-writer` → `.claude/scripts/notion_readback.py` prints PASS |
 | `post_event_brief` | `post-event-synthesizer` (being added; until it lands, the parent thread) |
 | Hackathon / build sprint | `alex:build-sprint` skill: prep → Alex picks → architecture → safeguards → repo → pitch; build day with builder · diagnostician · reviewer (`code`/`safeguards`/`demo`) |
+| Build-journal entry (reasoning rewrite) | `journal_pack.py` (code) → `knowledge-conditioning` fills the decision record from the pack (text in, text out) → `journal_record.py check` (code: every quote verbatim; tier memo/log) → Alex confirms influence claims → `alex:research-analyst` for "Found afterwards" (memos only; quotes checked with quote-match) → `alex:content-correspondent` drafts from the checked record → Gemini + Codex edit (cut-only: unsupported claims, jargon, surplus) → `output_checks.py` → `output-evaluator` (`source`, `quote`) → parent writes the sidecar and regenerates |
 | Carousel render (HTML → PDF) | `visual-renderer` → `.claude/scripts/render_carousel.py` must report `"ok": true` |
 
 HubSpot, the Supabase spine (`spine_client.py`), publishing and credit spend never route to a subagent.

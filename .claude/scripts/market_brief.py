@@ -34,6 +34,7 @@ Rules this file keeps:
 Usage:
   python3 .claude/scripts/market_brief.py [--week 2026-W47] [--today YYYY-MM-DD] [--root DIR]
                                           [--sweeps DIR] [--out PATH]
+                                          [--sync-failed-at TIME [--mirror-from TIME]]
   python3 .claude/scripts/market_brief.py --selftest      (offline: fixtures/market_brief/, stubbed req)
 Default --out: .claude/.state/market-briefs/market-brief-<isoweek>.md (gitignored). Not `.state/briefs/`:
 reconcile.py reads that directory as post-event briefs, so a market brief there would count as one.
@@ -486,6 +487,10 @@ def render(d: dict) -> str:
          + (f", counted only through {short(as_of)} because the week is not over yet." if partial else ".")
          + " Every number sits beside its do-nothing baseline: what you would see if nothing had changed, "
            "or if chance alone were at work.", ""]
+    if d.get("sync_failed_at"):   # YED-442: say so in the brief, not only in the job log
+        L += [f"**Inputs may be stale: the pre-brief sync failed at {d['sync_failed_at']}; using the mirror from "
+              f"{d.get('mirror_from') or 'an unrecorded time'}.** Rooms and graph health read that mirror, so "
+              f"folders or notes made on the laptop since then are missing.", ""]
 
     # 1 Bottom line
     L += ["## Bottom line", ""]
@@ -716,8 +721,11 @@ def assert_clean(text: str) -> None:
         raise PIIRefusal("market_brief: a phone-shaped string reached the brief; refusing to write it")
 
 
-def build(root: str, isoweek: str, today: date, sweeps_dir: str | None) -> str:
-    text = render(gather(root, isoweek, today, sweeps_dir))
+def build(root: str, isoweek: str, today: date, sweeps_dir: str | None,
+          sync_failed_at: str | None = None, mirror_from: str | None = None) -> str:
+    d = gather(root, isoweek, today, sweeps_dir)
+    d["sync_failed_at"], d["mirror_from"] = sync_failed_at, mirror_from
+    text = render(d)
     assert_clean(text)
     return text
 
@@ -731,6 +739,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--root", default=ROOT, help="checkout whose Event Content/ and .claude/.state/ are read")
     ap.add_argument("--sweeps", metavar="DIR", help="directory of theme-sweeper manifests (*.json)")
     ap.add_argument("--out", help="output path (default .claude/.state/market-briefs/market-brief-<week>.md)")
+    ap.add_argument("--sync-failed-at", metavar="TIME", help="the pre-brief input sync failed at TIME (run-job.sh)")
+    ap.add_argument("--mirror-from", metavar="TIME", help="last good input sync, printed with --sync-failed-at")
     a = ap.parse_args(argv)
     today = date.fromisoformat(a.today)
     week = a.week or default_week(today)
@@ -739,7 +749,7 @@ def main(argv: list[str]) -> int:
     except ValueError as e:
         ap.error(str(e))
     try:
-        text = build(os.path.abspath(a.root), week, today, a.sweeps)
+        text = build(os.path.abspath(a.root), week, today, a.sweeps, a.sync_failed_at, a.mirror_from)
     except PIIRefusal as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -949,6 +959,33 @@ def selftest() -> bool:
         ok("main writes the brief to --out", rc == 0 and os.path.exists(out))
         ok("default output is outside .state/briefs (reconcile reads that dir)",
            os.path.basename(OUT_DIR) == "market-briefs")
+
+        # YED-442: a failed pre-brief sync is printed in the brief itself, and the brief still ships
+        ok("stale: no stale line when the sync succeeded", "Inputs may be stale" not in text)
+        rc = main(["--week", "2026-W47", "--today", "2026-11-16", "--root", tmp, "--out", out,
+                   "--sync-failed-at", "2026-11-16T11:00:04Z", "--mirror-from", "2026-11-16T10:00:03Z"])
+        with open(out, encoding="utf-8") as fh:
+            ts_text = fh.read()
+        head = ts_text.split("## Bottom line")[0]
+        ok("stale: a failed sync puts the line above the first section, with both times, and exits 0",
+           rc == 0 and "Inputs may be stale: the pre-brief sync failed at 2026-11-16T11:00:04Z; "
+                       "using the mirror from 2026-11-16T10:00:03Z." in head)
+        rc = main(["--week", "2026-W47", "--today", "2026-11-16", "--root", tmp, "--out", out,
+                   "--sync-failed-at", "2026-11-16T11:00:04Z"])
+        with open(out, encoding="utf-8") as fh:
+            ok("stale: an unrecorded mirror time still prints the line",
+               rc == 0 and "using the mirror from an unrecorded time." in fh.read().split("## Bottom line")[0])
+
+        # YED-442 regression: the input sync excludes media, so a carousel-only folder arrives empty on the mini.
+        # An empty dated folder is still a room (rsync keeps it unless -m/--prune-empty-dirs is added).
+        ec = os.path.join(tmp, "mirror", "Event Content")
+        for name, fn in (("11 16 26 The AI Effect on M&A", None), ("11 19 26 Agents & APIs NYC Developer Meetup", None),
+                         ("11 21 26 MONEY TALKS 3 AI x Finance Hackathon", "notes.md")):
+            os.makedirs(os.path.join(ec, name))
+            if fn:
+                open(os.path.join(ec, name, fn), "w").close()
+        r = local_rooms(os.path.join(tmp, "mirror"), date(2026, 11, 16), date(2026, 11, 22))
+        ok("rooms: media-only folders mirrored as empty directories still count (3 of 3)", len(r) == 3)
     finally:
         spine_client.req = real_req
         shutil.rmtree(tmp, ignore_errors=True)

@@ -1,473 +1,495 @@
-# Content Style Guide
+# Content Style Guide (v3)
 
-> This is a living document. Updated via the `update-voice-and-style` skill as Alex's
-> content voice develops through iteration and feedback.
+Two halves. The top half is hand-written: why the content exists, who it is for, and posts that show the voice. The bottom half is generated from `.claude/references/style/registry.yaml`, the only place an enforceable rule lives. Gemini and Codex edit drafts against the registry and cite its rule IDs; Claude drafts against it; Alex rules on it. To change a rule, edit the registry and run `python3 .claude/scripts/style_compile.py` (the `update-voice-and-style` skill does this). Git is the changelog.
 
----
+Elsewhere: visuals, carousels, brand tokens and media routing in `.claude/skills/content-patterns/visual-briefs.md`; connection notes and DMs in `outreach-templates.md`; X specifics in `x-content.md`; the three-model loop in `three-model-content-loop.md`; the north star in `audience-north-star.md`.
 
-## Voice & Tone
+## Why the content exists
 
-**Voice v2 is a 4-week test (read 2026-10-26); every rule Alex's review comments change is updated in place with a dated annotation via update-voice-and-style.** Rules marked "(added 2026-09-28 — voice v2)" or "(rewritten 2026-09-28 — voice v2)" are the test. The fixed floors (Receipts, Hiring-Manager Activation, the 3,000-char cap, 3 variants, source-check) are not under test.
+To bring NYC's AI rooms, people and ideas to people who can't be in them, and to show, in public and over time, how Alex thinks. The pipeline is the product: the research behind each post is deep enough that the post can hand a reader something they couldn't get from the event page.
 
-Five tone pillars — use all five together. They reinforce each other:
+## The persona
 
-1. **Curious, not performative** — Genuine interest drives the content. Never post to be seen posting.
-2. **Commercially aware, not salesy** — Understand the business context. Never pitch.
-3. **Informed, not lecturing** — Share what you've learned. Never explain down.
-4. **Opinionated but open to being wrong** — Take a position. Invite correction.
-5. **Correspondent with a byline, not a camera** — Capture what happened, what it means, why it matters, and what *you* thought, felt or laughed at. The reader should be able to tell it was Alex in the room, not a transcript. Self in service, not performance. *(Rewritten 2026-09-28 — voice v2.)*
+An embedded expert correspondent with a byline. He is in the room as a witness, generous with what he finds, and analytically authoritative: he connects what was said to prior rooms, his own work and the current news, and points to where to go deeper. The reader comes for the room, the idea and the number; Alex is the narrator with a point of view. Audience-first is an ordering, not an erasure: where his access, judgment or insight is the value, he claims it plainly.
 
-**Predictions vs. stances (added 2026-05-26):** Soften *predictions about event content* — frame what you expect an event to be about as curiosity or hypothesis ("I was curious going in," "I expected," "the question I brought in"), never a cocky "I predicted." But never soften *stances on subjects, topics, or analysis* — take the bold, contrarian, or definitive position on the substance. The hedge is only for guesses about what an event will contain, used as a narrative starting point.
+## The readers (Alex, 2 Dec 2026)
 
-**Stance-license: a viewpoint must be earned with space, presence, and expertise (added 2026-05-30 — refines the rule above; the most important voice rule we have).** The "take the bold stance on substance" rule above still holds — but ONLY where the format gives you room to EARN the stance with context and analysis. **A viewpoint without the space to provide the context and analysis that justifies it is not a stance — it's a hot take, and a hot take in a synopsis (no context, no analysis, no viewpoint earned) adds zero value.** It reads as either social-media slop or unearned posturing. Three factors set how much stance-license a piece has:
+| Rank | Reader | What they need | Variant |
+|---|---|---|---|
+| 1 | Hiring managers at AI companies | how he thinks, decides and what he has access to | A |
+| 2 | Potential future buyers | what this means for a company deciding what to buy | A |
+| 3 | Sales and technical leaders in AI | something usable at their level: mechanism and trade-offs | B |
+| — | The general reader who missed the room | the signal from the room in plain language | C |
 
-- **Space / format** — long-form (post-event recap, deep per-event post) has room for context + analysis → high license. A roundup synopsis (the tightest character budget of any format) has none → **set the table, don't take a side.**
-- **Presence** — pre-event (haven't seen it yet) → low license; surface the field's open questions. Post-event (you were in the room) → high license; deliver your earned read.
-- **Expertise** — Alex is an operator with dozens of rooms, talk transcripts and shipped systems behind him. Take the position. The license condition is the *receipt*: a take needs the number, the quote or the demo behind it, in the same post. No receipt, no take. The `steering-interview` skill captures his perspective per event. *(Rewritten 2026-09-28 — voice v2.)*
+The readers differ mainly in technical awareness. Every post still has to work for a general reader. Each post ships one variant per reader (rules `FMT-01` to `FMT-04`).
 
-**Default stance-license by format:**
-| Format | License | What to do |
-|---|---|---|
-| The Upcoming Week roundup | Lowest | Set the table. State each topic's current state + the genuine tension that *already exists in the field*, attributed to the field — never Alex's verdict. No sides. Built from briefs only. One human line at the top is allowed (weather, the subway, the week's mood); no verdicts. *(Human line added 2026-09-28 — voice v2.)* |
-| Per-event pre-event post | Medium — structured, not a hot take | **Table-set, then go deep.** (1) Set the table on the *topic*: current state, trends, recent developments. (2) Dig into the **specific perspective** carried by the event description and the person presenting. (3) Discuss that perspective's **implications in the broader context**. Open the question the event is about; don't declare the verdict — the reality-check belongs to the post-event post. |
-| Post-event recap / synthesis | Highest | **Cash the pre-event setup against reality.** Take the macro + micro table-setting and focus on *exactly what was said*: the real implications, the impact, where the room agreed, where it argued — the reality of what actually happened. |
+## Exemplars
 
-**The test before shipping any viewpoint:** *can this same piece also carry the context and analysis that earns it?* If the format has no room for that, cut the viewpoint and surface the tension neutrally instead.
+Models learn a voice from examples faster than from rules, so these slots matter most. Only posts Alex rated after 28 Sep 2026 qualify (older approvals can teach retired rules), each stamped with the registry version it was approved under and a two-line note on why it works.
 
-**Humor (added 2026-09-28 — voice v2).** What works: specificity (the exact absurd detail), self-deprecation about *your own systems and process*, understatement, enterprise seriousness next to a small human fact, honest numbers ("0 comments, 1 save, and the save was me"), running series. What is cringe: puns in hooks, "haha" and 😂, meme fonts, "I'm not like other LinkedIn people", sarcasm about job-hunting or unemployment, jokes at the expense of anyone junior, of attendees, of a speaker's product or of another job seeker, a joke in line one on a serious topic. **Punch up or in, never down:** at hype, at VC decks, at LinkedIn itself, at the pipeline. Never at a named person's expense unless it is affectionate hype ("she built this in a weekend, which is frankly rude to the rest of us"). The model never invents a joke; humor comes from Alex's dictation or a real fact.
+Alex picked 1 to 4 on 4 Dec 2026 (YED-548): two lean GTM, two lean technical. Each shows his voice developing alongside documentation, analysis and insight. The text is as published, from the Notion drafts.
 
-**Surprise (added 2026-09-28 — voice v2).** Every post has one pattern break: a cold open, a number the reader did not expect, a reversal ("the best thing said on stage was said in the hallway"), a confession, or a format the account has not used in a week. If the post is predictable from its first line, restructure.
+1. Ramp + MeritFirst, "Proof of work beat proxies, three times" (post-event night synthesis, published 21 Oct 2026, Alex's reworked variant B; https://lnkd.in/p/e4MhN69c). Leans GTM.
+   Why it works: one thesis carries three talks, each with a quote as its receipt, then Alex turns it into his own hiring test and ends on a question his readers can answer. The first comment is the PLAT-03 shape: four links, each with the reason to click.
 
-**Personality floor (added 2026-09-28 — voice v2).** Every post has ≥1 line only Alex would write: a reaction, a joke, an admission, a specific enthusiasm about a person. The model does not invent this line; it comes from Alex's dictation or the steering interview ("what was funny / what surprised you"). No dictation → the C variant flags `[PERSONALITY LINE NEEDED: …]` and Alex adds it in review.
+   > Three speakers, three seats, one hiring thesis: stop paying for proxies.
+   >
+   > That was the through-line at GTM Intelligence: AI Night in NYC, co-hosted by Ramp and MeritFirst: a talk on hiring, a talk on building, and a fireside with Ramp's SVP of Sales.
+   >
+   > 🎇  The hiring talk. Zack Ganieany, co-founder and CEO of MeritFirst, argued that AI-tailored applications have pushed teams back onto "historical proxies for capability, like where you went to school or the logos on your resume." The take-home doesn't fix it: "you really lose everything that happens between point A and point B."
+   >
+   > ➡️ MeritFirst puts candidates in a virtual computer with the tools of the job and lets the employer watch the work happen.
+   >
+   > 🎇 The building talk. Jack Molloy, who leads a Mid-Market AE team at Ramp, won the company's first AI hackathon with Mo, a live call copilot, over a similar build that Ramp co-founder Gene Lee posted the night before.
+   >
+   > ➡️ His reason: "I'm closer to the problem than Gene is."
+   >
+   > 🎇 The fireside. Max Freeman told the room Ramp's SDR team is "the talent vortex for Ramp," by design, and largely new grads. His best-performing AE ever, by his count, was a startup controller and former college club promoter Max recruited after selling to him. And for a team's first hires, he'd value learning pace and obsession at "a much higher premium than I have five years of quota carrying or SaaS experience."
+   >
+   > ➡️ It doesn't mean experience is worthless. It means experience has to show up as work, not tenure. If I were hiring a senior seller under Zack's and Max's rules, I'd test three things:
+   >
+   > 1. Learning rate on a new buyer. Hand them a product and a persona they've never sold to, and watch how they ramp in a week.
+   >
+   > 2. Builder instinct. Ask what they've built to make themselves faster. Jack's bar is a good one: does it solve a real problem, or is it just cool?
+   >
+   > 3. Max's question, aimed at experience: what's not on your résumé? For a veteran, the answer should be something they did recently, not something they did in 2019.
+   >
+   > If you hire experienced sellers: what's the work sample you'd ask for?
+   >
+   > #SalesHiring #SalesLeadership #GTM
+   >
+   > FIRST COMMENT (as posted):
+   >
+   > Go deeper:
+   >
+   > 1. 8VC, "From Credentials to Credibility: Introducing MeritFirst," the pedigree-vs-proficiency thesis: https://8vc.com/resources/from-credentials-to-credibility-introducing-meritfirst
+   > 2. MeritFirst, the work-sample assessments Zack described: https://meritfirst.us
+   > 3. Wayfinder Notes on how Ramp got ~800 people building, the culture behind Jack's hackathon: https://jctkerr.substack.com/p/how-ramp-got-800-people-building
+   > 4. TNW on Ramp's $60B round and $2B+ annualized revenue, the growth Max says keeps the ladder open: https://thenextweb.com/news/ramp-60bn-valuation-2bn-revenue-uk-europe
 
-**Character continuity (added 2026-09-28 — voice v2).** Series are reused, not reinvented: the same Room numbering, the same "Job Hunt, Week N" header (see Recurring series under Positioning). Recognizability is repetition of *form* with new *content*.
+2. Agents in Production: Durable State, "Two Stacks, One Rulebook" (post-event, published 13 Oct 2026, variant A as Alex edited it; https://lnkd.in/p/gwnZvaWm). Leans technical.
+   Why it works: a turf war expected, a convergence found. Three failure modes and three shared rules, each sourced to a speaker's slide or line, plus the speaker's own hedge kept intact, ending on a question for people running agents in production.
 
-**On camera (added 2026-09-28 — voice v2).** Face and voice are real. No AI avatar of Alex, no cloned narration presented as him (a cloned voice may read a *sourced* quote card or a caption track, labeled). One take, natural light, phone at eye level, captions on.
+   > Two vendors from opposite ends of the agent stack walked on stage Monday night and, without comparing notes, wrote the same rulebook.
+   >
+   > In short it's a storage and an architecture problem.
+   >
+   > The room: Agents in Production: Durable State, SurrealDB and Antimetal's AI Engineer week meetup, and thanks to Amazon Web Services (AWS) and Bond AI for co-hosting.
+   >
+   > → Tobie Morgan Hitchcock (CEO, SurrealDB) on shared agent memory
+   >
+   > → Shreyas Iyer (CTO, Antimetal) on a "world model" of production software.
+   >
+   > I went in with two questions: who owns an agent's state, the runtime, the workflow engine or the database? And based on that ownership what does it look like? I expected a turf war. I got a convergence.
+   >
+   > Tobie opened with a client story: "First six weeks were amazing, and then it just stopped working." Not a crash. Confidently wrong answers. His diagnosis: "Most multi-agent bugs are storage bugs. They're not a problem with the prompt. They're not a problem with the harness."
+   >
+   > His deck named three failure modes you probably already have if you run more than two agents:
+   >
+   > → Divergence: two agents, two answers, both citing real evidence, and nothing says which is current.
+   >
+   > → Handoff amnesia: the supervisor summarizes to delegate, and whatever missed the summary is gone.
+   >
+   > → No provenance: a fact nobody can trace back to a conversation.
+   >
+   > Shreyas came at it from production ops. Agents, he said, are "exactly like the guy in Memento": they wake up with no memory and rebuild the world from Polaroids and tattoos. Antimetal's world model is the Polaroids, in four layers: what exists, what changed, what causes what, and what it means to the business.
+   >
+   > Different products, same three rules:
+   >
+   > 1. State lives outside the agent. Tobie: shared memory "needs to be something that's external, that's infrastructure." Shreyas: agents read a pre-computed model of the system and write back what they learn.
+   > 2. Supersede, never delete. A fact that stops being current stays answerable. A service that vanishes from telemetry isn't deleted, it's tracked with a confidence.
+   > 3. Provenance travels with the fact. From Tobie's slide: "An agent that cannot cite itself cannot be audited."
+   >
+   > The number I wrote down: Tobie noted 3,000 to 5,000 tokens might be an optimized context especially with smaller and open models. Frontier windows hold a million. The fix isn't a bigger window, it's better picking.
+   >
+   > The most candid line came from the "autonomous production" vendor. Shreyas: "I don't think any of this stuff is yet at the confidence level for most companies to be doing things automatically." Not end to end, not yet.
+   >
+   > My read: agent state just got its first shared spec, and it came from two companies that sell different things. If you run more than two agents in production, tell me which failure mode bit you first.
+   >
+   > #AIAgents #AgenticAI #AgentMemory #AIInfrastructure
 
-**The pre→post arc — the two per-event posts are ONE deliberate two-part arc (added 2026-09-11).** Not two independent posts:
+3. Clay in NYC, "The Judge, Not the Filter" (post-event, published 1 Oct 2026, variant A; the live post merged the closing two lines into one paragraph and added an emoji before Eric's name). Leans GTM.
+   Why it works: it opens on two absurd slides, shows receipts with a baseline (standard filter → his process), then translates the method into what a CRO should do. Analysis from the seller's seat, not a recap.
 
-- **Pre-event = the table-set, macro → micro.** The topic's current state, trends, and recent developments (macro) → the *specific* perspective carried by the event description and the person presenting (micro) → what that perspective **implies in the broader context**. It opens the question the event is actually about. Presence is still absent, so it does not resolve the tension — but with Field Guide v2 research behind it, a pre-event post is now **substantiated**, not a lightly-held question.
-- **Post-event = the reality check.** Take that same macro + micro framing and resolve it against what *actually happened*: exactly what was said, the real implications and impact, where the room **agreed**, where it **argued**, and what proved true versus what was merely set up.
+   > A New Jersey school district is listed on LinkedIn under Retail Luxury Goods & Jewelry. An FDIC-insured bank is filed under Construction.
+   >
+   > Those were two of the slides at Clay in NYC last night, a Clay Club NY evening at Clay's office hosted by Andreas Wernicke and Clay's community team (Munnawar Hashim, Siya Verma, Shriya Nevatia). Eric Nowoslawski (Growth Engine X) dry-ran his Sculpt talk on building the perfect company list, then took 30 minutes of questions.
+   >
+   > His opening claim: bad lists aren't the data provider's fault. Industry labels are self-reported, often by whoever set up the company page, so filters fail in both directions at once. They miss real fits (the jewelry-store school district) and they pull in junk. A plain Banking + United States filter returned 16,895 companies; about 10,500 of them weren't banks.
+   >
+   > His fix inverts the usual order. Use your customers only to learn which labels they actually use. Pull every one of those industries and keywords, wide on purpose. Then judge every single row with one yes/no question on a cheap decision model, i.e. Jev. His published runs put 900,000+ judgments at about $12.
+   >
+   > The receipts, scored against public registries (standard LinkedIn filters → his process):
+   >
+   > → SEC-registered advisers: 31% → 92%
+   >
+   > → New Jersey school districts: 54% → 80%
+   >
+   > → FDIC banks: 79% → 88%
+   >
+   > From the seller's seat, here's what I'd take to a CRO:
+   >
+   > → Coverage is a measurable number now, and it belongs on the planning deck next to TAM. Wherever a registry exists (banks, advisers, schools, licensed trades), you can know it instead of guessing.
+   >
+   > → The cost of judging moved from headcount to rounding error. The scarce input is the ICP question itself. Who writes it, who signs off on the edge cases, and how often it gets revisited is a GTM leadership decision, not an ops ticket.
+   >
+   > → Over-pulling stops being waste. Pulling five times the list and judging every row costs less than the rep hours spent on accounts that were never a fit.
+   >
+   > One more market signal from the Q&A: even Clay's heaviest power user drifted toward building outside Clay this year, and Clay Audiences is what pulled that work back. Tool loyalty is now earned feature by feature, which is exactly how buyers should want it.
+   >
+   > The finding got cheap. The judging is the job now.
+   >
+   > If you own a TAM: run it against a registry before you trust the filter, and tell me what coverage you got.
+   >
+   > #GTMEngineering #Clay #RevOps
 
-The arc can carry field media: a walk-in clip pre-event, the recap post-event, a walk-out line. *(Added 2026-09-28 — voice v2.)*
+4. Daytona AI Builders, "Owning the Stack" (synthesis, published 10 Sep 2026; Alex picked it although it predates the 28 Sep cutoff). Leans technical.
+   Why it works: one frame (own the model, the environment, the harness, the factory) organizes four talks, and each technical term is explained in a clause for the general reader. Match the structure, not the punctuation: its em-dash asides predate VOX-13.
 
-The gap between the table you set and the reality you found **is itself the content** — this is precisely what the `post_event_brief`'s **Pre→Post Gap** section exists to capture, and the post-event post should mine it.
+   > If you're looking for where the frontier is and where its moving on to across the agentic stack then there was no better place to be than last night's Daytona AI Builders NYC event. Four talks really stood out, each circled the same idea, but from different altitudes: the teams building serious AI aren't renting their stack anymore — they're learning to own it, layer by layer.
+   >
+   > And thanks to Daytona for consistently running one of the best builder rooms in NYC — worth a follow on Luma if you want to stay plugged into the community.
+   >
+   > Own the model. Daniel Graviet (Daytona) took a 0.5B-parameter model — small enough to run on a laptop — and taught it a coding task live, on stage, using GRPO (Group Relative Policy Optimization): let the model try a problem several ways, score the attempts, and push it toward the better ones — no giant labeled dataset, no separate reward model. The score went 38 → 77 in the span of a demo. What used to take a research team and weeks now takes a sandbox and minutes — so you can own a small, cheap model tuned to your exact task instead of renting a general one.
+   >
+   > Own the environment. Ritiz Tambi (Veris AI) made the case for giving your agent a world, not a mock. A "mock" is a canned, stateless fake response — it tells you nothing about how an agent behaves across a real, multi-step job. Veris builds a high-fidelity simulation of production — every API, every database, even the humans — so an agent can rehearse, fail safely, and be trained against realistic conditions before it ever touches a real system. You couldn't safely practice an action-taking agent before; now you can, reproducibly, at scale.
+   >
+   > Own the harness. Edward Irby (You.com) showed agents that improve by reading their own "behavioral exhaust" — the trace of every decision and tool call the agent emits. Built on behavioral programming — a paradigm from David Harel's group — his harness flips the usual setup so the model is a tool, not the loop driver: it inspects what the model proposes before it acts, and reads its own runs to fix itself. Most agent loops are opaque scaffolding you hope works; this one you can inspect and let improve itself.
+   >
+   > Own the factory. Daria Shifrina (Obvious) showed what happens when you compose all of it into one system: a software factory. Connect your repos and an orchestrator plans the work as a DAG of tasks, fans it out to specialized sub-agents — each building and QA-ing in its own isolated sandbox — and hands you back a finished PR (one ran to ~17,000 lines) already reviewed by QA, security, and adversarial agents. Your job shrinks to reviewing the final PR — you own the assembly line, not just rent a dev shop.
+   >
+   > Model, environment, harness, factory — four layers, one move: stop renting the intelligence, own it.
+   >
+   > Deep dives on each coming this week. Worth a follow of all four — Daniel Graviet, Ritiz Tambi, Edward Irby, Daria Shifrina.
 
-**Stance is guidance, not a gate (ruled 2026-09-11).** In the content-quality invariants contract, pre-event stance is **advisory** — only the falsifiable parts bind (no resolving verdict in a table-setting format; no editorial kicker). Tone and "how lightly held" remain judgment calls, not machine checks.
+5. `TODO(alex-rated, post-28-Sep only)`: a pre-event day post with the "Additional notable events today:" tail.
 
-**Pre-event creation is collaboratively steered (ruled 2026-09-11).** The per-event pre-event prompt leans on Alex's **editorial direction for the specific event and week** — `steering-interview` Touch 1 (Aim) is load-bearing here, not optional. Direction given per event **overrides** the defaults above.
+6. `TODO(alex-rated, post-28-Sep only)`: a before-and-after pair from a review comment (the draft line, his edit, why).
 
-**The subject leads; the character stays (rewritten 2026-09-28 — voice v2).** The reader comes for the room, the idea, the number. Alex is the narrator with a point of view: his reaction, his joke, his call. Cut "I" when it is a credential or a brag ("my calendar", "I predicted"). Keep it when it is a *reaction* ("I laughed", "I did not believe this until I checked").
-
-## Audience-First North-Star (why · who · the counterweight)
-
-**Why the content exists — democratize access.** Bring NYC AI/tech's rooms, people, and ideas to those locked out by geography, schedule, approval gates, or life circumstance. **The audience is served first.** Full canonical spec: `.claude/references/audience-north-star.md` — every content skill imports it as its top-level ethos.
-
-**Persona — embedded expert correspondent.** In the room (**witness**) → generous (**audience-first**) → analytically authoritative (connects what's said to prior coverage, Alex's own work, and current news; points to where to go deeper).
-
-**Audience-first is an *ordering*, NOT an *erasure*.** The subject-leads and stance-license rules mean *the audience comes before Alex* — they do **not** mean *erase Alex*. He is present, named, and opinionated wherever his presence, access, judgment, or insight **is** the value. **Attribution follows value: when the call is his and it's right, he claims it plainly, with conviction.** Humble in *priority* (audience first), never in *false modesty* about what he knows. **"Self in service, not self in subtraction"** — a post can be heavily Alex and still be audience-first, as long as it serves the reader rather than performs for them.
-
-**The three floors (non-negotiable, every post):**
-1. **Receipts** — ≥1 detail only possible from physically being there (a fragment of real dialogue, a room reaction, a slide that wasn't online). Architectural, not a brag. *A post that could have been written from a recap fails this floor.*
-2. **Hiring-Manager Activation** — one variant per post carries an explicit commercial-judgment angle. The search is active now; this is an output, not a hope.
-3. **Anti-Goodhart** — "resonance" is defined before it's measured and is NOT default LinkedIn engagement. Target signal: someone outside the room used something specific Alex surfaced.
-
-## Post Architecture
-
-Default structure for LinkedIn posts (adapted from Hook-Context-Insight-CTA):
-
-```
-HOOK — First 1-2 lines. Stop the scroll. A surprising stat, a contrarian take,
-       or a specific detail that signals "this person was actually paying attention."
-
-TABLE-SET — Within the first four lines, in one sentence: what, format, who
-          (the event by name; webinar / panel / briefing / meetup; host +
-          presenters). The hook may come before it; the table-set never comes
-          after the thesis. (Rewritten 2026-09-28 — voice v2.)
-
-CONTEXT — Why this matters right now. Connect the event/topic to a broader trend,
-          a recent development, or a shift the audience should care about.
-
-INSIGHT — One deeply considered observation or one genuinely novel question.
-          Not the obvious takeaway. The thing that would make an expert pause.
-          This is the core value of every post.
-
-CTA (varies by content type) — See Content Type CTAs below.
-```
-
-**Opener rule — lead with a pattern break (rewritten 2026-09-28 — voice v2).** The first line is a cold open: a number with its baseline, a quote, a confession, a joke, a scene. "I" is allowed in line one when it is a reaction or a confession ("I have been to dozens of these. Tonight was the first one where…"). **Banned:** "Tonight I'm at…", "Excited to…", "I wrote…", and any line that could open any other post.
-
-**Table-set within the first four lines (rewritten 2026-09-28 — voice v2; original 2026-09-09).** In one sentence: **what this is** (the event, named), **what format** (say the word), and **who** (host + presenters, named). The hook may come before it; the table-set never comes after the thesis. The failure this fixes: an insight that floats with no scene under it, the reader learning it was a webinar with named speakers only at the thank-you. Naming format and speakers early also lands the Receipts floor where it counts.
-
-## Content Type CTAs
-
-| Content Type | CTA Approach |
-|---|---|
-| The Upcoming Week | "If you can't make it or aren't in the NYC area but have a question you wish you could ask — connect, message me and I'll ask it. If you're going, happy to connect before, don't hesitate to say and I'll see you there." |
-| Pre-Event Post | Educational reminder + "If you're deep into this subject, what are you most looking forward to learning/hearing about?" |
-| Post-Event Recap | One specific ask: "If you run enterprise accounts at a company doing this, I want to compare notes: DM me." Or the Hallway invitation: "Tell me what your room said." Never "Thoughts?" *(Rewritten 2026-09-28 — voice v2.)* |
-
-**Close with a verdict or a laugh, not a bow (rewritten 2026-09-28 — voice v2).** End on Alex's call in one line, a specific ask, or (in a Room #N recap only) an optional Snack Index line. Banned closes: a credential ("I've done this since…"), a generic question, deference for its own sake. The roundup and pre-event posts still close without a verdict.
-
-## Data Points
-
-- Pull in **at least 2, no more than 3** specific stats/facts/data points per post
-- **Every number ships with its baseline** (the null-baseline rule, made public). *(Added 2026-09-28 — voice v2.)*
-- Source them from the research brief
-- Provide source references so Alex can share deeper resources if desired
-
-## Formatting
-
-- **Hashtags:** 2-5 per post, relevant and specific (e.g., #AgenticAI, #DataReadiness, not just #AI)
-- **Tagging (revised 2026-09-27):** Name every speaker, host, organizer and community person the post is about, in pre-event AND post-event posts. Tagging them is giving back: it promotes them in their community and elevates the event. Weave the names in naturally, never as a dump. Write plain names in the draft; Alex applies the @-mentions manually, because @-syntax doesn't carry across platforms.
-- **Emoji:** Sparingly but present. Use as structural markers or emphasis, not decoration. Humor comes from words, not emoji.
-- **Length:** the 3,000-char hard cap below is the only limit. A 400-char post with a photo is a valid post. *(Per-type length targets deleted 2026-09-28 — voice v2.)*
-
-## LinkedIn Character Budget (hard limit — added 2026-06-10)
-
-**The LinkedIn feed-post hard cap is 3,000 characters** (LinkedIn's published limit, verified against [help page a528176](https://www.linkedin.com/help/linkedin/answer/a528176) on 2026-09-30, closing the 2026-09-20 no-source flag; all other media limits: `### LinkedIn Media Limits` below). The count includes letters, numbers, punctuation, spaces, line breaks, and emojis — *everything*. A post over 3,000 chars cannot be published as-is; LinkedIn truncates it. **Generate every LinkedIn post WITHIN this budget from the start — never hand Alex a 4,000–5,000-char draft he then has to cut down.** This rule exists specifically to kill the recurring tax of hand-trimming thousands of characters per post before it can ship.
-
-- **Hard cap: 3,000 characters. Non-negotiable.** Count the post before presenting it. If a draft exceeds 3,000, cut it to budget *before* showing Alex — do not ship an over-limit draft with a "trim this" note.
-- **No target below the cap (Alex, 2026-09-28).** These posts carry several speakers, companies and complex ideas; squeezing them under an invented ceiling loses the value. Length follows the content. The only limit is 3,000. Do not cite third-party "sweet spot" ranges (e.g. 1,300–1,900) as a target, and do not tell Alex a draft is "over target" when it is under 3,000.
-- **The "…see more" fold: ~140 chars on mobile, ~210 on desktop.** The hook and the reason to expand must land before the fold — front-load the scroll-stopper in the first ~140 characters.
-- **Sources/resources do NOT go inline in the post body.** A trailing sources/citations block is the most common thing that pushes a post over the cap. Put source links in the **first comment** (preferred) or carry them on the **carousel** — never let them blow the post budget. (This was a real cut Alex had to make by hand — design it out.)
-- **When over 3,000, cut in this order:** the inline sources/resources block → repeated data points (keep 2–3 max) → throat-clearing preamble → any line the carousel already carries visually → adjective trimming.
-- **State the count on hand-off.** When presenting any LinkedIn post for review, show its character count (e.g. "1,420 / 3,000") so Alex sees at a glance it's ship-ready.
-
-## X (Twitter) — E-05 (additive; LinkedIn rules above are unchanged)
-
-X is a Core channel in pilot status (`docs/spec-distribution-channels.md`). The full rule
-table with sources lives in `x-content.md`; the voice-level rules here:
-
-- **Native X formats only.** A thread is not a chopped LinkedIn post and a single post is
-  not a shrunken one — re-cut from the approved draft/brief for the feed's speed, don't
-  reformat. Pre-event: 1 single post + 1 thread. Post-event: 1 thread + 1 quote-post of the
-  LinkedIn recap. In-event: 2–3 live-post templates.
-- **280 characters per post (X platform limit), thread hook under 200.** Front-load even
-  harder than LinkedIn's fold: post 1 must stand alone and stop the scroll on its own.
-- **One idea per post.** A 4–7-post thread earns its length by advancing one beat per post;
-  a post that only restates the last one is cut.
-- **At most 1 link per thread, in the last post; at most 1 hashtag per post.** Plain names
-  by default; @handles only when the account is verified. Alt text on every image.
-- **Same Substance/Insight Floor, tighter container.** 280 chars still hands the non-attendee
-  one specific observation, number-with-baseline, or question — thin hooks ship nowhere.
-- **Every X post ships 3 variants** to Notion `needs_review` (Platform = X). Nothing posts
-  automatically; the first thread is a pilot awaiting Alex's verdict.
-
-**⏳ Voice review:** this section and `x-content.md` are new (E-05) — Alex reviews the voice
-before the first pilot ships.
-
-## The Learn-More Set (mandatory — every post)
-
-**3–5 "learn more" resources every post.** Every post ships with a curated set of **3–5 resources** — the key paper, the company's own announcement, a speaker's talk or writing, the publication/newsletter on the topic — spanning the post's topics, tech, companies, and people. This is the persona's *"points to where to go deeper"* and the mission's *"democratize access"* made concrete: the post delivers the translated insight; the set hands the curious reader the door to go further.
-
-- **Placement: first comment (preferred) or the carousel — NEVER crammed into the post body.** Inline sources are the #1 thing that blows the char cap and dilute the post; keeping them out preserves the post's value while adding value for the subset who want more.
-- **First-comment cap: 1,250 characters per comment (Alex's 2026-10-07 post).** The open-weight post's full comment (sources + Learn-More + prior-post callback) ran 2,297 characters and wouldn't post; the Learn-More + callback half (662) did. **1,250 is the max we write to** (third-party figure; LinkedIn publishes no number). If a comment at or under 1,250 ever fails to post, lower the cap to below that comment's length and note the date here. URLs count at full length. Build the comment in this order and count it before hand-off:
-  1. **Comment 1 (the one that always ships): Learn-More Set + prior-post callback.** This is the reader value. ≤1,250.
-  2. **Comment 2, a reply to comment 1: Sources** for the post's numbers and claims, compact `Label: URL` lines, no explanatory parentheticals. ≤1,250. If it's still over, keep the sources behind the figures in the post body and drop the rest (they stay in the Notion draft).
-  3. **State both counts on hand-off** (e.g. "Comment 1: 662 / 1,250 · Comment 2: 1,180 / 1,250"), same as the post count.
-- **Especially valuable when a post runs short** — a tight post + a rich learn-more set delivers full value without padding the body.
-- **Reach mechanic:** name the people and publications (per the name-people ethos); Alex can @-mention sources manually where it may pull their engagement/reach (tagging doesn't auto-translate across platforms — he formats by hand).
-- **Real and verified only** — every resource is a genuine, checkable source (no fabricated links/titles); any firm- or person-level thesis/positioning/belief claim ("X's fund bets on Y", "X believes W") needs a primary-source citation before public use; unsourced → verify, soften or cut (the source-check rule, CLAUDE.md §6).
+7. `TODO(alex-rated, post-28-Sep only)`: a line only Alex would write, from his dictation.
 
 ## Variants and prior-post callbacks
 
-- **Every post ships 3 inline variants** (per-event, post-event, the Upcoming Week roundup and pattern-synthesis alike; ruled 2026-09-11, "3 everywhere" confirmed 2026-09-19). **Three variants, three jobs (rewritten 2026-09-28 — voice v2):** A = the straight dispatch (receipts-first). B = the hiring-manager variant (commercial judgment). **C = the character variant** (cold open, a joke or a confession; same facts). All three ship; Alex picks. Connection notes stay at **2** (A talk-anchored, B adjacent-work-anchored; `outreach-templates.md`). Ship all variants to Notion; never pre-select.
-- **Link back to Alex's own prior posts** when a recap touches a theme he has covered before (in the Learn-More Set and/or inline). Treat the back-catalog as a first-class citation source: it pumps long-tail traffic to older posts and shows a thesis evolving over time, which is the documentarian moat. Frame the callback as evolution ("first surfaced at [event]; here's what changed / held / was reinforced"), never a bare "see my last post."
-- **The back-catalog is the Content Drafts `Themes` property (YED-208).** Every post draft is tagged with 1–3 themes when it is written. The themes are a fixed list; adding one is a schema change, so update `notion-schema.md` in the same PR: `agents-agentic-stack` · `mcp` · `gtm-engineering` · `ai-slop-evals` · `ai-productivity` · `devtools-ai-infra` · `data-databases` · `voice-ai` · `ai-search` · `eng-leadership` · `founders-demos` · `signal-vs-intent` · `security-governance` · `frontier-models`. The Upcoming Week roundups stay untagged; they are not back-link targets. **Pull before drafting**: one `notion-query-data-sources` SQL call on `collection://6c24c9f5-66c9-4eed-a61d-3f9b87c3f775`:
-  `SELECT "Title", "Published URL", date(createdTime) FROM <ds> WHERE "Content Status"='published' AND "Published URL" IS NOT NULL AND ("Themes" LIKE '%"<theme>"%' OR …) ORDER BY createdTime DESC`
-  Pick the 2–3 most on-point results; when a hit is ambiguous, `notion-fetch` it to read what it actually argued. Cite each as evolution, inline or in the Learn-More Set. **No hits → no callback.** Never force one, and never cite a post you haven't confirmed exists.
-
-## DM Structure
-
-Default structure for LinkedIn DMs (adapted from AIDA — Attention, Interest, Desire, Action):
-
-```
-OPENER — Specific reference to the event + their specific talk topic or role.
-         Never generic. Never "love your work!"
-
-BRIDGE — Connect their work/talk/POV to a specific insight from the research brief.
-         This is what makes the DM feel like it came from someone who did the work.
-
-QUESTION — 1 thoughtful question at the intersection of themselves, their role/company,
-           and the event topic or their specific talk. This question should be good enough
-           to use as a prepared question at the event if the DM doesn't lead to a conversation.
-
-CLOSE — Light. No hard ask. Door-opening, not door-forcing.
-        "Looking forward to the talk" or "Happy to connect if you're open to it."
-```
-
-- **Length:** 4-6 sentences
-- **Always** reference the specific event topic or their talk topic
-- **Personalization target:** Level 3 — connect their specific work to a specific insight from the research brief (not generic company mention, not generic role mention)
-- **2-3 DMs per person per topic** — the best one becomes outreach, the rest become prepared questions
-
-## Quality Bar
-
-The single most important test for every piece of content:
-
-> **Does this contain one genuinely insightful observation or one deeply thoughtful question
-> that would make an expert pause, appreciate the thought behind it, and want to engage?**
-
-If not, it's not ready. Succinct, not trying to do too much, but nailing the one thing.
-
-**The Substance / Insight Floor.** Every post must hand a non-attendee real informational value — the field's current state, what's *materially changing*, the live tension, the numbers — **translated from the research, not left in the brief.** A hook + a couple of name-drops + a question is a failure, not a post. The rich topic/signal research IS the gift; mine the top 3–5 insights and hand them over. **Denser with value, not shorter** — audience-first ≠ light. *Reconciled with the character budget:* the post stays within the 3,000-char cap (no lower target); density comes from translating the single, robust deep-research brief into the body, not from exceeding the cap. Depth the post can't hold is served by the internal brief + the Learn-More Set (below), not by a separate published long-form tier.
-
-## "So What?" Self-Critique
-
-Before presenting any draft, run this internal test:
-
-> "If I'm a [hiring manager at an AI company / enterprise GTM peer / event speaker],
-> would I stop scrolling for this? Does this tell me something I didn't already know
-> or ask me something I haven't already considered?"
-
-If the answer is no, rework the insight before presenting.
-
----
-
-## Audience (ranked by priority)
-
-1. **Hiring managers / recruiters at AI-native companies** — Job search signal. The content demonstrates commercial + technical range.
-2. **Peers in enterprise sales / GTM** — Professional community. Shared context on AI's impact on their work.
-3. **Event speakers / hosts** — Relationship building. The content shows you did the work before reaching out.
-
-## Positioning
-
-- **Full stack GTM** is the thesis but it is NOT explicit in content. It's implicit — demonstrated by the range of topics, commercial instinct, and content production quality.
-- Lead with event-focused content as subject matter. **Builds are content the week they ship:** every build gets a 30-Second Demo post, and an Over-Engineered post if it failed interestingly. *(Rewritten 2026-09-28 — voice v2.)*
-- **Correspondent identity:**
-  - Reporter: "I go to things and share what happened" — specific details
-  - Student: "I go to things and share what I learned" — synthesis
-  - Analyst: "I go to things and share what it means" — interpretation
-  - Character: "I go to things and you can tell it was me" *(added 2026-09-28 — voice v2)*
-  - Use all four. A specific detail to highlight each angle per event.
-
-### Recurring series (added 2026-09-28 — voice v2)
-
-Same header, same form, new content each time; retire a series that gets no reply in 4 weeks.
-
-- **Room #N** — numbered event recaps. The count includes only rooms Alex attended.
-- **Hype Check** — one claim from a slide, one number, one baseline. Punches at the claim, never the speaker.
-- **Over-Engineered** — what the pipeline got wrong this week and what it cost.
-- **Job Hunt, Week N** — the search run as a pipeline: counts and method only. Never names, comp or a target list. At most every other week.
-- **Best of Builds** — what NYC builders are actually shipping (demos, founder showcases). Sincere, specific, source-checked.
-
-**Formats, not series:** The Hallway (stage vs hallway, paraphrased, unnamed) and The 30-Second Demo. **The Snack Index is not a series:** at most an optional closing line inside a Room #N recap, always affectionate toward the hosts.
-
----
-
-## Visual Content
-
-Most LinkedIn posts ship with a supporting visual — but not all (rule softened 2026-05-27).
-A text-only post is a valid, intentional variety choice for a simple informative summary;
-the default is a visual on most posts, not a hard requirement on every one. When a visual is
-dropped, it's a deliberate call — note it, don't treat it as an oversight.
-
-**Visuals must add, never repeat (added 2026-05-26):** A visual earns its place only by adding information the post text doesn't carry — a structure, comparison, progression, architecture, or "where-the-value-moves" view. Re-printing quotes or lines already in the post (e.g., a quote-card carousel of lines you already wrote) is text-forward repetition, not visual content. Canonical carousel rules: `.claude/skills/content-patterns/visual-briefs.md`.
-
-**Recording and consent (added 2026-09-28 — voice v2).**
-- **Recorded speech from events is never public.** No audio or video of a speaker or attendee is published, excerpted or audiogrammed. Transcripts are private inputs; only quotes Alex chooses, source-checked, go in text.
-- **Alex's own clips of himself are fine** anywhere, including outside a venue.
-- **Slides:** photograph only what is presented to the room; skip anything marked confidential or do-not-share, unannounced funding, or non-public customer names; if a speaker asks for no photos, none.
-- **People in photos:** wide room shots are fine; recognizable close-ups of attendees need a yes; speakers on stage are fine (public role) and get tagged.
-- **Hallway:** paraphrase, unnamed, unless the person says "quote me".
-- **Off the record** means only what Alex marks with the Notion "Off the record" checkbox (Events, Content Drafts); that material stays out of git, the graph and every derived file, not just the post. Talks, panels and Q&A are on the record: a speaker saying "off the record" or "stays in the room" excludes nothing (YED-389, 2026-11-21).
-
-### Visual Output Per Post: 3 Options (rewritten 2026-09-28 — voice v2)
-1. **Structured** — Claude HTML/SVG → PDF (stat card, diagram, framework, carousel)
-2. **Field media** — phone photo, clip, or motion from the room
-3. **Wild** — professional but spicier. Different aesthetic, unexpected format, edge.
-
-Field media is preferred when it exists; a carousel is not the default answer to "what is the visual".
-
-### Format & Sizing (LinkedIn-Optimized)
-
-LinkedIn's mobile feed crops to fit. **4:5 portrait is the default** — it takes
-**25% more vertical screen space than 1:1 and 122% more than 16:9** — at a fixed feed
-width a 4:5 image is 1.25× as tall, 1:1 is 1.0×, and 16:9 is 0.5625×, so 1.25/0.5625 = 2.22.
-(Corrected 2026-09-20: this read "~20%" and "~65%". Three judge seats independently flagged
-the line; the arithmetic is checkable and the old 65% understated the case for 4:5.) More
-of the feed occupied is the mechanism people cite for longer dwell; treat the dwell-time
-link as the reason to prefer 4:5, not as a measured result of ours.
-
-| Format | Dimensions | When to Use |
-|---|---|---|
-| Single image (default) | 1080x1350 (4:5) | Most pre-event and post-event visuals |
-| Single image (acceptable) | 1200x1200 (1:1) | Only when 4:5 crops the content badly |
-| Carousel / PDF slides | 1080x1350 (4:5) — consistent across all slides | Multi-step narratives |
-| Retina export | Create at 2160x2700, export at 1080x1350 | Always — no exceptions |
-
-- File format: **PNG** for graphics with text, **JPG** for photos, **PDF** for carousels
-- Max file size: **5 MB per image**, 100 MB per PDF carousel (corrected 2026-09-30: this read 10 MB; LinkedIn's photo limit is 5 MB)
-
-### LinkedIn Media Limits (personal profile, organic — added 2026-09-30)
-
-Hard limits from LinkedIn's own help pages, checked 2026-09-30. Use each medium's own page: the general media-types page (a564109) gives a blanket 100 MB figure that contradicts the per-medium pages. Ads specs differ; these are organic.
-
-| Medium | Hard limits | Source |
-|---|---|---|
-| **Video** | MP4/MOV/WEBM and others · 75 KB–5 GB · 3 s–15 min · ratio 1:2.4 to 2.4:1 (9:16, 4:5, 1:1, 16:9 all OK) · 256x144 to 4096x2304 · 10–60 fps · captions via SRT, desktop upload only | [a548372](https://www.linkedin.com/help/linkedin/answer/a548372), [a552177](https://www.linkedin.com/help/linkedin/answer/a552177) |
-| **Images** | Up to 20 per post · 5 MB each · ≥552x276, 1080 px wide recommended · ratio 3:1 to 4:5 · alt text supported · no image + link preview in the same post | [a527229](https://www.linkedin.com/help/lms/answer/a527229) |
-| **Document (carousel)** | PDF/PPT/DOC · 100 MB · 300 pages · 1 per post · **title required** · **viewers can download it** · not editable after posting · animations render static · flatten layers, one page size | [a518909](https://www.linkedin.com/help/linkedin/answer/a518909) |
-| **Text** | Post 3,000 chars · article 125,000 chars · comment 1,250 chars max (third-party figure; 2,297 failed on 2026-10-07; lower it if anything ≤1,250 fails; see The Learn-More Set) | [a528176](https://www.linkedin.com/help/linkedin/answer/a528176), [a522483](https://www.linkedin.com/help/linkedin/answer/a522483) |
-| **Poll** | 2–4 options · question ≤140 chars, options ≤30 · 1 day to 2 weeks | [a522948](https://www.linkedin.com/help/linkedin/answer/a522948) |
-| **Live** | ≤4 h · access needs >150 followers/connections · third-party streaming tool | [a548518](https://www.linkedin.com/help/linkedin/answer/a548518) |
-| **Scheduling** | 10 min to 3 months ahead · events/jobs can't be scheduled | [a1347212](https://www.linkedin.com/help/linkedin/answer/a1347212) |
-
-**Operating rules that follow:**
-- **One media type per post. Video and images never mix** (working assumption, Alex 2026-09-30; LinkedIn documents no rule, but image + link is officially blocked and mixed media is reported unsupported). Pick the medium per post.
-- **4:5 is the tallest single image LinkedIn accepts.** A 9:16 still falls outside the 3:1–4:5 range and gets cropped or letterboxed; reserve 9:16 for video.
-- **Native image carousels were removed (Dec 2023).** A swipeable carousel is a document post.
-- **Carousel PDFs are public files.** Anyone can download one, so nothing goes on a slide that wouldn't survive being saved and forwarded.
-- **Video captions:** burn them in rather than relying on the desktop-only SRT upload.
-
-**Benchmarks, not LinkedIn rules (third-party, low–medium confidence):** the "see more" fold (~140 mobile / ~210 desktop chars), the outbound-link reach penalty (~60%, Forbes 2026-07-30; the reason links go in the first comment), the carousel slide-count sweet spot, and any hashtag cap. LinkedIn publishes no recommended organic video length.
-
-**Unverified (settle by test post, not desk research):** organic custom video thumbnails, animated GIF behavior in feed posts. *(The 1,250-char comment cap moved to the Text row, 2026-10-07.)*
-
-### The 2-Second Thumb Test (Non-Negotiable Quality Gate)
-
-If the core message isn't readable in 2 seconds while scrolling on a phone, the visual fails.
-This is the visual equivalent of the post's hook.
-
-- **Max 8 words** in the primary headline on any image
-- **Min font size: 48px at 1080px wide** (~4.5% of image width)
-- **Contrast: light-on-dark OR dark-on-light. Never medium-on-medium.**
-- **No paragraph text on images.** That's what the post body is for.
-- Test at 375px wide (iPhone SE viewport) before shipping — if you squint, it's too small
-
-### One Visual = One Idea
-
-Each image communicates exactly one concept. If the post caption has to explain
-the image, the image isn't working. If the image tries to show three things, none land.
-
-- Data visual → one stat or one comparison
-- Framework visual → one diagram or one process
-- Quote card → one quote, attributed
-- Carousels tell multi-step stories, but each slide still gets one idea
-
-### Data Visual Principles
-
-When visualizing a stat, **extract the insight** — don't recreate the full chart.
-The audience is scrolling, not analyzing.
-
-- Lead with the number: "23% improvement" at 72px bold, context smaller beneath
-- Comparison format: before/after, side-by-side, or progress bar — not raw charts
-- Kill chart junk: no gridlines, no 3D, no legends requiring cross-reference
-- **One accent color** for the data point you want seen. Gray for everything else.
-- Source attribution: small text, bottom corner — "Source: [name], 2026"
-
-### Carousel Architecture
-
-Carousels (uploaded as LinkedIn PDFs) get ~1.5-2x the engagement of single images
-because each swipe counts as interaction. They need structure to pay off.
-
-- **Slide 1 (Hook):** Bold headline + visual hook. This is the thumbnail — treat like a book cover.
-- **Slides 2-N (Content):** One idea per slide, consistent layout, progressive narrative.
-- **Final slide (CTA):** "Follow for more" or a specific question that drives comments.
-- **Sweet spot:** 5-8 slides. Under 5 feels thin. Over 10 loses people.
-- **Page numbers:** Bottom corner, small — signals "there's more to swipe."
-
-### Color Strategy
-
-Until a locked brand kit exists (Minimal V1 still applies), use a **constrained
-palette per content type**, not per post. Visual recognition compounds over time.
-
-- Safest high-impact formula for carousels: **Dark background + white text + one accent color**
-- **Photos are the second palette** *(added 2026-09-28 — voice v2)*. A real photo of a real room beats a typeset card for any post whose value is *being there*.
-- Accent by topic area:
-  - Tech / AI → blue
-  - Data / infrastructure → green
-  - Business / GTM → amber
-  - Contrarian / hot take → red
-- **Never more than 3 colors** in a single visual (background + text + accent)
-- Avoid: red-green pairings (colorblind-hostile), pure white backgrounds (mobile glare), neon-on-neon
-
-### No Stock Photo Energy — Ever
-
-"Stock photo energy" means generic, interchangeable, could-be-any-company. The
-visual must be specific to *this* content.
-
-- ✓ Good: A designed stat card with the actual number from the research brief
-- ✓ Good: A diagram mapping the actual framework the post discusses
-- ✓ Good: An AI-generated image prompted from a specific concept in the post
-- ✗ Bad: Stock photo of people shaking hands, laptops on desks, abstract geometric patterns
-- ✗ Bad: A Canva template where only the text changed — if the layout looks familiar, it's a template
-
-### AI Image Generation: Be Architectural, Not Aspirational
-
-When prompting Gemini (Imagen 3) for custom visuals, treat the prompt like a
-creative brief, not a wish. Prompt quality directly determines output quality.
-
-- **Specify composition:** "centered, symmetrical, negative space on left for text overlay"
-- **Specify style explicitly:** "flat vector illustration" / "editorial magazine photography" / "technical diagram style" — **never** "professional looking"
-- **Specify negatives:** "no text, no watermarks, no people, no generic tech imagery"
-- **Specify mood:** "authoritative and clean" vs. "bold and provocative" vs. "minimal and sophisticated"
-- **Iterate in 3 rounds:** prompt → evaluate → refine → evaluate → final. First output is a draft, not the deliverable.
-
-### Accessibility (Non-Negotiable)
-
-8% of men are colorblind. 15% of the global population has a disability. Alex's
-audience is hiring managers, executives, and peers — these aren't stretch goals.
-
-- **Alt text on every image** — LinkedIn supports it. Describe what the visual *shows*, not what it *looks like*.
-- **Never rely on color alone** to convey meaning — pair color with labels, patterns, or icons.
-- **Contrast ratio 4.5:1 minimum** for text on background (verify with WebAIM contrast checker)
-- **No flashing or rapid animation** in GIFs
-- **If it's a data visual, include the data in the post text too** — the image complements, never replaces
-
-### Format Selection by Content Type
-
-Match format to content, not vice versa. Don't make a carousel when a single image is sharper.
-
-| Content Moment | Best Format | Why |
-|---|---|---|
-| One killer stat | Single image, 4:5 portrait | Hero number + context. Clean, shareable. |
-| Process or framework | Carousel (5-8 slides) | Each step gets a slide. Swipe = narrative momentum. |
-| Hot take / contrarian insight | Bold typography card, or a 60–90 s talking-head clip | Text IS the visual, or the tone of voice is. |
-| Event recap with multiple moments | Carousel with photos | Correspondent angle. Each slide = one moment. |
-| Being there (room, slide, view, food) | 2–4 phone photos, LinkedIn multi-image | A real room beats a typeset card. *(Added 2026-09-28 — voice v2.)* |
-| Walk-in / walk-out | 30–60 s face clip, 9:16 vertical, captions on | The arc's video half. *(Added 2026-09-28 — voice v2.)* |
-| A build shipping | 30-Second Demo: screen + camera, 60–120 s | Show it doing the thing, then what it didn't do. *(Added 2026-09-28 — voice v2.)* |
-| A mechanism clearer in motion | 8–15 s motion card (Claude HTML/SVG animation) | Motion carries the mechanism. *(Added 2026-09-28 — voice v2.)* |
-| A dispatch with no time to write | ~2 min audiogram in Alex's real voice + photos | Labeled as his voice; never a clone. *(Added 2026-09-28 — voice v2.)* |
-| Before a multi-room night | LinkedIn native poll | Cheap interaction; report the result in the recap. *(Added 2026-09-28 — voice v2.)* |
-| Comparison (before/after, X vs Y) | Single image, split layout | Side-by-side at a glance. |
-| Conceptual or abstract idea | AI-generated custom image | Gemini/Imagen for what doesn't exist as a photo. |
-| Multi-event weekly preview | Carousel (1 slide per event) | Each event gets its own visual treatment. |
-
-### Tool Selection for Visuals (updated 2026-08-07 — Gamma removed)
-
-Two lanes, and **neither is a constrained app that re-interprets your content** — the failure mode that garbled dense labels in Gamma and Canva.
-
-| Need | Tool |
-|---|---|
-| Diagrams, matrices, stat cards, timelines, carousels — any label-dense / structured visual | **Claude design** — self-contained HTML/SVG via the Artifact tool → export 4:5 PDF/PNG. **DEFAULT.** Pixel-exact; renders exactly what's authored, no re-flow. |
-| Conceptual / editorial / illustrative / photographic imagery | **Gemini** (Alex's subscription — frontier flexibility, no app harness). Claude writes the prompt; Alex generates. |
-| Concept B-roll motion only (after the HTML animation has been tried) | **Runway / Higgsfield / Veo.** Never an avatar of Alex. *(Added 2026-09-28 — voice v2; replaces the unused Google Vids row.)* |
-
-**Removed 2026-08-07:** Gamma (the app re-interpreted content and broke dense labels — the exact thing it was chosen to fix over Canva, now solved better by Claude authoring the pixels directly). **Canva is vestigial** — Claude + Gemini cover both the structured and pictorial lanes. See `content-patterns/visual-briefs.md`.
-
-### Visual Identity (Minimal V1)
-- No locked brand kit yet — identity develops through iteration
-- Default toward clean, professional, high contrast
-- Wild card visuals are where color, illustration, and editorial boldness live
-
-### Workflow (updated 2026-08-07 — Claude design default)
-- **Structured visuals:** Claude authors the HTML/SVG design from the brief and publishes it (Artifact tool); Alex exports to 4:5 PDF/PNG (⌘P → Save as PDF yields a LinkedIn-ready carousel; screenshot frames for PNGs). Iteration stays in-conversation — edit the file, republish, same URL. No app hand-off, no label re-interpretation.
-- **Pictorial imagery:** Claude writes the Gemini prompt (architectural, not aspirational — see the AI Image Prompting rules above); Alex generates in Gemini and reviews output.
-- The two failure modes we designed out: (1) an app re-flowing/garbling dense labels (Gamma/Canva); (2) a tool→tool→export hand-off with switching cost. Claude renders the pixels; Gemini is frontier-flexible, not a harness.
-
----
-
-*Last updated: 2026-09-28*
-*Version: 2.0 — Voice v2 (4-week test, read 2026-10-26): correspondent with a byline; subject leads, character stays; pattern-break openers; receipt-licensed expertise; recap CTA; verdict-or-laugh close; baseline with every number; per-type length targets deleted (3,000 cap only); variants A dispatch / B hiring-manager / C character; builds are content; recurring series; Humor, Surprise, Personality floor, Character continuity, On camera; recording and consent rules; 3 visual options incl. field media; photos as second palette; format rows for photo, clip, demo, motion, audio, poll.*
-*Version: 1.0 — Defined the **pre→post arc**: the per-event pre-event and post-event posts are one deliberate two-part arc, not two independent posts. Pre-event = table-set macro (topic's current state, trends, recent developments) → micro (the specific perspective the event description + the presenter carry) → implications in the broader context; it opens the question without resolving it. Post-event = the reality check — exactly what was said, real implications/impact, where the room agreed and where it argued; mines the `post_event_brief` **Pre→Post Gap**. Raised per-event pre-event stance-license from low–medium to **medium (structured, not a hot take)** — justified by Field Guide v2 research depth, which the 2026-05-30 rule predated. Ruled: **stance is advisory, NOT a gate** in the invariants contract (only falsifiable parts bind); **pre-event creation is collaboratively steered** (steering-interview Touch 1 load-bearing, per-event direction overrides defaults). Rulings by Alex, 2026-09-11.*
-
-*Version: 0.9 — Added the Table-Set rule (from the GLM-5.3 Variant C post review, shipped 2026-09-09). Every event post must table-set — plainly say what this is, that it was a webinar/panel/briefing, and name the host + presenters — BEFORE the why and the value: context (the simple what) → why → value. Added a TABLE-SET beat to Post Architecture, a named rule, and a `content-anti-patterns.md` row. Compatible with (not a contradiction of) the never-lead-with-"I" + no-long-preamble rules — the hook still leads; the table-set is one–two tight sentences. See memory `feedback-table-set-context-first-2026-09-09`.*
-*Version: 0.8 — Codified the Audience-First North-Star (YED-103) into production: mission + embedded-expert-correspondent persona + the ordering-not-erasure counterweight to decenter-self (incl. softening Tone Pillar 5 from "never make it about you" → "never about you at the audience's expense; bring yourself in where it adds value / analysis / unique POV, incl. cross-event convergence"), the three floors (Receipts / HM-Activation / Anti-Goodhart), the Substance/Insight Floor (density via translating the single robust deep-research brief, within the char cap), the Learn-More Set (3–5 citations every post, first comment/carousel), and the close-is-the-self-trap rule. Wires the north-star into the files the skills read. See `audience-north-star.md`.*
-*Version: 0.7 — Gamma REMOVED as visual generator. Claude design (self-contained HTML/SVG via Artifact tool) is now the default for structured/label-dense visuals; Gemini for pictorial imagery; Canva vestigial. Updated the Tool Selection table + Workflow. See `content-patterns/visual-briefs.md`. Proof: AI Demo Night consolidation carousel.*
-*Version: 0.6 — Added the Opener rule (never lead an event post with "I"; lead with topic / headline-stat / host-company / people / NYC-AI-ecosystem). First-line enforcement of decenter-self. See memory `feedback-no-i-led-openers-2026-08-07`.*
-*Version: 0.5 — Added (1) the stance-license rule (a viewpoint must be earned with space/presence/expertise; hot takes in synopses add zero value) and (2) the decenter-self / curator-not-protagonist rule, from the Upcoming Week post review (NYC Tech Week roundup). These refine — not replace — the bold-stance rule: stance is deferred to formats with room for context + analysis (post-event, deep posts), and grows with Alex's expertise. See memory `feedback-upcoming-week-stance-and-self-2026-05-30`.*
-*Version: 0.4 — Added (1) predictions-vs-stances voice rule and (2) visuals-must-add rule, from the AI Demo Night post review. See memory `feedback-comment-workflow-2026-05-26`.*
-*Version: 0.3 — Added 10 visual content best practices (format specs, 2-second thumb test, one-visual-one-idea, data principles, carousel architecture, color strategy, AI prompting rules, accessibility, format-by-content-type)*
+Every post ships 3 variants, one per reader (`FMT-01` to `FMT-04`); connection notes stay at 2 (`outreach-templates.md`). Ship all of them to Notion and never pre-select.
+
+**Back-catalog (YED-208).** Callbacks to Alex's own prior posts show a thesis evolving, framed as evolution ("first surfaced at [event]; here's what changed"), never "see my last post". No confirmed match, no callback (`FMT-18`). The back-catalog is the Content Drafts `Themes` property: tag every post draft with 1–3 themes when it is written. The list is fixed; adding a theme is a schema change, so update `notion-schema.md` in the same PR:
+`agents-agentic-stack` · `mcp` · `gtm-engineering` · `ai-slop-evals` · `ai-productivity` · `devtools-ai-infra` · `data-databases` · `voice-ai` · `ai-search` · `eng-leadership` · `founders-demos` · `signal-vs-intent` · `security-governance` · `frontier-models`. The Upcoming Week roundups stay untagged.
+
+**Pull before drafting:** one `notion-query-data-sources` SQL call on `collection://6c24c9f5-66c9-4eed-a61d-3f9b87c3f775`:
+`SELECT "Title", "Published URL", date(createdTime) FROM <ds> WHERE "Content Status"='published' AND "Published URL" IS NOT NULL AND ("Themes" LIKE '%"<theme>"%' OR …) ORDER BY createdTime DESC`
+Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read what it argued. Never cite a post you haven't confirmed exists.
+
+## LinkedIn Character Budget
+
+The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
+
+<!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
+## Rule reference (generated from `style/registry.yaml` @ de36c45f6622)
+
+Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
+
+### Precedence
+- Tier 1, fidelity and consent: what happened, who said it, how sure they were, and what may be published.
+- Tier 2, platform limits and the variant count.
+- Tier 3, Alex's direction for this post (steering interview, review comments). It overrides tiers 4 to 6, never tiers 1 and 2 unless he waives one explicitly.
+- Tier 4, format rules for the post type.
+- Tier 5, voice.
+- Tier 6, taste. Used for ranking only; never a reason to edit.
+- Within a tier the narrower scope wins. A retired rule never applies. Two active rules at the same tier and scope that pull opposite ways: write CONFLICT: <ID> vs <ID> and do not pick.
+
+### Tier 1: Fidelity and consent
+- **FID-01** (tier 1, flag): Never invent a quote, name, number, link, source, reaction, joke or personality line; when one is missing, flag it.
+  Pass: [PERSONALITY LINE NEEDED: what surprised you about the demo?]
+  Fail: I caught myself grinning in the back row. (no dictation behind it)
+  Scope: all · block · enforced by editor · source: Voice v2, 28 Sep 2026; council 2 Dec 2026
+- **FID-02** (tier 1, edit): Keep a speaker's hedge in the quote and in the paraphrase around it; an attempt stays an attempt and a possibility stays a possibility.
+  Pass: They tried to make the benchmark open-source.
+  Fail: They made the benchmark open-source. (the speaker said "we tried to")
+  Scope: all · block · enforced by editor · source: Alex, 24 Oct 2026: "the hedges seem more honest"
+- **FID-03** (tier 1, flag): Every firm-level or person-level claim and every quote traces to a source in the ledger; unsourced means verify, soften or cut.
+  Exception: Alex's own analysis, marked as his.
+  Pass: Per the host's survey of 120 teams, 40% of pilots stalled at the data step.
+  Fail: Most pilots stall at the data step. (no source in the ledger)
+  Scope: all · block · enforced by editor · source: CLAUDE.md §6 source-check (old Rule 12)
+- **FID-04** (tier 1, flag): Every metric (a claim, a lift, a percentage, a rate) ships with its do-nothing baseline; when the ledger has no baseline, flag it and never supply one.
+  Exception: Dates, round sizes, counts of things, series numbers and identifiers need no baseline. A share of a stated sample ("40% of 120 surveyed teams") needs its denominator, not a baseline; a lift or a change still needs one (Alex, 2 Dec 2026, D5).
+  Pass: Resolution time fell from 9 days to 4 (the team's own before-and-after).
+  Fail: Resolution time fell 55%. (against what?)
+  Scope: all · block · enforced by editor · source: Null-baseline rule; Alex, 2 Dec 2026: metrics only; D5 survey-share exception (YED-547)
+- **FID-05** (tier 1, edit): A number or a claim says whose it is in the same sentence when the source is not the speaker being discussed.
+  Exception: Facts the reader can see are common knowledge (a public company's founding year).
+  Pass: Quillmoor spent 4 of 6 weeks on test sets, according to its lead engineer.
+  Fail: 4 of 6 weeks went to test sets. (whose figure?)
+  Scope: all · block · enforced by editor · source: Rank run 2 Dec 2026: all three judges flagged an unattributed figure
+- **FID-06** (tier 1, edit): Use they/them for anyone whose pronouns are not stated in the evidence; never infer pronouns from a name.
+  Pass: Dessa Ferraine said their team tried to ship in eight weeks.
+  Fail: Dessa Ferraine said her team... (pronouns not stated)
+  Scope: all · block · enforced by editor · source: Standing rule
+- **FID-07** (tier 1, edit): Never state which events Alex will attend.
+  Exception: The pre-event post for an event he is going to may say he is going.
+  Pass: Three rooms worth knowing about tonight.
+  Fail: I'll be at the first two and skipping the third.
+  Scope: all · block · enforced by editor · source: Radar framing ruling; Alex, 2 Dec 2026
+- **FID-08** (tier 1, edit): Confidential or unannounced slides and hallway conversations are never reproduced exactly: no slide image, no verbatim hallway quote, no name; the information may inform the analysis or be cited in paraphrase.
+  Exception: A hallway source who says "quote me".
+  Pass: In the hallway, two founders described the same procurement wall.
+  Fail: "Procurement killed us," Jane from Acme told me in the hallway.
+  Scope: all · block · enforced by editor · source: Alex, 2 Dec 2026
+- **FID-09** (tier 1, flag): Recorded audio or video of a speaker or attendee is never published, excerpted or audiogrammed; text quotes are on the record.
+  Exception: Alex's own clips of himself.
+  Pass: A quote Alex chose, in text, source-checked.
+  Fail: A 20-second clip of the keynote in the carousel.
+  Scope: all · block · enforced by editor · source: Alex, 2 Dec 2026
+- **FID-10** (tier 1, edit): Talks, panels and Q&A are on the record: quote them, and do not flag or soften public-talk content as confidential; there is no off-the-record marker.
+  Exception: FID-08 (confidential slides, hallway talk) and FID-09 (recordings).
+  Pass: Quoting what a panelist said on stage.
+  Fail: Removing a stage quote because the speaker said "between us".
+  Scope: all · advise · enforced by editor · source: Alex, 21 Nov and 27 Nov 2026; CLAUDE.md invariant 4
+- **FID-11** (tier 1, edit): Self-disclosure stays inside the ladder: Alex's point of view in analysis, the job search (counts and method), NYC and failures are in; family, compensation, target-company lists and named live processes are out.
+  Pass: Job Hunt, Week 6: 14 applications, 3 first calls, one lesson about cold notes.
+  Fail: Naming the company he interviewed with on Tuesday.
+  Scope: all · block · enforced by editor · source: Alex, 28 Sep, 21 Oct and 2 Dec 2026
+- **FID-12** (tier 1, flag): Alex's face and voice are real: no AI avatar of him and no cloned narration presented as him.
+  Exception: A cloned voice may read a sourced quote card or a caption track, labelled.
+  Pass: A 45-second walk-out clip on his phone.
+  Fail: An avatar of Alex reading the recap.
+  Scope: all · block · enforced by editor · source: Voice v2, 28 Sep 2026
+- **FID-13** (tier 1, edit): Never imply Alex saw a talk he did not, and never write that a talk was skipped or not covered; the talks covered are a deliberate focus.
+  Pass: Two talks stood out: ...
+  Fail: I left before the closing panel, so I can't speak to it.
+  Scope: post-event, multi-talk, livestream · block · enforced by editor · source: Alex, focus-not-coverage ruling
+- **FID-14** (tier 1, flag): A photo-real image of an event is a real photo; generated imagery is never presented as a photo of an event or a person.
+  Exception: Line-art illustration of an idea, clearly not a photo.
+  Pass: Alex's phone photo of the stage.
+  Fail: A generated photo-real crowd shot captioned with the event name.
+  Scope: carousel, hub · block · enforced by editor · source: Brand tokens 30 Sep 2026; council 2 Dec 2026
+
+### Tier 2: Platform limits and variant count
+- **PLAT-01** (tier 2, edit): A LinkedIn post is at most 3,000 characters counting everything, including the shared events block; there is no lower target.
+  Pass: 2,640 / 3,000
+  Fail: 3,180 / 3,000, or "trim to the 1,300 sweet spot"
+  Scope: linkedin · block · enforced by script · source: LinkedIn help a528176; Alex, 28 Sep 2026
+- **PLAT-02** (tier 2, edit): When a post is over the cap, cut in this order: inline sources, repeated data points, throat-clearing, lines the carousel already carries, adjectives.
+  Pass: Cutting the trailing sources block first.
+  Fail: Cutting the receipt to save 80 characters while the preamble stays.
+  Scope: linkedin · advise · enforced by editor · source: Character budget rule, 10 Jun 2026
+- **PLAT-03** (tier 2, edit): One first comment only, at most 1,250 characters, that shares value beyond the post: three to five verified Learn-More resources (the paper, the company announcement, the speaker's own writing, a strong publication), each a link with a few words on why it is worth the click; plus the Hub link once the Hub page exists, and a verified callback to a prior post when one fits. The full source list stays in the Notion draft; sources never go in the post body.
+  Exception: Scheduled posts ship with no comment; do not flag a missing comment on a scheduled post. No Hub page yet: the comment is the Learn-More set without it. A callback is text only (no extra link); the Published URL only confirms the prior post exists.
+  Pass: Go deeper: the eval paper behind the 40% figure <link>; Acme's launch post with the pricing table <link>; the speaker's essay on agent memory <link>. Full write-up: <Hub link>.
+  Fail: A second "Sources" comment; a bare list of links with no reason to click; a comment that is only the Hub link; a sources block at the end of the post.
+  Scope: linkedin, comment · block · enforced by script · source: Alex, one-comment ruling 2 Dec 2026; 4 Dec 2026 (D6: researched references go back in the comment to share value)
+- **PLAT-04** (tier 2, edit): On X, each post is at most 280 characters, the thread hook under 200, at most one link (in the last post) and at most one hashtag per post.
+  Pass: Post 1 stands alone in 180 characters; the Hub link is in post 6.
+  Fail: The Hub link in post 1.
+  Scope: x · block · enforced by script · source: E-05 X contract
+- **PLAT-05** (tier 2, flag): Each post ships three variants, one per reader (A, B, C); connection notes ship two (A talk-anchored, B adjacent-work-anchored), each at most 200 characters, and only a variant with a real anchor ships.
+  Exception: Livestream talks get no connection notes (FMT-11).
+  Pass: A, B and C of the same post, all to Notion needs_review.
+  Fail: Four variants, or picking one before Alex sees them.
+  Scope: linkedin, x, connection-note · block · enforced by script · source: Alex, 2 Dec 2026 (variants by reader); outreach-templates.md
+- **PLAT-06** (tier 2, edit): Two to five specific hashtags on LinkedIn.
+  Pass: #AgenticAI #EvalOps
+  Fail: #AI #Tech #Innovation #Future #NYC #Startups
+  Scope: linkedin · advise · enforced by script · source: Formatting rule
+
+### Tier 4: Format
+- **FMT-01** (tier 4, edit): Variant A is written for hiring managers and potential buyers: what this means for a company deciding whom to hire or what to buy, with business-level technical depth and Alex's commercial judgment visible.
+  Pass: The cost was four weeks of evals before a pilot; a buyer should ask every vendor for that number.
+  Fail: A walk through the eval harness's internals in variant A.
+  Scope: linkedin, x · block · enforced by editor · source: Alex, 2 Dec 2026 (readers: hiring managers first, then buyers)
+- **FMT-02** (tier 4, edit): Variant B is written for sales and technical leaders in AI: practitioner depth, the mechanism and the trade-offs, at their level of technical awareness.
+  Pass: They versioned the test set alongside the prompt, so a regression showed up as a diff.
+  Fail: Explaining what an eval is in variant B.
+  Scope: linkedin, x · block · enforced by editor · source: Alex, 2 Dec 2026
+- **FMT-03** (tier 4, edit): Variant C speaks to the reader who missed the room: plain language, every term explained on first use, the same evidence as A and B.
+  Pass: An eval is a test set the agent has to pass before it ships.
+  Fail: "Their eval-first SDLC de-risked the pilot" with no explanation.
+  Scope: linkedin, x · block · enforced by editor · source: Alex, 2 Dec 2026
+- **FMT-04** (tier 4, flag): All three variants use the same evidence, and on post-event posts the same framework; they differ in reader and technical altitude, and if two make the same point at the same altitude, one gets redrafted.
+  Pass: A and C cite the same 4-of-6-weeks figure at different depths.
+  Fail: B introduces a figure A and C never mention.
+  Scope: linkedin, x · block · enforced by editor · source: Alex, slides-are-the-skeleton ruling; 2 Dec 2026
+- **FMT-05** (tier 4, edit): Within the first four lines, one sentence names the event, says its format (panel, webinar, meetup) and names the host and lead presenters; the hook may come first, and the table-set never comes after the thesis.
+  Exception: A large panel roster can be woven in later.
+  Pass: Line 3: "At Gowanus Agent Builders Night, a four-person panel hosted by Quillmoor Labs..."
+  Fail: The reader learns it was a webinar at the closing thank-you.
+  Scope: linkedin, hub, day-post, pre-event, post-event, livestream, multi-talk, past-present · block · enforced by editor · source: Table-set rule, 9 Sep 2026; voice v2
+- **FMT-06** (tier 4, edit): On a day post the event Alex is going to leads, and the day's other events follow under the exact header "Additional notable events today:", shared by all three variants and edited once.
+  Exception: If he is approved for nothing that day, all events get equal billing.
+  Pass: Main event body, then "Additional notable events today:" and the list.
+  Fail: "Also happening:" or a different order per variant.
+  Scope: day-post · block · enforced by script · source: Alex, 9 Nov 2026
+- **FMT-07** (tier 4, edit): A pre-event post sets the table (the topic's current state, the specific perspective the event and its presenter carry, what that implies) and opens the question without declaring a verdict.
+  Exception: Alex's direction for the event overrides the default (tier 3).
+  Pass: The open question tonight: does eval-first work outside regulated industries?
+  Fail: Eval-first is the only way to ship agents. (before the talk)
+  Scope: day-post, pre-event · block · enforced by editor · source: Pre-post arc, 11 Sep 2026
+- **FMT-08** (tier 4, edit): The Upcoming Week roundup sets the table for each event and attributes each tension to the field; it takes no side, adds no editorial kicker, and is built from briefs only; one human line at the top is allowed.
+  Pass: The field is split on whether agent evals belong to engineering or product.
+  Fail: "The number worth interrogating: 2x against what?" after a synopsis.
+  Scope: roundup · block · enforced by editor · source: Upcoming Week review, 30 May 2026; voice v2
+- **FMT-09** (tier 4, edit): A post-event post fills each stage from the speakers' slides plus the quote said over them, never from a condensed summary, and cashes the pre-event setup against what happened, including where the room agreed and where it argued.
+  Pass: Slide 4 showed the eval board; over it, Ferraine said they tried to keep it to one page.
+  Fail: A paragraph paraphrasing the brief's summary of the talk.
+  Scope: linkedin, hub, post-event, multi-talk · block · enforced by editor · source: Alex, 9 Oct 2026 (slides are the skeleton)
+- **FMT-10** (tier 4, flag): An in-room post carries at least one receipt: a detail only possible from being there (a line of dialogue, a room reaction, a slide that is not online).
+  Pass: Half the room raised a hand when she asked who owns evals.
+  Fail: A recap that could have been written from the event page.
+  Scope: linkedin, hub, post-event, multi-talk · block · enforced by editor · source: Three floors, YED-103
+- **FMT-11** (tier 4, edit): A livestream post has no room framing and no connection notes; its receipt is a detail only a close viewer would catch (a slide, an exact quote with its timestamp, a chat question); its angle is bringing NYC-grade AI expertise to people outside NYC.
+  Pass: At 41:10 the slide showed the eval budget split; most of the stream missed it.
+  Fail: "The room went quiet" about a livestream.
+  Scope: livestream · block · enforced by editor · source: Livestream ruling; Alex, 2 Dec 2026 (close-viewer receipt)
+- **FMT-12** (tier 4, edit): An AI Week Past and Present pre-event post is a year review of the broad topic (where it started, what developed, where it is today); the post-event post is the room.
+  Pass: January: evals were a research topic. June: the first eval budgets. Today: ...
+  Fail: A Past and Present pre-event post about only tonight's speaker.
+  Scope: past-present · block · enforced by editor · source: Alex, 6 Oct 2026
+- **FMT-13** (tier 4, edit): The Hub long read is the web-native, media-rich long version of each event post, amended after the event; it can carry a longer reading list than the comment's Learn-More set, and the first comment links to it once it exists.
+  Pass: The Hub page carries the paper, the company announcement, the speaker's talk and the longer reading list.
+  Fail: A Hub page that only repeats the LinkedIn post.
+  Scope: hub · advise · enforced by editor · source: Alex, 15 Oct 2026; 2 Dec 2026; 4 Dec 2026 (D6)
+- **FMT-14** (tier 4, edit): X posts are native cuts of the approved angle, never chopped LinkedIn copy: one idea per post, post 1 stands alone, and post-event is one thread plus one single post linking the LinkedIn recap or the Hub.
+  Pass: A 5-post thread that advances one beat per post.
+  Fail: The LinkedIn post split at its paragraph breaks, or a "quote-post of the LinkedIn recap" (X can only quote X posts).
+  Scope: x · block · enforced by editor · source: E-05; corrected 2 Dec 2026
+- **FMT-15** (tier 4, edit): Recurring series keep their header and form: Room #N (attended rooms only), Hype Check (one claim, one number, one baseline; punch the claim, never the product or the person), Over-Engineered, Job Hunt Week N (counts and method only), Best of Builds.
+  Pass: Hype Check: "10x faster" on slide 3, against a baseline of last quarter's own release.
+  Fail: Renaming "Room #14" or mocking a founder's product in a Hype Check.
+  Scope: series · block · enforced by editor · source: Voice v2, 28 Sep 2026; council 2 Dec 2026
+- **FMT-16** (tier 4, edit): Stance follows the format's license: the roundup takes no side, a pre-event post opens the question, a post-event post delivers Alex's earned read, and any take carries its receipt (a number, quote or demo) in the same post.
+  Exception: Alex's direction for the post (tier 3).
+  Pass: Post-event: "Eval budgets decided who shipped; both teams that did said so on stage."
+  Fail: A verdict in a roundup synopsis, or a take with nothing in the post behind it.
+  Scope: all · block · enforced by editor · source: Stance-license rule, 30 May 2026; voice v2
+- **FMT-17** (tier 4, edit): The close fits the format: a pre-event post ends on a specific question tied to the event's real tension, a post-event post on one specific ask or Alex's call, a roundup on the connect-and-I'll-ask-it line.
+  Pass: If you run enterprise accounts at a company doing this, I want to compare notes.
+  Fail: "What are you most looking forward to?" or "Thoughts?"
+  Scope: linkedin · advise · enforced by editor · source: CTA table; council 2 Dec 2026 (the canned pre-event question is retired)
+- **FMT-18** (tier 4, flag): A callback to a prior post is framed as how the thesis evolved and only cites a post confirmed to exist; no match, no callback.
+  Pass: First surfaced at Room #9; four rooms later, the budget question held.
+  Fail: "See my last post", or citing a post that was never published.
+  Scope: linkedin, hub · advise · enforced by editor · source: YED-208
+- **FMT-19** (tier 4, ask): Every post has at least one line only Alex would write (a reaction, a joke, an admission, a specific enthusiasm), taken from his dictation or the steering interview; when none exists, the variant carries [PERSONALITY LINE NEEDED: <prompt>] for him.
+  Pass: [PERSONALITY LINE NEEDED: what made you laugh during the demo?]
+  Fail: A model-written joke standing in for his.
+  Scope: all · block · enforced by alex · source: Voice v2 personality floor, 28 Sep 2026
+- **FMT-20** (tier 4, edit): A shipped build becomes a 30-Second Demo post (show it doing the thing, then what it did not do), and an Over-Engineered post if it failed interestingly.
+  Pass: Screen plus camera: the triage agent sorts 40 tickets, then misroutes one.
+  Fail: A build announcement with no demo.
+  Scope: build · advise · enforced by editor · source: Voice v2, 28 Sep 2026
+- **FMT-21** (tier 4, edit): A carousel has three to five slides that each add information the post text does not carry; on a day post the last slide is the day's other events; full spec in content-patterns/visual-briefs.md.
+  Pass: A three-slide before-and-after of the eval budget.
+  Fail: Quote cards re-printing lines from the post.
+  Scope: carousel · block · enforced by editor · source: Visual brief rulings, 26 May and 9 Nov 2026
+
+### Tier 5: Voice
+- **VOX-01** (tier 5, edit): The first line is a pattern break (a number with its baseline, a quote, a confession, a joke, a scene) that could not open any other post.
+  Pass: "Their lead engineer spent 4 of 6 weeks on test sets. The agent took two."
+  Fail: "Tonight in NYC AI...", "Excited to...", "I wrote...", "Datadog just launched..."
+  Scope: linkedin, x · advise · enforced by editor · source: Opener rule, voice v2
+- **VOX-02** (tier 5, edit): The hook and the reason to expand land in roughly the first 140 characters, the mobile fold (a third-party estimate, so treat it as guidance).
+  Pass: The surprising number sits in line 1.
+  Fail: Two lines of scene-setting before anything specific.
+  Scope: linkedin · advise · enforced by editor · source: Character budget; council 2 Dec 2026 (soft guidance)
+- **VOX-03** (tier 5, edit): The subject leads and Alex narrates: cut "I" when it credentials or brags, keep it when it reacts.
+  Pass: I did not believe this until I checked the slide.
+  Fail: My pipeline researched this in four minutes.
+  Scope: all · advise · enforced by editor · source: Voice v2, 28 Sep 2026
+- **VOX-04** (tier 5, edit): Keep the witness: do not scrub first-hand presence or rewrite what Alex saw as "people are saying".
+  Exception: Livestream posts (FMT-11).
+  Pass: I watched three teams demo the same failure.
+  Fail: Teams are reportedly hitting the same failure.
+  Scope: all · advise · enforced by editor · source: YED-103 audience-first, 21 Aug 2026
+- **VOX-05** (tier 5, edit): When the call is Alex's and the evidence supports it, state it plainly without false modesty; his own analysis gets no hedges (speakers keep theirs, FID-02).
+  Exception: Predictions about what an event will contain are framed as a hypothesis (VOX-06).
+  Pass: Eval budgets decided who shipped.
+  Fail: Just my take, and I could be wrong, but arguably eval budgets mattered.
+  Scope: all · advise · enforced by editor · source: YED-103; council 2 Dec 2026
+- **VOX-06** (tier 5, edit): Frame expectations about what an event will contain as a hypothesis ("I expected", "the question I brought in"), never as a prediction Alex claims to have made.
+  Pass: The question I'm bringing in: who owns evals?
+  Fail: I predicted this panel would be about evals.
+  Scope: day-post, pre-event, past-present · advise · enforced by editor · source: Predictions vs stances, 26 May 2026
+- **VOX-07** (tier 5, edit): End on Alex's call in one line, a specific ask, or a laugh, never on a credential, deference, a generic question or "I'll share what I hear"; roundups and pre-event posts close without a verdict (FMT-17).
+  Exception: An optional Snack Index line closes a Room #N recap, affectionate toward the hosts.
+  Pass: Tell me what your room said.
+  Fail: I'll share what I hear. / I've been doing this since 2014.
+  Scope: linkedin · advise · enforced by editor · source: Voice v2; north-star close retired 2 Dec 2026
+- **VOX-08** (tier 5, flag): One thesis per post, with enough support translated from the research to hand a non-attendee something specific; a hook plus names plus a question is a failure.
+  Exception: A short photo or demo dispatch can carry its thesis in a few lines.
+  Pass: One claim about eval budgets, three supporting specifics from the room.
+  Fail: A hook, four names and "Thoughts?" with the research left in the brief.
+  Scope: all · block · enforced by editor · source: Substance floor, YED-103; Alex, 2 Dec 2026 (no fixed counts)
+- **VOX-09** (tier 5, edit): Humor punches up or in (hype, decks, LinkedIn itself, the pipeline), never down (anyone junior, attendees, a speaker's product, other job seekers); no puns in hooks, "haha", 😂 or a joke in line one on a serious topic.
+  Exception: Affectionate hype about a named person.
+  Pass: 0 comments, 1 save, and the save was me.
+  Fail: A joke about a founder's demo crashing.
+  Scope: all · block · enforced by editor · source: Voice v2 humor, 28 Sep 2026
+- **VOX-10** (tier 5, edit): If the whole post is predictable from its first line, restructure around one pattern break (a cold open, an unexpected number, a reversal, a confession).
+  Pass: The best thing said all night was said in the hallway.
+  Fail: A post whose ending the first line already gave away.
+  Scope: linkedin, x · advise · enforced by editor · source: Voice v2 surprise, 28 Sep 2026
+- **VOX-11** (tier 5, edit): Name every speaker, host, organizer and community person the post is about as Name (Company), woven in where they belong, in plain text (Alex applies @-mentions on LinkedIn; on X, @handles only when verified).
+  Pass: Dessa Ferraine (Quillmoor Labs) opened with the eval board.
+  Fail: A block of @-mentions at the end, or company names with no people.
+  Scope: linkedin, x, hub · advise · enforced by editor · source: Alex, 27 Sep 2026
+- **VOX-12** (tier 5, edit): Cut the banned words and constructions: leverage, unlock, synergy, ecosystem, disrupt, game-changer, revolutionary, "I'm excited to announce", thought leader, visionary, jargon stacks, and filler constructions such as "I'm curious to hear your thoughts", "I'd love to hear", "I'm wondering if".
+  Exception: Inside a direct quote or a proper name; the word "curious" attached to a specific question is fine.
+  Pass: I'm curious whether eval budgets survive the next downturn.
+  Fail: Leveraging an AI-powered ecosystem to unlock synergy.
+  Scope: all · advise · enforced by editor · source: Anti-patterns v0.1–v0.9; council 2 Dec 2026 (ban the filler, not the word)
+- **VOX-13** (tier 5, edit): Cut the LLM tells listed in this pack when they appear in a model-written span.
+  Exception: A span Alex dictated.
+  Pass: Eval budgets decided who shipped.
+  Fail: It's not about the model. It's about the evals. And that changes everything.
+  Scope: all · advise · enforced by editor · source: Council 2 Dec 2026 (all three seats' lists, merged)
+- **VOX-14** (tier 5, edit): No empty rhetorical-question hooks; a specific, answerable question can open a post.
+  Pass: Who owns the eval budget when the agent ships?
+  Fail: Have you ever wondered about AI?
+  Scope: linkedin, x · advise · enforced by editor · source: Anti-patterns; council 2 Dec 2026
+- **VOX-15** (tier 5, edit): Format for the feed: line breaks for structure, no markdown bold or headers (LinkedIn shows them as symbols), emoji sparing and structural.
+  Pass: Short paragraphs separated by blank lines.
+  Fail: **Speed:** and **Cost:** label stacks.
+  Scope: linkedin, x · advise · enforced by editor · source: Formatting rule; council 2 Dec 2026
+- **VOX-16** (tier 5, edit): No accomplishment lists as content, and no long preamble before the point.
+  Pass: The point by line 3, after a one-sentence table-set.
+  Fail: "This year I did X, Y and Z" with no insight attached.
+  Scope: all · advise · enforced by editor · source: Anti-patterns, structural
+
+### Tier 6: Taste (rank only)
+- **RANK-01** (tier 6, rank_only): The tone pillars hold together: curious without performing, commercially aware without selling, informed without lecturing, opinionated and open to being wrong, a correspondent with a byline.
+  Scope: all · advise · enforced by ranker · source: Voice pillars; voice v2
+- **RANK-02** (tier 6, rank_only): The expert-pause test: the post holds one observation or question that would make an expert stop and engage.
+  Scope: all · advise · enforced by ranker · source: Quality bar
+- **RANK-03** (tier 6, rank_only): Resonance means someone outside the room used something specific Alex surfaced, which is different from default engagement.
+  Scope: all · advise · enforced by ranker · source: Anti-Goodhart floor
+- **RANK-04** (tier 6, rank_only): Self-disclosure ramps gradually: point of view in the analysis first, deeper personal disclosure over time.
+  Scope: all · advise · enforced by ranker · source: Alex, 21 Oct 2026
+
+### LLM tells (VOX-13)
+- Contrast frames: "it's not X, it's Y", "not just X, but Y", "less X, more Y".
+- Colon reveals and signposts: "Here's why that matters:", "The real takeaway:", "The result:", "The quiet tension:", "The uncomfortable truth:", "In short:".
+- Aphoristic or staccato closers: "And that changes everything.", "That's the whole game.", "Read that again.", a one-line moral at the end.
+- Padded triplets: turning two real observations into a list of three for rhythm.
+- Em-dash asides and em-dash cascades.
+- Filler intensifiers and markers: "quietly", "the real story", "worth noting", "here's the thing", "delve", "in today's landscape".
+- Bold-label bullet stacks ("**Speed:** ..."); LinkedIn does not render bold anyway.
+- Closing on a question to the reader when the format calls for a verdict or a specific ask.
+- Unsourced qualifiers: "latest", "leading", "first-ever", "industry-standard".
+- Balance padding: "of course, it depends on the org" appended to an earned stance.
+- Arguably-hedging Alex's own analysis ("arguably", "it could be said").
+- Synthetic witness lines: "the room went quiet", "I laughed", "heads nodded" without dictation behind them.
+- Every paragraph opening the same way; uniform paragraph lengths; checklist posts that satisfy every rule and all come out the same shape.
+- Generic hype: "brilliant talk", "incredible work" with no specific fact attached.
+- Explaining down to a reader who already knows the term (variants A and B).
+
+### Editor contract
+- Zero edits is a valid return. Leave a working line alone even if you would write it differently.
+- Every edit and every flag cites one rule ID from this pack. The ID must exist, be active, and apply to this post's format and channel. A rank_only rule never justifies an edit.
+- Name the concrete failure in the original span. A valid rule ID is evidence of scope, not proof that your replacement is better.
+- Quotes, figures, names and attributions change only with evidence: cite the ledger entry or source excerpt that shows the draft is wrong. Without evidence, flag instead.
+- Never invent anything: no quote, name, number, baseline, source, reaction, joke or personality line. If one is missing, flag it, or mark [PERSONALITY LINE NEEDED] for Alex.
+- Spans Alex dictated are protected. A model tell inside a span Alex dictated stays; the same phrasing in a model-written span is an edit.
+- Keep every speaker hedge attached to its claim while you tighten.
+- Cut and reword freely within these limits; adding a fact goes through fact_requests, which Claude source-checks.
+- Write CONFLICT only for a same-tier, same-scope collision, and do not resolve it yourself.
+<!-- GENERATED:END -->

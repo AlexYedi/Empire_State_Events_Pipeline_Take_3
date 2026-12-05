@@ -319,11 +319,15 @@ def main(argv=None):
             continue
         t = telem.get(d, {})
         headline = p.get("headline") or (e["shipped"][0]["title"] if e["shipped"] else "Build day")
+        # Reasoning rewrite (12-05): optional fields a rewritten entry carries. Passed through unchanged; every
+        # fact in them was checked against the day's decision record (journal_record.py) before it was written.
+        extra = {k: p[k] for k in ("tier", "lead", "sections", "found_after") if p.get(k)}
         entries.append({
             "date": d,
             "headline": headline,
-            "summary": p.get("summary", ""),      # curated ≤3-line what/why/value; "" if not yet written
-            "curated": bool(p.get("summary")),
+            "summary": p.get("summary", ""),      # curated what/why/value; "" if not yet written
+            "curated": bool(p.get("summary") or p.get("lead")),
+            **extra,
             "shipped": sorted(e["shipped"], key=lambda x: x["num"], reverse=True),
             "linear": sorted(e["linear"]),
             "metrics": {

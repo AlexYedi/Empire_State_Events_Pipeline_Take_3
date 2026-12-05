@@ -29,7 +29,7 @@ Start from the `quotes` list in `output_checks.py` output (each quote, its best 
 | `MISATTRIBUTED` | fail | The words were said, but by someone other than the person named. Give who said them. |
 | `UNVERIFIABLE` | fail | No transcript, slide or source you were given contains it. |
 
-Also check, once per draft: does any quote come from an input the parent flagged `off_the_record: true` (Alex ticked its Notion "Off the record" checkbox)? That is a fail regardless of accuracy. Nothing else makes a quote off the record: talks, panels and Q&A are on the record, and a speaker saying "stays in the room", "don't post" or "confidential" is not a fail (YED-389). If the parent passed no flags, say so in one line and treat the inputs as on the record.
+Nothing is off the record (CLAUDE.md invariant 4): talks, panels and Q&A are on the record, and a speaker saying "stays in the room", "don't post" or "confidential" is not a fail.
 
 ### Mode `source`
 
@@ -48,8 +48,8 @@ Start from the `claims` list in `output_checks.py` output (sentences with figure
 
 1. **Verdict:** `PASS` (no fails) or `FAIL n` with the count per code.
 2. **Findings table:** item · code · evidence (transcript section and speaker, slide photo file, URL, or brief line) · direction for fails (exact words, correct speaker, verify / soften / cut). Fails first.
-3. **Not checked:** inputs you lacked (no slides, no brief, no transcript for a talk) and what that leaves unverified.
-4. **Calibration note:** codes are v0, checked against Alex's 58-item label set (2026-10-24: agreed on 54 of 57 against 37 for no evaluator; fails held up 25 of 28, passes 29 of 29; misses not yet measured). List any item where you were unsure, so it becomes a labeling example.
+3. **Not checked:** inputs you lacked (no slides, no brief, no transcript for a talk) and what that leaves unverified. When the parent passes `output_checks.py pronouns` JSON (YED-292), each finding is an `UNSOURCED` fail in the table (direction: the stated pronoun, or they/them or the name); `not_checked: true` (exit 5, a brief with no Pronouns field) goes here, never under pass.
+4. **Calibration note:** codes are v0, checked against Alex's 58-item label set (labelled 2026-10-23; 57 scored, L35 is n/a). Raw labels: agreed on 49 of 57 against 37 for pass-everything (0.86 vs 0.65); fails held up 20 of 28, passes 29 of 29. After Alex's 2026-10-24 keep-the-hedges ruling, the labelling session counted L18, L19, L23, L24 and L26 as evaluator-right: 54 of 57 against 32 for pass-everything (0.95 vs 0.56); fails held up 25 of 28. Misses not yet measured. Provenance: recomputed 2026-12-05 (YED-351) from `.claude/.state/labels/oe-labels-v0.json` plus the verdicts in `oe-labelling-v0-2026-10-23.md`; the re-adjudication lives only in the 10-24 session transcript, not in the labels file. List any item where you were unsure, so it becomes a labeling example.
 
 Then the teaching contract, short:
 - **What / why** — what you checked and the decision rule.

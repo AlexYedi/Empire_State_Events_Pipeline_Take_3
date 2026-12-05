@@ -172,3 +172,36 @@ When in doubt, count.
 *Version: 0.3 — Added the fact-before-prose + abstain-empty rule (Eric P1, YED-220).
 LinkedIn free-tier operational reality made the prior 4-6-sentence DM spec wrong; replacement
 spec optimizes for connection request acceptance on the free plan.*
+
+---
+
+## Direct messages to existing connections (moved from `content-style-guide.md`, 2 Dec 2026, YED-546)
+
+Connection notes above are first touch. A DM goes to someone already connected, usually after an event. Structure (adapted from AIDA):
+
+```
+OPENER   - The event plus their specific talk topic or role. Never generic, never "love your work!"
+BRIDGE   - Connect their work or point of view to one specific insight from the research brief: a concept,
+           not a third-party statistic.
+QUESTION - One question at the intersection of them, their role or company, and the event topic. Good enough to
+           use as a prepared question at the event if the DM goes nowhere.
+CLOSE    - Light. Door-opening, not door-forcing: "Good to meet you at <event>" or "Would like to compare notes when you have a minute."
+```
+
+- **Length:** 4–6 sentences.
+- **Personalization:** level 3. Connect their specific work to a specific insight from the research brief (not a generic company or role mention).
+- **2–3 DMs per person per topic.** The best one becomes the outreach; the rest become prepared questions.
+
+### DM anti-patterns
+
+| Pattern | Why it fails |
+|---|---|
+| "I'd love to pick your brain" | Signals you want something and haven't done the work yourself. |
+| Generic compliment opener ("I've been following your work and…") | Usually followed by something that proves you haven't. |
+| Empty validation ("Love your work!", "Great post!") | Zero information. |
+| Filler constructions ("I'm curious to hear your thoughts", "I'd love to hear", "I'm wondering if") | Overused and empty. A specific question can still say you're curious about something specific. |
+| Observer framing ("Saw you were…", "Noticed you're…") | Reads as watching from outside. State your involvement. |
+| Citing studies ("Gartner found that 81%…") | Performing research, not having a conversation. Save statistics for posts. |
+| Immediate ask for a meeting | Respect the relationship stage. Open a door, don't force one. |
+| Copy-paste feel | If the DM could go to anyone by swapping the name, it isn't personalized. |
+| Multi-paragraph walls | 4–6 sentences at most. |

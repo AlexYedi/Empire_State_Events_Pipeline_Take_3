@@ -23,7 +23,7 @@ An AI-native pipeline that turns Alex's event attendance into research, networki
 Google Calendar ─► /check-new-events ─► /event-deep-research
    (4 specialists ∥ + knowledge-conditioning → synthesizer → Deep Read renderer)
    ─► Notion (Events · People · Companies · Topics · Content Drafts) + HubSpot
-   ─► pre-event-content (day posts ×4 variants A–D · connection notes A/B · questions · carousel PDF)
+   ─► pre-event-content (posts ×3 variants by reader, edited by Gemini + Codex, ranked by all three · connection notes A/B · questions · carousel PDF)
    ─► attend (Supercut records) ─► /post-event-content ─► content-correspondent ─► Notion ─► HubSpot (gated)
 Job-search loop: /scan-roles · role-radar · Notion Roles DB · me-model.md · /interview-prep
 Passive store: Supabase MI graph (post-event claims + roles) via spine_client.py
@@ -42,7 +42,7 @@ Human-in-the-loop by design: Alex reads every brief and every draft in Notion an
 | Environmental limits (harness, Notion, Supabase, vendors, git) | `.claude/references/platform-constraints.md` |
 | Notion/HubSpot schema and write order · MCP write formatting | `notion-schema.md` · `notion-write-gotchas.md` |
 | MI graph model | `market-intel-spine.md` |
-| Content voice | `content-style-guide.md` · `content-anti-patterns.md` · `outreach-templates.md` · `.claude/skills/content-patterns/` |
+| Content voice | `style/registry.yaml` (every rule; compiled by `style_compile.py`) · `content-style-guide.md` (readers, persona, exemplars) · `three-model-content-loop.md` · `outreach-templates.md` · `.claude/skills/content-patterns/` |
 | Commands, agents, skills | `.claude/commands/` · `.claude/agents/` · `.claude/skills/` (methodology lives in the skill; the command is the orchestration shape, per `command-orchestration-convention.md`) |
 | Public/private boundary | `.claude/references/build-in-public.md` |
 
@@ -58,7 +58,7 @@ These protect irreversible external effects. They do not get waived.
 1. **PII boundary (ADR-9).** Email and phone never enter the Supabase spine; contact detail lives in HubSpot. Every spine write goes through `.claude/scripts/spine_client.py` (hard-fail guard); no hand-rolled curl, no MCP DML. Run `--selftest` and `--check-writers` before any spine PR. A flaw in any layer of a privacy control is a defect even when a backstop would catch it; a diff touching guard, filter or allowlist files gets human review.
 2. **Supabase MCP is read-only.** Writes via REST + `spine_client.py`; DDL via dashboard from repo migrations after a twin rehearsal; the connector for `SELECT`, `list_*`, `get_advisors` only (write tools denied in `.claude/settings.json`).
 3. **One writer per event.** `.claude/hooks/event-claim.py claim "<event>"` at Step 1.0 of `/event-deep-research` and `/post-event-content` (exit 3 = held; claims expire after 4h). A second session that finds a run in progress goes read-only and reports. Duplicate effort is cheap; contradictory records that later runs read as fact are not.
-4. **Public repos, private inputs.** Both repos are public by design. `.env`, `me-model.md`, `target-companies.md` and inbox lists never enter git. Talks at events are on the record; off the record means only what Alex marks with the Notion "Off the record" checkbox, and that material stays out of git and the graph. Never rewrite history to fix a leak without Alex.
+4. **Public repos, private files.** Both repos are public by design. `.env`, `me-model.md`, `target-companies.md` and inbox lists never enter git. Nothing is off the record (Alex, 27 Nov and 2 Dec): there is no off-the-record marker, and what was said in a room can be quoted. Never rewrite history to fix a leak without Alex.
 5. **Writes stay single-threaded, away from untrusted text (policy).** Every write runs in the parent, except Notion writes by the one `notion-writer` (after its sandbox test), which executes a parent-written, schema-checked payload. No agent that reads untrusted text holds write tools.
 6. **Fan-out runs from the parent (policy).** Every agent declares a minimal `tools:` line; a trust boundary earns an agent file, a way of thinking is a skill.
 7. **Prove an agent edit with a dispatch before relying on it.** Project agents load at session start, so prove a new or edited agent from a fresh session (e.g. headless `claude -p` in the PR's checkout); plugin agents refresh on plugin update. An empty `tools:` line means no tools, not inherited ones.
@@ -87,12 +87,12 @@ These protect irreversible external effects. They do not get waived.
 
 ## 6. Content
 
-Voice, structure and anti-patterns live in `content-style-guide.md` and `content-anti-patterns.md` (living documents, updated through `update-voice-and-style`). Connection notes follow `outreach-templates.md`; shared shapes (two-thesis synthesis, visual briefs, goal tagging, founder showcase) live in `.claude/skills/content-patterns/`. Steer before generating (`steering-interview`), generate, comment in Notion, mine the comments back into the guides.
+Every voice, format and fidelity rule lives once in `.claude/references/style/registry.yaml`, with a stable ID; `style_compile.py` builds the editor pack, the ranking rubric and the rule reference in `content-style-guide.md`, which also holds the readers, the persona and the exemplars. Rulings land through `update-voice-and-style` as registry diffs. Connection notes follow `outreach-templates.md`; shared shapes (two-thesis synthesis, visual briefs, goal tagging, founder showcase) live in `.claude/skills/content-patterns/`. Steer before generating (`steering-interview`), generate, comment in Notion, mine the comments back into the guides.
 
 Pipeline contracts that are not voice rules:
-- **Pre-event day posts ship 4 variants, A–D**: A and B are different takes, C and D are built on different stats. The Going event is the main post, and the day's Pending events follow under "Additional notable events today:". Write a day's post only after research is done for every Going and Pending event that day. Other posts ship **3 inline variants**; connection notes ship **2** (A talk-anchored, B adjacent-work-anchored; 200-char cap; only ship a variant with a real anchor). Ship all variants to Notion `needs_review`; never pre-select.
+- **Every post ships 3 variants, one per reader**: A for hiring managers and potential buyers, B for sales and technical leaders in AI, C for the general reader. Claude drafts, Gemini and Codex edit, all three rank blind (`three-model-content-loop.md`). On day posts the Going event is the main post, and the day's Pending events follow under "Additional notable events today:". Write a day's post only after research is done for every Going and Pending event that day. Connection notes ship **2** (A talk-anchored, B adjacent-work-anchored; 200-char cap; only ship a variant with a real anchor). Ship all three to Notion `needs_review` in rank order; never drop one.
 - **Notion first.** Drafts and variants go to Content Drafts as plain paragraphs (never code blocks); the local event folder holds inputs and rendered finals (carousel HTML/PDF) only.
-- Every post ships with a **3–5 slide visual brief** that adds information (`visual-briefs.md`); Claude-authored HTML/SVG → headless Chrome → 4:5 PDF. Gemini for pictorial imagery. Gamma is for presentation creation only, never for content PDFs or carousels.
+- Every post ships with a **3–5 slide visual brief** that adds information (`visual-briefs.md`); Claude-authored HTML/SVG → headless Chrome → 4:5 PDF. Higgsfield for images and video; Runway for audio only. Gamma is for presentation creation only, never for content PDFs or carousels.
 - **`output-evaluator` source-checks every firm- or person-level claim and quote** before copy leaves `needs_review` (the old Rule 12); unsourced → verify, soften or cut.
 - The **Upcoming Week roundup** is built from event briefs only and sets the table without taking a side.
 - Once Alex has **scheduled** a post, it is frozen; record the chosen variant on the draft and wait for the published copy.

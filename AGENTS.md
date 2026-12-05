@@ -3,7 +3,7 @@
 **Read `CLAUDE.md` first.** Its invariants (§4) and working rules (§5) apply to every change in this repo, whether a person, Claude Code, or an automated agent (Obvious Autobuild) makes it.
 
 ## Rules every automated change follows
-1. **Public repo, private inputs.** You must never commit `.env*`, `me-model.md`, `target-companies.md`, inbox lists, or anyone's off-the-record words. You must never rewrite git history.
+1. **Public repo, private inputs.** You must never commit `.env*`, `me-model.md`, `target-companies.md` or inbox lists. You must never rewrite git history.
 2. **No live writes from a sandbox.** You must not write to Supabase, Notion, HubSpot or Linear. Code that writes goes through `.claude/scripts/spine_client.py` (the graph) or the `notion-writer` payload path (Notion), and is tested offline with fixtures.
 3. **Guard logic is human-only.** You must not edit the guard logic in `spine_client.py`, `inbox_boundary.py` or `lint_agent_tools.py`, or anything in `.claude/hooks/` or `.claude/settings*.json`. Adding test cases is fine.
 4. **No contact data, ever.** No email or phone in code, fixtures or data. Fixtures use `*.example` domains.

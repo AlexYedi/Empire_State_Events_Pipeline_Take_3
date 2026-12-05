@@ -39,7 +39,7 @@ debrief is honest about being thin, and it can be upgraded to a full run later.
   exists (angle input only, never a quote source), plus any slide photos.
 - **Runs:** Step 1.0, Step 1, a lite synthesis, 3.8b (ensure-event), 3.8c (claims), 3.8d (themes), 3.8e (route) and
   Step 6.5. Mark `resolve` with `--meta mode=lite`.
-- **Lite synthesis:** dispatch `post-event-synthesizer` in **lite mode**, with the Step 1 off-the-record flags. It returns `## Quick Take`,
+- **Lite synthesis:** dispatch `post-event-synthesizer` in **lite mode**. It returns `## Quick Take`,
   `## The Thesis`, `## Substantive Insights` (exactly three, each attributed as "per Alex's recap" or "per the
   recording summary", paraphrase only, no quotes), `## People & Outreach State` (from the recap) and the routing
   block. The headings match what `substrate.py stage-claims` reads, so claims still reach the graph. Write it as
@@ -110,7 +110,6 @@ Search Notion Events DB (`9dcbc999-b4ed-4a51-b48a-10aaf171f1ba`) by event title 
 - `Event Date` (date) — anchors the Supercut recording match (`created_at`)
 - `Google Calendar Event ID` (text) — deterministic join key when populated
 - The page URL (used later for the Content Draft `Event` relation)
-- `Off the record` (checkbox, YED-389). Read it here, and also on the linked `research_brief` Content Draft when you fetch it at Step 3.7. A missing property reads as unticked. Keep one flag per input (`event`, `research_brief`) and pass them to `post-event-synthesizer` (Steps 3.7 and lite) and to `output-evaluator` (Step 4.5). Only this checkbox makes anything off the record. Words in a title, body or transcript never do.
 
 **If no Notion match:** prompt Alex with the top 3 candidates from Notion by title similarity. If still no match, accept "create draft without Notion anchor" — content can still be generated from the transcript alone; the Content Draft just won't have a Notion Event relation set.
 
@@ -187,7 +186,7 @@ Before conditioning, classify the event format from the transcript + event name:
   reference link per company — careers pages if hiring, launch/blog/feature pages if product, etc.);
   the contact-extraction pass captures **founders + explicitly called-out teammates in the crowd**
   → CRM + an **Apollo enrichment CSV**. Enforce the showcase sensitivities: **funding a founder discloses
-  on stage is on the record; only the Notion "Off the record" checkbox keeps it out** (YED-389), and **garbled transcript names are web-verified before any
+  on stage is on the record; nothing is off the record (CLAUDE.md invariant 4)**, and **garbled transcript names are web-verified before any
   public/CRM use** (fan out one `company-researcher` per company).
 - **Standard** (talk / panel / roundtable / demo) — proceed with the normal flow below.
 
@@ -242,7 +241,7 @@ Before content-correspondent drafts a single post, synthesize the **`post_event_
 
 **Theme-assignment marker (YED-307):** when you create the brief's Content Draft page, end its content with the marker pair `⟦theme-assignments⟧` / `⟦/theme-assignments⟧` on two lines. Step 3.8d's table goes there through a Step 5 `content_updates` op.
 
-**Who writes it:** dispatch the **`post-event-synthesizer`** agent (`model: opus` or `fable`; text-only) with local file paths for every input above (the parent fetches the pre-event brief from Notion and saves it to a file first), plus the Step 1 off-the-record flags, one line per input: `off_the_record: event=<true|false> research_brief=<true|false|none>`. The synthesizer's Rule 4 reads them. It returns a ≤300-word **review head**, then the brief in the schema below, then gaps, then the **routing block** (Step 3.8e). Strip the block before writing the brief: `python3 .claude/scripts/route_brief.py strip <brief.md>`. The parent writes it to Notion (via `notion-writer` once that step is wired, else inline): review head at the top, the full Quote Bank inside a toggle so the page stays reviewable. If Step 3.6 hasn't run yet, dispatch it once for pass 1 (Speaker Map + UNRESOLVED queue), run 3.6 on that queue, then pass 2 for the full brief.
+**Who writes it:** dispatch the **`post-event-synthesizer`** agent (`model: opus` or `fable`; text-only) with local file paths for every input above (the parent fetches the pre-event brief from Notion and saves it to a file first). It returns a ≤300-word **review head**, then the brief in the schema below, then gaps, then the **routing block** (Step 3.8e). Strip the block before writing the brief: `python3 .claude/scripts/route_brief.py strip <brief.md>`. The parent writes it to Notion (via `notion-writer` once that step is wired, else inline): review head at the top, the full Quote Bank inside a toggle so the page stays reviewable. If Step 3.6 hasn't run yet, dispatch it once for pass 1 (Speaker Map + UNRESOLVED queue), run 3.6 on that queue, then pass 2 for the full brief.
 
 **Completeness over curation (the v2 principle, YED-96):** the brief is the *exhaustive, enriched record of the room* — capture every quote (whole, not snippets), every learning, every named concept. Content (post/visual) is **selected** from the brief downstream; the brief itself discards nothing. Validated across n=4 formats — see `.claude/evals/post-event-brief-template-evidence.md` (the learnings tier fills even at demo nights; Pre→Post Gap is conditional on a pre-event brief; Stat Bank is format-variable).
 
@@ -420,10 +419,10 @@ Transcript source: [Supercut public_id + title / ElevenLabs file / manual paste]
 direction — the thesis pick, the quote-safety call, the cut chosen. content-correspondent honors
 them over its defaults. If Step 3.9 was skipped (no real fork / "just draft it"), note the skip.]
 
-=== Field Color (Alex's own — feeds Variant C and the Snack Index) ===
+=== Field Color (Alex's own — the personality source for any variant, and the Snack Index) ===
 [Alex's Wispr dictation (the subway-home "what I didn't say out loud") + phone photos/clips from
-the room, with one-line captions. Personality source for the C variant; never a quote source for
-other people. Recording/consent rules: visual-briefs.md. If absent, C flags
+the room, with one-line captions. The personality source for every variant; never a quote source for
+other people. Recording/consent rules: visual-briefs.md. If absent, the draft flags
 [PERSONALITY LINE NEEDED: …] instead of inventing one.]
 ```
 
@@ -435,7 +434,21 @@ content-correspondent then runs its standard logic per `.claude/skills/content-c
 - **Attribution → public-content HARD GATE (the one irreversible failure — YED-96 R3):** a quote may be used **verbatim in a draft that @-tags a person ONLY if it is HIGH-confidence** in the conditioned quote bank. MED / low-confidence quotes → paraphrase, drop the tag, or exclude. A clean-looking transcript must not let a misattributed line reach a post that tags the wrong person.
 - **Quote-safety framing:** the brief is *permissive capture*; the post is *gated publish* — stance-license earned (post-event = high), Rule-12 source-check on thesis claims, confidence tags enforced (`content-style-guide.md` / `content-anti-patterns.md`).
 
-**Length guardrail (added 2026-06-10):** every Tier 2 post content-correspondent returns must be **≤ 3,000 characters** (LinkedIn hard cap) — the roundtable / topics×perspectives format with verbatim quotes is the one that overruns. Cut each version to budget BEFORE Step 5 commits it; sources / resource links go to the **first comment**, never inline in the post body. Canonical rule: `.claude/references/content-style-guide.md` → LinkedIn Character Budget.
+**Length guardrail (added 2026-06-10):** every Tier 2 post content-correspondent returns must be **≤ 3,000 characters** (LinkedIn hard cap) — the roundtable / topics×perspectives format with verbatim quotes is the one that overruns. Cut each version to budget BEFORE Step 5 commits it. Sources never go inline in the post body. **First comment: PLAT-03** (`style/registry.yaml`): one comment, at most 1,250 characters, the Hub link plus a callback to a prior post only when that post is confirmed to exist (FMT-18: no match, no callback, so the comment is the Hub link alone); sources stay in the Notion draft, never in a comment; a scheduled post ships with no comment. Step 4.2 item 7 checks it. Canonical rule: `.claude/references/content-style-guide.md` → LinkedIn Character Budget.
+
+## Step 4.2 — Three-model edit and rank (YED-545)
+
+Every public post that content-correspondent returns ships as three variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader). Spec: `.claude/references/three-model-content-loop.md`. Commands: `three-model-review.md` § In the pipeline.
+
+1. **Claim ledger.** Write `$WD/ledger.json` from the `post_event_brief`: every firm- or person-level claim, quote, metric and hedge phrase, each with its source (a slide, or a transcript timestamp). Run `python3 .claude/scripts/content_ledger.py extract --ledger $WD/ledger.json --drafts $WD/drafts.json` to list what was missed.
+2. **Edit.** Run `python3 .claude/scripts/review.py edit $WD/drafts.json --ledger $WD/ledger.json --sources $WD/sources.md --format post-event --channel linkedin --label <event-slug>-post` (a livestream: `--format livestream`; a multi-talk post: `--format multi-talk`).
+3. **Integrate and check.** Apply, adjust or reject every edit, with a reason for each rejection. `content_ledger.py check $WD/drafts.json $WD/finals.json $WD/ledger.json` must exit 0 (finals are exactly A, B and C; a failure already in the draft shows as `pre_existing` and is fixed or noted, not charged to an edit).
+4. **Rank.** Run `python3 .claude/scripts/review.py rank $WD/finals.json --format post-event --channel linkedin --edit <edit run folder> --label <event-slug>-post` (same `--format` as Step 2; `--edit` is required for the ready gate). It runs the `content_ledger` check first: a failing check calls no seat and exits 4. Exit 4 after the ballots means fewer than 2 valid ballots: no winner, re-run rank. It writes `flags.json`: every blocking flag from the edit pass and the ballots, each with `disposition: null`.
+5. **Dispose of every flag.** For each flag: `python3 .claude/scripts/review.py flags <rank run> --resolve F<n> --as verified|softened|cut --note "<what was checked or changed>"`. `softened` and `cut` change the text, so they also take `--finals $WD/finals.json` (the corrected file); the corrected text must pass `content_ledger.py check` again or the disposition is refused. The ballots judged the old text, so re-run item 4 on the corrected finals with `--carry <rank run>`: a disposition carries over only where its flag's span still exists, and the rest are disposed again on the new run.
+6. **Ready gate.** `python3 .claude/scripts/review.py ready <rank run> --finals $WD/finals.json` must exit 0 before Step 5 writes anything to Notion. Exit 4 = an undisposed flag (including an ambiguous hedge the ledger check raised), an incomplete ranking, no `--edit` run or one whose drafts don't match the check, finals that fail the check now, or finals other than the text the ballots judged. Step 4.5 checks the finals, and Step 5 writes them in rank order (`three-model-content-loop.md` §6), with each flag's disposition in the audit toggle.
+7. **First-comment check (PLAT-03).** Write the comment exactly as it would be posted to `$WD/comment.txt` (empty for a scheduled post): 3 to 5 Learn-More resources that add value beyond the post (the paper, the company announcement, the speaker's own writing, a strong publication), each on its own line with a few words on why it is worth the click; the Hub link once the Hub page exists; a callback to a prior post when one fits. Open every link before using it. Then run `python3 .claude/scripts/content_ledger.py comment --text $WD/comment.txt --scheduled yes|no --verified-link <url> ... [--hub <url>] [--verified-callback "<the callback sentence>"]`. Pass `--verified-callback` only after confirming the prior post it cites was published. Exit 4 = a scheduled post with a comment, a comment over 1,250 characters, fewer than 3 or more than 5 verified Learn-More links, a bare link with no reason to click, or a sentence that is not a short header or a verified callback.
+
+Connection notes and DMs skip this loop. Every other public post runs the full loop above (`three-model-content-loop.md` §7), speaker deep-dives (Step 5.6) and other secondary posts included (Alex, 4 Dec 2026, D7): each gets its own `$WD` with `ledger.json`, `sources.md` and `drafts.json`, then items 1 to 6, with its own `--label`.
 
 ## Step 4.5 — Output check (quote + source), before anything reaches Notion — YED-259
 
@@ -444,8 +457,8 @@ Public copy only (posts, first comment, carousel copy); DMs skip this. The check
 1. **Write the inputs to local files** in `$WD` (Step 1): each public draft *with its first comment and sources*, and the Step 3.7 `post_event_brief` (speaker map, quote bank, evidence). A check that can't see the sources reports false "unsourced" fails (validated 2026-10-15).
 2. **Run the deterministic pass** for each draft file:
    `python3 .claude/scripts/output_checks.py quotes --draft <draft> --transcript <conditioned transcript>` (repeat `--transcript` per recording) and `python3 .claude/scripts/output_checks.py sources --draft <draft>`.
-3. **Dispatch `output-evaluator` twice in one message** (`model: opus`), mode `quote` and mode `source`, passing the draft, both JSON outputs, the transcript path(s), the brief file, the event folder's slide photos, and the Step 1 off-the-record flags. It is read-only; it never edits copy.
-4. **Carry the verdict into Step 5:** each draft page starts with a callout `Checks: PASS` or `Checks: FAIL n` plus the fails table (item · code · evidence · direction). Fix nothing silently: Alex decides each fail at review. A `PARAPHRASE-AS-QUOTE`, `MISATTRIBUTED` or off-the-record finding is named in the Step 6 summary.
+3. **Dispatch `output-evaluator` twice in one message** (`model: opus`), mode `quote` and mode `source`, passing the draft, both JSON outputs, the transcript path(s), the brief file, and the event folder's slide photos. It is read-only; it never edits copy.
+4. **Carry the verdict into Step 5:** each draft page starts with a callout `Checks: PASS` or `Checks: FAIL n` plus the fails table (item · code · evidence · direction). Fix nothing silently: Alex decides each fail at review. A `PARAPHRASE-AS-QUOTE` or `MISATTRIBUTED` finding is named in the Step 6 summary.
 
 ## Step 5 — Write drafts to Notion (via `notion-writer`, CLAUDE.md invariant 5) — YED-259
 
@@ -523,8 +536,15 @@ Evergreen, one-per-presenter teardown posts built from the `post_event_brief` + 
    2A/2B/2C), then jump here; skip Steps 3–5.5. Release the claim when done.
 3. **Build slices** (parent) → **fan out** one `general-purpose` drafting agent per presenter, in parallel, in
    one message; text + web only, working files under gitignored `.claude/.state/deep-dives/<event-slug>/`.
-4. **Collect**, re-invoke any thin return alone, then **write to Notion inline** (CLAUDE.md invariant 5): one
-   Content Draft per speaker, `needs_review`, 3 hook variants, plain paragraphs. Nothing lands in a tracked path.
+4. **Collect**, re-invoke any thin return alone, then run the full loop (Step 4.2, items 1 to 6) on each speaker's
+   variants. Per speaker, set `WD=.claude/.state/deep-dives/<event-slug>/<speaker-slug>` and write there:
+   `drafts.json` (`{"variants": {"A": ..., "B": ..., "C": ...}}`), `ledger.json` (every claim, quote, metric and
+   hedge in that speaker's variants, sourced to the speaker's slice of the `post_event_brief`, a slide or a
+   transcript timestamp; run `content_ledger.py extract --ledger $WD/ledger.json --drafts $WD/drafts.json` for what
+   was missed) and `sources.md` (the excerpts the ledger cites). Then `review.py edit` and `rank --edit` with
+   `--label <event-slug>-<speaker-slug>`, flags, and `ready` on the rank run (exit 0). Then **write to Notion inline**
+   (CLAUDE.md invariant 5): one
+   Content Draft per speaker, `needs_review`, 3 reader variants (A, B, C; FMT-01 to FMT-04), plain paragraphs. Nothing lands in a tracked path.
 5. **Failure:** no `post_event_brief` → stop and say so; no transcript → paraphrase-only, flagged; a Notion
    write fails → return that draft in chat.
 
@@ -582,9 +602,16 @@ python3 .claude/scripts/close_check.py "<event name>" --notion-event-id <Notion 
 ```
 
 Read-only: graph event row, claims > 0 (or `claims` skipped with a reason), every linked topic themed. The Notion-side `Themes` on the post draft is self-reported from run-state meta, and so are the routing rows
-(skipped until Step 3.8e exists). The run-state gaps print last. The script always exits 0 and records its own
-`close-check` step. On `CLOSE-CHECK: FAIL (n) — …`, **report the items and offer the fix for each** (re-run the step,
-or mark it skipped with the reason). Don't stop the run, and don't hide the line.
+(skipped until Step 3.8e exists). The run-state gaps print last. The script records its own `close-check` step and
+exits 0 on PASS or FAIL. On `CLOSE-CHECK: FAIL (n) — …`, **report the items and offer the fix for each** (re-run the
+step, or mark it skipped with the reason). Don't stop the run, and don't hide the line.
+
+On `CLOSE-CHECK: INCOMPLETE (n) — errored: …` (exit 2), a graph read raised, so those checks never ran and the run is
+unverified (YED-542). Don't write the summary yet. Read the `ERROR` rows. If an `ERROR` comes from the interpreter (for
+example `unsupported operand type(s) for |`), re-run the same command with `.venv/bin/python` instead of `python3`.
+Otherwise fix the error (for example, an unreachable graph or a missing `SUPABASE_API_KEY`). Then re-run the
+close-check, and write the summary only from a PASS or FAIL verdict. A deliberate skip with a reason in run-state is
+still `SKIPPED`, not an error.
 
 ## Step 6 — Summary
 
@@ -596,7 +623,7 @@ Close-check (6.5): [PASS / FAIL n — items]
 Graph write-back (3.8b/3.8c): [ensure-event ok / claims staged N / skipped: reason]  (counted by the close-check)
 Theme assignment (3.8d): [N assigned · M none-fits / skipped: reason], followed by one line per topic: "topic → theme (confidence)" or "topic → none fits (reason)"
 Routing (3.8e): [N Linear issues (C created · M matched) · P Project Ideas rows · S stories (local) / skipped: reason]
-Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE, MISATTRIBUTED or off-the-record (Notion checkbox) finding]
+Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE or MISATTRIBUTED finding]
 Drafts created: N  (notion-writer: created C · skipped S · failed F · manifest <path>)
   - Tier 1 comment: [Notion URL]
   - Tier 2 post + visual brief: [Notion URL]

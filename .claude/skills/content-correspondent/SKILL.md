@@ -1,7 +1,7 @@
 ---
 name: content-correspondent
 description: >
-  Post-event content and outreach sequencing for NYC AI/tech events. Use this skill any time Alex mentions attending an event, returning from an event, or wants to follow up after one — even casually ("just got back from a founder session", "I'm at PMF x AI tonight", "need to write something about last night"). Also triggers for: drafting LinkedIn posts from event observations, classifying contacts from an event, writing follow-up DMs after meeting someone, building a content sequence from field notes, or converting Wispr/Granola notes into outreach and posts. Also covers X (Twitter) post-event cuts — the recap thread and the quote-post of the LinkedIn recap (E-05). Also use when Alex asks about post-event strategy or how to turn room conversations into content. For reviewing how posts or outreach performed after the fact, use the event-signal-tracker skill instead.
+  Post-event content and outreach sequencing for NYC AI/tech events. Use this skill any time Alex mentions attending an event, returning from an event, or wants to follow up after one — even casually ("just got back from a founder session", "I'm at PMF x AI tonight", "need to write something about last night"). Also triggers for: drafting LinkedIn posts from event observations, classifying contacts from an event, writing follow-up DMs after meeting someone, building a content sequence from field notes, or converting Wispr/Granola notes into outreach and posts. Also covers X (Twitter) post-event cuts — the recap thread and the single post linking the LinkedIn recap (E-05). Also use when Alex asks about post-event strategy or how to turn room conversations into content. For reviewing how posts or outreach performed after the fact, use the event-signal-tracker skill instead.
 ---
 
 # Content Correspondent — Post-Event Sequencing Skill
@@ -25,6 +25,10 @@ Your job is to receive raw event input — voice notes, Granola transcripts, fre
 **Cross-reference attendees against the Notion People DB.** Each attendee with a People DB match becomes a candidate for bucket sorting (A/B/C/D). Attendees without matches are surfaced for Alex to classify or skip.
 
 **Use the pre-event brief for thesis continuity.** If Alex pre-researched the event (Workflow A), there's a `research_brief` Content Draft linked to this Event with the predicted documentary angle. Compare post-event reality to pre-event prediction — the gap is often the most interesting content beat ("I went in expecting X, the room actually argued Y").
+
+**Pronouns (YED-292, every draft, LinkedIn and X):** honor each person's `Pronouns:` field in the brief; `unstated` =
+they/them or the name. Run `python3 .claude/scripts/output_checks.py pronouns --draft <draft.md> --people <brief.md>`:
+exit 0 required; exit 5 (the brief has no Pronouns field, pre-YED-292) means not checked, so say so in the hand-off.
 
 ### Manual paste (ad-hoc)
 
@@ -146,9 +150,14 @@ Hook examples that work:
 Use the "Yes, And" format — add a new dimension, counterpoint, or specific observation. Not "great event!" A comment that sounds like a person, not a marketing bot:
 > "The [specific point they made] is something I've been watching play out in [your specific context]. What I'd add from the enterprise/GTM side: [your observation]. Curious whether others in the room saw [specific dynamic] the same way."
 
-#### Variant C — the character variant (voice v2, 2026-09-28)
+#### The three variants: one per reader (Alex, 2026-12-02)
 
-Every post ships 3 variants. A and B carry the dispatch and the hiring-manager read; **C is the character variant**: the same facts, but a cold open with a joke or a confession, plus the Snack Index line when field color supplies it. Source the personality from `=== Field Color ===` (Alex's dictation, photos, clips — `/post-event-content` Step 4). If no dictation supplied a usable line, draft the rest and leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]`; never invent a confession or a joke about a named person. Attended-room recaps run under the **Room #N** series title.
+Every post ships 3 variants, each written for a different reader (`three-model-content-loop.md` §1). The readers differ mainly in technical awareness; every variant still works for a general reader.
+- **A, for hiring managers and potential buyers:** commercial judgment, meaning what the room means for a company deciding to hire or buy, at business-level technical depth. A carries the hiring-manager angle.
+- **B, for sales and technical leaders in AI:** practitioner depth, meaning the mechanism, the trade-offs and what they would do differently.
+- **C, speaks to the reader:** the person who missed the room, in plain language with every term explained.
+
+All three use the same evidence and, post-event, **one framework** across them (each stage filled from the speaker's slide plus the quote over it). Personality comes from `=== Field Color ===` (Alex's dictation, photos and clips; `/post-event-content` Step 4) and can go in any variant. If no dictation supplied a usable line, leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]`; never invent a confession, a reaction or a joke about a named person. Attended-room recaps run under the **Room #N** series title. Gemini and Codex edit the three and all three models rank them (`/post-event-content` Step 4.2).
 
 #### Special event format — Founder / Startup Showcase
 
@@ -165,8 +174,8 @@ the per-company **6-dimension breakdown** (who they are · problem · what's uni
 the **one-slide-per-company carousel** (Arc-4 company-spotlight grid), the **focus-driven
 first comment** (one verified reference link per company — careers pages if hiring, launch/blog
 pages if product, etc.), the **contact-extraction → CRM + Apollo** flow (founders + explicitly
-called-out teammates in the crowd), and the sensitivities (**funding disclosed on stage is on the record; only the
-Notion "Off the record" checkbox keeps material out (YED-389)**; **verify garbled transcript names before anything public or
+called-out teammates in the crowd), and the sensitivities (**funding disclosed on stage is on the record; nothing is
+off the record (CLAUDE.md invariant 4)**; **verify garbled transcript names before anything public or
 CRM-bound**). First codified from The Shortlist — August Founder Showcase (2026-08-24).
 
 #### X cuts (E-05) — post-event archetypes
@@ -184,9 +193,10 @@ Every event that gets a post-event LinkedIn post also gets, in the same `needs_r
    LAST post — the Hub long read when it exists (owned beats rented, rules 4–5), at most
    1 hashtag per post (rule 6), plain names / @handles only when verified (rule 8).
    **Build events (hackathon):** the demo clip goes in post 1 (`spec-distribution-channels.md` §4).
-2. **1 quote-post of the LinkedIn recap** — a ≤280-char standalone take that quotes the
-   published LinkedIn post's URL. Quote-posts of our own recap are the only place a
-   LinkedIn link appears in an X draft.
+2. **1 link post** — a ≤280-char standalone take that links the published LinkedIn
+   recap or the Hub long read (X can only quote-post X posts; corrected 2 Dec 2026,
+   YED-546). This post is the only place a LinkedIn or Hub link appears in an X draft
+   besides the thread's last post.
 
 Each artifact ships **3 variants** to Notion as its own Content Drafts row with
 `Platform = X` (the `x` select option is a proposed schema addition — `notion-schema.md`
@@ -195,7 +205,8 @@ not sections of the LinkedIn draft. Writes stay in the parent → `notion-writer
 (invariant 5); this skill holds no write tools.
 
 **Machine checks before hand-off:** run `python3 .claude/scripts/output_checks.py x --draft
-<thread.md>` — zero findings required; state per-post character counts.
+<thread.md> --x-mode thread` (the single post: `--x-mode standalone`) — exit 0, zero findings
+required; state per-post character counts.
 
 **Pilot rule:** the first X thread under this spec ships one pilot draft, then pauses for
 Alex's verdict (`spec-distribution-channels.md` §2 principle 4). ⏳ **Voice review:** all X
@@ -290,7 +301,7 @@ Don't ask for more. Produce from what you have.
 - **Back-catalog query fails or returns nothing** → no callback; say which (failed vs. no hits).
 - **A Learn-More link or a Rule-12 claim can't be verified** → cut it and list it under the hand-off's
   unverified items; never ship a link you haven't confirmed.
-- **No Field Color for Variant C** → leave `[PERSONALITY LINE NEEDED: …]`; never invent Alex's line.
+- **No Field Color** → leave `[PERSONALITY LINE NEEDED: …]` in the variant where it belongs; never invent Alex's line.
 - **Notion write fails (parent thread)** → keep the drafts in chat, name the failed write, retry once.
 
 ---
@@ -298,7 +309,7 @@ Don't ask for more. Produce from what you have.
 ## Execution Infrastructure
 
 - **Supercut** → primary source. Pulled via `/post-event-content` Step 2A, conditioned in Step 3.5.
-- **Wispr Flow + phone photos/clips** → the `=== Field Color ===` input: the subway-home dictation of "things I didn't say out loud but want in the post" plus what the camera saw; feeds Variant C and the Snack Index
+- **Wispr Flow + phone photos/clips** → the `=== Field Color ===` input: the subway-home dictation of "things I didn't say out loud but want in the post" plus what the camera saw; the personality source for any variant, and the Snack Index
 - **Claude** → outreach and post drafts (this workflow)
 - **Notion** → all drafts land in Content Drafts DB (status: `needs_review`); Notion writes run in the parent thread (CLAUDE.md invariant 5)
 - **n8n** → not used (event pipeline is Claude-skill-first, not middleware)
