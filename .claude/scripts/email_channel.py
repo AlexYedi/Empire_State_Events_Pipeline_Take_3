@@ -1147,6 +1147,19 @@ class HubSpot:
         return {x["id"]: (x.get("properties") or {}).get("hs_task_status") for x in r.get("results") or []}
 
 
+class _ReadOnly:
+    """Dry-run wrapper: search passes through, every other call is refused."""
+
+    def __init__(self, hs):
+        self._hs = hs
+
+    def search(self, *a, **k):
+        return self._hs.search(*a, **k)
+
+    def call(self, method, p, body=None):
+        raise HubSpotError(f"dry run: refused {method} {p}")
+
+
 ASSOC = {"contacts": 204, "companies": 192}   # HUBSPOT_DEFINED task -> contact / company
 
 
@@ -1243,12 +1256,15 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     for h in hq:
         by_thread.setdefault(h.get("thread_id") or h["id"], []).append(h)
     previews, done, failed = [], set(), []
-    if not dry_run():
-        try:
-            hs = hs or HubSpot()
-        except HubSpotError as e:
+    try:
+        hs = hs or HubSpot()
+    except HubSpotError as e:
+        if not dry_run():
             print(f"EMAIL tasks: {e}; {len(hq)} item(s) stay queued", file=sys.stderr)
             return 9
+        hs = None                    # dry run without a token: preview with no searches
+    if dry_run() and hs is not None:
+        hs = _ReadOnly(hs)           # a dry run may search (reads) but can never write, whatever the code path
     for tid, new in by_thread.items():
         rec = tasks.get(tid) or {"entries": []}
         known = {x["id"] for x in rec["entries"]}
