@@ -596,9 +596,16 @@ python3 .claude/scripts/close_check.py "<event name>" --notion-event-id <Notion 
 ```
 
 Read-only: graph event row, claims > 0 (or `claims` skipped with a reason), every linked topic themed. The Notion-side `Themes` on the post draft is self-reported from run-state meta, and so are the routing rows
-(skipped until Step 3.8e exists). The run-state gaps print last. The script always exits 0 and records its own
-`close-check` step. On `CLOSE-CHECK: FAIL (n) — …`, **report the items and offer the fix for each** (re-run the step,
-or mark it skipped with the reason). Don't stop the run, and don't hide the line.
+(skipped until Step 3.8e exists). The run-state gaps print last. The script records its own `close-check` step and
+exits 0 on PASS or FAIL. On `CLOSE-CHECK: FAIL (n) — …`, **report the items and offer the fix for each** (re-run the
+step, or mark it skipped with the reason). Don't stop the run, and don't hide the line.
+
+On `CLOSE-CHECK: INCOMPLETE (n) — errored: …` (exit 2), a graph read raised, so those checks never ran and the run is
+unverified (YED-542). Don't write the summary yet. Read the `ERROR` rows. If an `ERROR` comes from the interpreter (for
+example `unsupported operand type(s) for |`), re-run the same command with `.venv/bin/python` instead of `python3`.
+Otherwise fix the error (for example, an unreachable graph or a missing `SUPABASE_API_KEY`). Then re-run the
+close-check, and write the summary only from a PASS or FAIL verdict. A deliberate skip with a reason in run-state is
+still `SKIPPED`, not an error.
 
 ## Step 6 — Summary
 
