@@ -10,7 +10,7 @@ The judgement half (already covered? contradicts? gated topic? docs-lane eligibl
   archive REL... --action A --reason R  move items on the mini to memory-inbox-done/<date>/ with a reason sidecar;
                                         --drop-from-mini-memory also removes a dropped note from the mini's memory dirs
 """
-import argparse, hashlib, json, re, subprocess, sys
+import argparse, hashlib, json, re, shlex, subprocess, sys
 from datetime import date
 from pathlib import Path
 
@@ -126,12 +126,19 @@ def cmd_archive(a):
         if ".." in rel or rel.startswith("/"):
             print(f"REFUSED path {rel}"); return 9
         name = Path(rel).name
-        script.append(f"mv ~/{INBOX}/{rel!s} ~/{DONE}/{day}/{name}")
-        script.append(f"printf '%s\\n' {json.dumps(a.action + ': ' + a.reason)} > ~/{DONE}/{day}/{name}.reason.txt")
+        # YED-563 read-out: every value below runs in a remote shell on the mini, so each is shlex-quoted; the
+        # reason is model-written and a filename comes from the synced inbox (json.dumps left $() live).
+        # Paths stay `~/` + quoted tail so the remote shell still expands the home directory.
+        src, dst = shlex.quote(f"{INBOX}/{rel}"), shlex.quote(f"{DONE}/{day}/{name}")
+        note = shlex.quote(f"{DONE}/{day}/{name}.reason.txt")
+        script.append(f"mv ~/{src} ~/{dst}")
+        script.append(f"printf '%s\\n' {shlex.quote(a.action + ': ' + a.reason)} > ~/{note}")
         if a.drop_from_mini_memory and not name.startswith("MEMORY"):
             base = name.split("__", 1)[-1]
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", base):
+                print(f"REFUSED memory name {base!r} (letters, digits, . _ - only)"); return 9
             for d in MINI_MEMS:
-                script.append(f"rm -f ~/{d}/{base}; [ -f ~/{d}/MEMORY.md ] && sed -i '' '/({base})/d' ~/{d}/MEMORY.md || true")
+                script.append(f"rm -f ~/{d}/{base}; [ -f ~/{d}/MEMORY.md ] && sed -i '' '/({re.escape(base)})/d' ~/{d}/MEMORY.md || true")
     script.append(f"find ~/{INBOX} -type d -empty -delete; echo 'archived {len(a.rel)} item(s) as {a.action}'")
     p = sh(["ssh", "-o", "BatchMode=yes", MINI, "; ".join(script)])
     print(p.stdout.strip() or p.stderr.strip()[-200:])
