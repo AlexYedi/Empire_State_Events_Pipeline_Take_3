@@ -41,7 +41,19 @@
       ".claude/scripts/email_channel.py",
       ".claude/scripts/sweep_*.py",
       "supabase/**",
-      "**/*.sql"
+      "**/*.sql",
+      ".claude/scripts/test_*.py",
+      ".claude/scripts/fixtures/**",
+      ".claude/skills/*/fixtures/**",
+      ".claude/references/judge.md",
+      ".claude/references/claim-judge-v2-prompt.md",
+      ".claude/references/cross-provider-judge.md",
+      ".claude/commands/judge-build.md",
+      ".claude/evals/**",
+      ".claude/references/style/registry.yaml",
+      ".claude/references/style/rank-rubric.md",
+      ".claude/agents/**/output-evaluator.md",
+      ".github/factory-tiers.json"
     ]
   },
   "t2_new_file_globs": [
