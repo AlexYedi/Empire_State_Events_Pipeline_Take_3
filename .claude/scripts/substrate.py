@@ -198,6 +198,26 @@ def pid_variants(pid: str | None) -> list[str]:
     return [h, f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"]
 
 
+def ref_problem(ref: str | None) -> str | None:
+    """YED-551: why an external_ref can't key a document, or None if it can. A bare scheme ('notion:', what zsh
+    leaves when `$SLUG:research_brief` fires the :r modifier) matched the last document with the same bare ref and
+    versioned over it, five briefs in a chain. Every ref needs a value after the scheme; a Notion ref needs a real
+    32-hex page id, dashed or not."""
+    if not ref or not re.fullmatch(r"[a-z][a-z0-9_]*:\S+", ref):
+        return f"external_ref {ref!r} has no value after the scheme (expected e.g. notion:<page id>)"
+    if ref.startswith("notion:") and len(pid_variants(ref[7:])) != 2:
+        return f"external_ref {ref!r} is not a Notion page id (need 32 hex characters, dashed or not)"
+    return None
+
+
+def brief_ref_arg(value: str) -> str:
+    """argparse type for --brief-ref: refuse a bad ref before anything is written (exit 2)."""
+    bad = ref_problem(value)
+    if bad:
+        raise argparse.ArgumentTypeError(bad)
+    return value
+
+
 def norm_text(s: str) -> str:
     return re.sub(r"\s+", " ", s.strip().lower())
 
@@ -1346,6 +1366,9 @@ class Graph:
         body = d.get("body_text") or open(d["body_path"], encoding="utf-8").read()
         digest = sha(body)
         ref = d["external_ref"]
+        bad = ref_problem(ref)        # YED-551 backstop: never look up, version or mint on a bare or malformed ref
+        if bad:
+            raise SystemExit(f"ensure_document: refusing {bad}")
         # YED-406: a Notion ref names the same page dashed or undashed; match either form, never mint a duplicate.
         refs = [ref]
         if ref.startswith("notion:") and pid_variants(ref[7:]):
@@ -1375,6 +1398,9 @@ class Graph:
 # stage-claims
 # ---------------------------------------------------------------------------------------------
 def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, approve: bool) -> int:
+    if brief_ref is not None and ref_problem(brief_ref):   # YED-551: refuse before any write
+        sys.stderr.write(f"stage-claims: refusing {ref_problem(brief_ref)}\n")
+        return 2
     ev = manifest["event"]
     items = parse_brief(md)
     if not items:
@@ -1828,6 +1854,10 @@ def stage_research(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, 
     already exists for this page (a re-run after attendance), claims attach to it. Returns 3 on zero claims
     (loud), 5 when the manifest lacks the Notion event page id (4 is retired: it was the graph freeze's; 6 is retired,
     YED-543)."""
+    if brief_ref is not None and ref_problem(brief_ref):   # YED-551: refuse before any write
+        sys.stderr.write(f"stage-research: refusing {ref_problem(brief_ref)}\n")
+        print("usage: NOT LOGGED (stage-research exit 2: bad --brief-ref, nothing written)")
+        return 2
     ev = manifest.get("event") or {}
     if not ev.get("notion_page_id"):
         sys.stderr.write("stage-research: manifest.event.notion_page_id is required (it keys the claims)\n")
@@ -2368,6 +2398,8 @@ def _research_links(g: "Graph", ev: dict, manifest: dict, packet: dict, brief_md
     row by Notion page id; else a 'researched' occasion (0022); else unlinked + reported. Then the roster entities and
     the research_brief document (brief_ref from the rebuilt packet = manifest.notion_export, never the checked file).
     Returns (event id | None, linkage text, [(type, name, id)], document id | None)."""
+    if packet.get("brief_ref") and ref_problem(packet["brief_ref"]):   # YED-551: refuse before any write
+        raise SystemExit(f"stage: refusing {ref_problem(packet['brief_ref'])}")
     found = g.find_event(ev)
     eid, linkage = (found["id"], f"matched ({found.get('kind')})") if found else (None, None)
     if not found:
@@ -3702,6 +3734,28 @@ def _docref_selftest(ok) -> None:
     ok("ensure_document: same-form ref still matches", did2 == "doc-1" and len(fg.t["documents"]) == 1)
     fg.ensure_document({"external_ref": "file:other.md", "title": "t", "source_type": "post_event_brief", "body_text": body})
     ok("ensure_document: non-Notion refs unaffected (new row)", len(fg.t["documents"]) == 2)
+    # YED-551: a bare or malformed ref is refused everywhere, and never matches or versions an existing row.
+    for bad in ("notion:", "notion: ", "notion:not-a-page", "", "draft"):
+        ok(f"ref_problem: refuses {bad!r}", ref_problem(bad) is not None)
+    for good in ("notion:3fad3699-c2db-8193-a00e-d1fb3a3d8e89", "notion:3fad3699c2db8193a00ed1fb3a3d8e89", "file:other.md"):
+        ok(f"ref_problem: accepts {good!r}", ref_problem(good) is None)
+    fg.t["documents"].append({"id": "doc-bare", "external_ref": "notion:", "sha256": "x", "version": 1,
+                              "is_current": True})
+    n_before = len(fg.t["documents"])
+    try:
+        fg.ensure_document({"external_ref": "notion:", "title": "t", "source_type": "research_brief", "body_text": body})
+        refused = False
+    except SystemExit:
+        refused = True
+    bare = [r for r in fg.t["documents"] if r["id"] == "doc-bare"][0]
+    ok("ensure_document: bare 'notion:' refused; the old bare-ref row stays current and nothing is minted",
+       refused and bare["is_current"] is True and len(fg.t["documents"]) == n_before)
+    try:
+        brief_ref_arg("notion:")
+        cli_refused = False
+    except argparse.ArgumentTypeError:
+        cli_refused = True
+    ok("--brief-ref type: 'notion:' is an argparse error (exit 2 before any write)", cli_refused)
 
 
 def _norm_selftest(ok) -> None:
@@ -4160,7 +4214,7 @@ def _research_selftest(ok) -> None:
          "entities": [{"type": "company", "name": "Soxton.AI", "website": "https://soxton.ai"},
                       {"type": "person", "name": "Logan Brown", "company": "Soxton.AI"},
                       {"type": "topic", "name": "Contract AI"}]}
-    rc = stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:brief123")
+    rc = stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:9cf84b9059a8a92f2ad20d0c5d70852f")
     cl = fg.t["claim"]
     ok("stage: rc 0; 7 claims, all candidate, lane research, one source_key",
        rc == 0 and len(cl) == 7 and all(c["status"] == "candidate" and c["lane"] == "research" for c in cl)
@@ -4178,12 +4232,12 @@ def _research_selftest(ok) -> None:
     ok("stage: asserted_at = the source's date", {c["asserted_at"] for c in cl} >= {"2026-08-14", "2026-09-10"})
     before = (len(fg.t["claim"]), len(fg.t["company"]), len(fg.t["documents"]), len(fg.t["claim_entity"]))
     fg.stats = Stats()
-    stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:brief123")
+    stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:9cf84b9059a8a92f2ad20d0c5d70852f")
     ok("stage: re-run creates nothing (created=0) and adds no rows",
        fg.stats.created() == 0 and (len(fg.t["claim"]), len(fg.t["company"]), len(fg.t["documents"]), len(fg.t["claim_entity"])) == before)
     empty = _FakeGraph()
     ok("stage: zero admissible rows -> exit 3 (loud), and NOTHING is written to any table",
-       stage_research(empty, "## Evidence Set\nnothing here", m, brief_ref="notion:x") == 3
+       stage_research(empty, "## Evidence Set\nnothing here", m, brief_ref="notion:9dd4e461268c8034f5c8564e155c67a6") == 3
        and not any(empty.t.values()))
     ok("stage: manifest without the Notion event id -> exit 5",
        stage_research(_FakeGraph(), RESEARCH_SAMPLE, {"event": {}}, brief_ref=None) == 5)
@@ -4343,7 +4397,7 @@ def _usage_selftest(ok) -> None:
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
-                rc = stage_research(fg, md, manifest or m, brief_ref="notion:usagebrief", usage_from=usage_from)
+                rc = stage_research(fg, md, manifest or m, brief_ref="notion:3c518bc359883dfe91d6cb06a5651d8e", usage_from=usage_from)
         finally:
             spine_client.write = real_write
         return rc, next((l for l in out.getvalue().splitlines() if l.startswith("usage:")), "")
@@ -5309,7 +5363,8 @@ def main(argv: list[str]) -> int:
                                            "ensure-entity code, run over a list (there is no separate backfill path)")
     ap.add_argument("--reason", help="(merge) why these two rows are one thing — logged; REQUIRED for a live merge")
     ap.add_argument("--brief")
-    ap.add_argument("--brief-ref", help="external_ref for the brief document, e.g. notion:<page id>")
+    ap.add_argument("--brief-ref", type=brief_ref_arg,
+                    help="external_ref for the brief document, e.g. notion:<page id> (YED-551: a bare or malformed ref exits 2)")
     ap.add_argument("--approve", action="store_true",
                     help="inherited approval: brief-derived claims land approved (do_not_publish ones never do)")
     ap.add_argument("--aliases-from", metavar="REGISTRY.md",
