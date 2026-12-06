@@ -214,6 +214,7 @@ Run the convention checks: `python3 .claude/scripts/test_mock_interviewer.py`.
 
 ## References
 
+- `.claude/references/live-pursuit-playbook.md`: the pursuit method around these rounds (story bank, failure-path one-pagers, case and take-home drills, negotiation), moved from the gtm-os Hub's D10 (YED-585).
 - `.claude/skills/interview-prep-dossier/SKILL.md` — the dossier this skill drills against
 - `.claude/scripts/comp_gate.py` — the one executable copy of the comp rules; if comp comes up in a
   round, the dossier's research-sourced band and verdict govern (referenced, never restated)

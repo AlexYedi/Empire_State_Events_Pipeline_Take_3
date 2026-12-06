@@ -7,6 +7,8 @@ argument-hint: "[paste JD + company + interviewer + stage, or say 'prep me for [
 
 Orchestration shape only. Methodology, north star (the best *person*, not the most qualified), the 11-section dossier structure and the quality bar: **`.claude/skills/interview-prep-dossier/SKILL.md`**. Read it first.
 
+The pursuit around the interview (pipeline stages, MEDDPICC per process, warm paths, outreach plays, the story bank, take-homes, timing and negotiation) is in **`.claude/references/live-pursuit-playbook.md`** (moved from the gtm-os Hub's D10, YED-585).
+
 ## Step 1 — Intake (this thread)
 Confirm all four axes; ask for any that are missing:
 1. **Company** (+ domain)
