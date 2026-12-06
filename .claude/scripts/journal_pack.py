@@ -56,7 +56,8 @@ def docs_touched(date: str) -> list[str]:
 
 def councils(date: str) -> list[str]:
     stamp = date.replace("-", "")
-    return sorted(glob.glob(os.path.join(ROOT, ".claude", ".state", "alt", f"*-{stamp}-*", "transcript.md")))
+    # YED-597: the date stamp anywhere in the folder name: council-YYYYMMDD-…, review-…, and bare YYYYMMDD-HHMMSS-…
+    return sorted(glob.glob(os.path.join(ROOT, ".claude", ".state", "alt", f"*{stamp}*", "transcript.md")))
 
 
 def build(day: dict, prose: dict, fetch=pr_body, docs=docs_touched, runs=councils) -> str:
