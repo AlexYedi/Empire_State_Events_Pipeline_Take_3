@@ -246,11 +246,40 @@ def selftest():
         globals().update(old)
         shutil.rmtree(td, ignore_errors=True)
 
+    leak = {"entries": [{"date": "2026-01-01", "summary": "Ping ana@example.org or 212-555-0147 for the deck."},
+                        {"date": "2026-01-02", "headline": "Shipped #42, 3 PRs, 2026-01-02"}]}
+    ck("YED-597: an email and a phone in an entry are refused; dates, PR ids and counts are not",
+       sorted(k for _, k in pii_leaks(leak)) == ["email", "phone"]
+       and all(w.startswith("2026-01-01") for w, _ in pii_leaks(leak)))
+
     fails = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"  {'✓' if ok else '✗'} {n}")
     print(f"selftest: {len(checks) - len(fails)}/{len(checks)} build-journal cases pass")
     return 0 if not fails else 1
+
+
+def pii_leaks(doc) -> list[tuple[str, str]]:
+    """(entry date + field, 'email' | 'phone') for every string in the journal document that carries one."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import second_opinion as so      # noqa: E402  (the seat gate's patterns: one definition of email/phone)
+    found = []
+
+    def walk(x, where):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, f"{where}.{k}" if where else k)
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, f"{where}[{i}]")
+        elif isinstance(x, str):
+            if so.EMAIL_RE.search(x):
+                found.append((where, "email"))
+            if so.PHONE_RE.search(x):
+                found.append((where, "phone"))
+    for e in doc.get("entries", []):
+        walk(e, e.get("date", "?"))
+    return found
 
 
 def main(argv=None):
@@ -353,6 +382,15 @@ def main(argv=None):
         print(f"  {flag} {x['date']}  {x['metrics']['prs']}PR  {x['headline'][:56]}")
     if len(entries) > 12:
         print(f"  … +{len(entries)-12} more")
+
+    # YED-597: the journal is public. Refuse to write (or report, in a dry run) if any email address or phone number
+    # is in what would ship. Same patterns as the seat gate (second_opinion.EMAIL_RE / PHONE_RE); fail closed.
+    leaks = pii_leaks(doc)
+    if leaks:
+        for where, kind in leaks[:20]:
+            print(f"  ✗ {kind} in {where}")
+        print(f"REFUSED: {len(leaks)} email/phone match(es) in the public journal; nothing written")
+        return 3
 
     if not dry:
         os.makedirs(os.path.dirname(out), exist_ok=True)
