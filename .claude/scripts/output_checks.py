@@ -10,18 +10,16 @@
            last post) and hashtag count (at most 1 per post). standalone: the whole draft is one post;
            the same checks, but no hook rule (a 200-280 character standalone post is valid). Rules in
            .claude/references/x-content.md. Exit 4 when there is any finding.
-  pronouns A draft against a people file (person-researcher return or brief) whose person blocks carry a
-           `Pronouns:` field (YED-292). Flags he/him/his/she/her near a person whose field is `unstated`, or
-           the opposite of a stated he/she (kind: unstated | mismatch).
-           Exit 4 on any finding, 5 when the people file has no Pronouns field (not checked, never a pass).
-
+  pronouns A draft (YED-596). Public copy names people and uses they/them: any he/him/his/she/her or
+           Mr./Ms./Mrs./Miss + name outside quotation marks is a finding (exit 4), listed with its sentence.
+           Inside quotation marks it is listed as `quoted` (the speaker's words; the quotes check covers them).
 The output is JSON for the evaluator agent to read. It never edits the draft.
 
 Usage:
   output_checks.py quotes  --draft DRAFT.md --transcript T1.md [--transcript T2.md ...] [--min 0.85]
   output_checks.py sources --draft DRAFT.md
   output_checks.py x       --draft DRAFT.md --x-mode standalone|thread
-  output_checks.py pronouns --draft DRAFT.md --people BRIEF.md
+  output_checks.py pronouns --draft DRAFT.md
 """
 import argparse
 import difflib
@@ -201,65 +199,41 @@ def cmd_x(args):
 
 
 # ---------------------------------------------------------------------------
-# pronouns — YED-292: a gendered pronoun about a person whose Pronouns field is `unstated`
+# pronouns: YED-292, redesigned YED-596. Public copy names people and uses they/them. Any gendered third-person
+# pronoun or honorific outside a quotation fails, sentence by sentence. The old check tried to work out who a
+# "her" referred to (nearest name within 300 chars); code can't do coreference, and every miss was a real person
+# misgendered in public. So it no longer attributes: it refuses. Pronouns INSIDE quotation marks are the
+# speaker's own words; they are listed as `quoted` (not a failure) and the quote-fidelity check covers them.
 # ---------------------------------------------------------------------------
-GENDERED = re.compile(r"\b(he|his|him|himself|she|her|hers|herself)\b", re.I)
-FEMININE = {"she", "her", "hers", "herself"}
-PERSON_HEADING = re.compile(r"^\s*#{2,6}\s+(.+)$")
-PERSON_BOLD = re.compile(r"^\s*(?:[-*]\s+)?\*\*([^*:]+)\*\*")  # "- **Name** — ..." (a "**Label:**" is not a name)
-PRONOUNS_LINE = re.compile(r"^\s*(?:[-*]\s+)?\**Pronouns:\**\s*(.+)$", re.I)  # a field line, not prose about pronouns
-PRONOUN_WINDOW = 300  # chars: a pronoun belongs to the nearest person named this close before it
+GENDERED = re.compile(r"\b(he|him|his|himself|she|her|hers|herself)\b", re.I)
+HONORIFIC = re.compile(r"\b(Mr|Mrs|Ms|Miss)\.?\s+[A-Z]")
+QUOTED = re.compile(r'"[^"\n]*"|\u201c[^\u201d\n]*\u201d')
 
 
-def parse_pronoun_fields(text):
-    """{name: field value} from person blocks (person-researcher `#### Name — Title` or a brief's `**Name**` line),
-    each followed by its `Pronouns:` line."""
-    fields, current = {}, None
-    for line in text.splitlines():
-        m = PRONOUNS_LINE.search(line)
-        if m and current:
-            fields[current] = m.group(1).strip().strip("*`").strip()
-            continue
-        m = PERSON_HEADING.match(line) or PERSON_BOLD.match(line)
-        if m:
-            current = re.split(r"\s+[—–-]\s+|\s*\(|,", m.group(1).strip("* "), maxsplit=1)[0].strip()
-    return fields
+def _sentence(text, i):
+    start = max(text.rfind(c, 0, i) for c in ".!?\n") + 1
+    ends = [j for j in (text.find(c, i) for c in ".!?\n") if j != -1]
+    return text[start:min(ends) + 1 if ends else len(text)].strip()
 
 
-def check_pronouns(draft, people_text):
-    """Flag each he/him/his/she/her whose nearest preceding named person (full, first or last name, within
-    PRONOUN_WINDOW chars) has `Pronouns: unstated`, or a stated he/she the pronoun contradicts. Lists findings; never
-    edits the draft."""
-    fields = parse_pronoun_fields(people_text)
-    if not fields:
-        return {"check": "pronouns", "findings": [],
-                "summary": {"people": 0, "findings": 0, "not_checked": True,
-                            "reason": "no Pronouns: field in the people file"}}
-    mentions = []
-    for name in fields:
-        parts = name.split()
-        for alias in {name, parts[0], parts[-1]}:
-            if len(alias) >= 3:
-                mentions += [(m.start(), name) for m in re.finditer(rf"\b{re.escape(alias)}\b", draft)]
-    mentions.sort()
-    findings = []
-    for m in GENDERED.finditer(draft):
-        before = [(pos, name) for pos, name in mentions if pos < m.start() and m.start() - pos <= PRONOUN_WINDOW]
-        field = fields[before[-1][1]].lower() if before else ""
-        stated = re.match(r"(she|he)\b", field)  # a they/… or mixed field is not judged
-        kind = "unstated" if field.startswith("unstated") else \
-            "mismatch" if stated and (m.group().lower() in FEMININE) != (stated.group(1) == "she") else None
-        if kind:
-            findings.append({"person": before[-1][1], "pronoun": m.group(), "kind": kind,
-                             "context": draft[max(0, m.start() - 70):m.end() + 30].replace("\n", " ")})
-    return {"check": "pronouns", "people": fields, "findings": findings,
-            "summary": {"people": len(fields), "findings": len(findings), "not_checked": False}}
+def check_pronouns(draft):
+    """Every he/him/his/she/her (and Mr./Ms./Mrs./Miss + name) outside quotation marks is a finding; inside
+    quotation marks it is listed as `quoted`. Never attributes, never edits the draft."""
+    spans = [m.span() for m in QUOTED.finditer(draft)]
+    inside = lambda i: any(a <= i < b for a, b in spans)      # noqa: E731
+    findings, quoted = [], []
+    for m in list(GENDERED.finditer(draft)) + list(HONORIFIC.finditer(draft)):
+        item = {"word": m.group().strip(), "sentence": _sentence(draft, m.start())}
+        (quoted if inside(m.start()) else findings).append(item)
+    return {"check": "pronouns", "findings": findings, "quoted": quoted,
+            "summary": {"findings": len(findings), "quoted": len(quoted),
+                        "rule": "names and they/them only; gendered pronouns allowed only inside quotations"}}
 
 
 def cmd_pronouns(args):
-    out = check_pronouns(open(args.draft, errors="ignore").read(), open(args.people, errors="ignore").read())
+    out = check_pronouns(open(args.draft, errors="ignore").read())
     print(json.dumps(out | {"draft": args.draft}, indent=1))
-    return 5 if out["summary"]["not_checked"] else 4 if out["findings"] else 0
+    return 4 if out["findings"] else 0
 
 
 def main():
@@ -279,7 +253,6 @@ def main():
                    help="standalone: one post, no hook rule; thread: posts split on lines of ---")
     pr = sub.add_parser("pronouns")
     pr.add_argument("--draft", required=True)
-    pr.add_argument("--people", required=True, help="person-researcher return or brief carrying Pronouns: fields")
     a = p.parse_args()
     return {"quotes": cmd_quotes, "sources": cmd_sources, "x": cmd_x, "pronouns": cmd_pronouns}[a.cmd](a) or 0
 
@@ -449,33 +422,22 @@ def round2_selftest(ck, td):
 
 
 def pronouns_selftest(ck, td):
-    """YED-292: a gendered pronoun near an `unstated` person is flagged; a stated one is not; no field = not checked."""
-    people = ("#### Dessa Ferraine — CTO, Acme (speaker)\n- **Known POV / Bio:** builds agents\n"
-              "- **Pronouns:** unstated\n\n"
-              "#### Raj Patel — CEO, Beta (host)\n- **Pronouns:** he/him — https://beta.example/team\n")
-    ck("pronouns: parses an unstated and a stated field from person-researcher blocks",
-       parse_pronoun_fields(people) == {"Dessa Ferraine": "unstated", "Raj Patel": "he/him — https://beta.example/team"})
-    ck("pronouns: 'Ferraine said her team' is flagged for an unstated person",
-       [f["person"] for f in check_pronouns("Ferraine said her team ships weekly.", people)["findings"]]
-       == ["Dessa Ferraine"])
-    ck("pronouns: a first-name mention ('Dessa ... She') is flagged too",
-       len(check_pronouns("Dessa opened the night. She argued for evals.", people)["findings"]) == 1)
-    ck("pronouns: they/them for the unstated person and he for the stated person pass",
-       check_pronouns("Dessa said their team ships weekly. Raj Patel said his did not.", people)["findings"] == [])
-    stated = people + "#### Mira Okafor — VP, Gamma (speaker)\n- **Pronouns:** she/her — https://gamma.example/mira\n"
-    ck("pronouns: a stated he/him person written as 'her' is flagged mismatch",
-       [f["kind"] for f in check_pronouns("Raj Patel opened. Her keynote ran long.", stated)["findings"]]
-       == ["mismatch"])
-    ck("pronouns: a stated she/her person written as 'his' is flagged mismatch; 'her' passes",
-       [f["kind"] for f in check_pronouns("Okafor gave his talk. Okafor thanked her team.", stated)["findings"]]
-       == ["mismatch"])
-    live = "#### Tanny Kang — COO, Vibranium Labs (host)\n- **Pronouns:** `unstated`. Both pages returned HTTP 403.\n"
-    ck("pronouns: a backticked `unstated` with a trailing note (live run, 5 Dec) still counts as unstated",
-       len(check_pronouns("Kang hosted. His company makes Vibe AI.", live)["findings"]) == 1)
-    out = check_pronouns("Ferraine said her team ships weekly.", "#### Dessa Ferraine — CTO\n- **Known POV / Bio:** x\n")
-    ck("pronouns: a people file with no Pronouns field is reported not_checked, never a silent pass",
-       out["findings"] == [] and out["summary"]["not_checked"] is True)
-
+    """YED-596: no attribution. Every unquoted gendered pronoun or honorific fails; quoted ones are listed."""
+    f = lambda t: [x["word"].lower() for x in check_pronouns(t)["findings"]]      # noqa: E731
+    ck("pronouns: pronoun before the name fails ('In her keynote, Dessa...')", f("In her keynote, Dessa argued for evals.") == ["her"])
+    ck("pronouns: a pronoun far from any name still fails", f("Dessa opened. " + "x " * 200 + "Then she left.") == ["she"])
+    ck("pronouns: a role noun with no name fails ('The CTO of Acme argued her case')", f("The CTO of Acme argued her case.") == ["her"])
+    ck("pronouns: a person in no brief fails", f("I met a founder; he builds evals.") == ["he"])
+    ck("pronouns: 'his or her' fails twice", f("Every buyer wants his or her own data.") == ["his", "her"])
+    ck("pronouns: an honorific fails ('Ms. Ferraine')", f("Ms. Ferraine closed the night.") == ["ms. f"])
+    ck("pronouns: all caps fails", f("HER TEAM SHIPS WEEKLY.") == ["her"])
+    ck("pronouns: they/them and names pass", f("Dessa said their team ships weekly; Raj said they did not.") == [])
+    ck("pronouns: 'there', 'Hershey', 'the', 'other', 'heard' are not matched", f("There, the other Hershey team heard it.") == [])
+    q = check_pronouns("Dessa put it plainly: \u201cshe who ships, wins.\u201d Raj said \"his team agreed\".")
+    ck("pronouns: curly- and straight-quoted pronouns are listed as quoted, not failed",
+       q["findings"] == [] and [x["word"] for x in q["quoted"]] == ["she", "his"])
+    ck("pronouns: the sentence is reported with each finding",
+       check_pronouns("Dessa opened. She argued for evals. Raj closed.")["findings"][0]["sentence"] == "She argued for evals.")
 
 if __name__ == "__main__":
     sys.exit(main())

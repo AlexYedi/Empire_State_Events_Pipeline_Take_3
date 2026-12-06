@@ -77,6 +77,7 @@ import second_opinion as so  # noqa: E402
 import seat_context as sc  # noqa: E402
 import council  # noqa: E402  (run_claude: the Claude seat for rank)
 import content_ledger as cl  # noqa: E402
+import output_checks as oc  # noqa: E402  (YED-596: the pronoun rule, enforced at ready)
 
 ROUTING = os.path.join(ROOT, ".claude", "references", "review-routing.json")
 LOG = os.path.join(so.ALT_DIR, "review-log.jsonl")
@@ -1731,6 +1732,18 @@ def ready(rd: str, finals: str) -> dict:
             why.append(f"content_ledger check fails on these finals ({', '.join(rules) or now_['report'].get('error')})")
         else:
             add_flags(d, ledger_flags(now_["report"]))
+    # YED-596: names and they/them only. A gendered pronoun or honorific outside a quotation blocks the write; this
+    # runs on the publishable text of every variant, so the rule is code, not a prompt step anyone can skip.
+    try:
+        texts = cl.publishable(cl.load_post(finals))
+    except Exception as e:                                   # noqa: BLE001  (fail closed: unreadable finals block)
+        texts, _ = {}, why.append(f"pronoun check could not read the finals ({type(e).__name__})")
+    d["pronouns"] = {}
+    for v, text in texts.items():
+        pc = oc.check_pronouns(text)
+        d["pronouns"][v] = {"findings": pc["findings"], "quoted": pc["quoted"]}
+        for x in pc["findings"]:
+            why.append(f"pronoun rule ({v}): '{x['word']}' in \"{x['sentence'][:90]}\": use the name or they/them")
     for f in d["flags"]:
         if (f.get("disposition") in ("softened", "cut") and not f.get("carried_from")
                 and f.get("finals_sha256") != fsha):
