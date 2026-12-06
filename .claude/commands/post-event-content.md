@@ -326,7 +326,7 @@ After 3.8a, the Notion Event row's People / Companies / Topics relations are the
 Save the Step 3.7 `post_event_brief` body to `.claude/.state/briefs/<event-slug>.md` (gitignored; the same text written to Notion), then:
 ```
 .venv/bin/python .claude/scripts/substrate.py stage-claims --manifest <m.json> --brief <brief.md> \
-    --brief-ref "notion:<post_event_brief page id>"
+    --brief-ref notion:<post_event_brief page id>
 ```
 - Parses **only** The Thesis · Pro-Tips · Best Practices · Pitfalls · Hot Takes · Substantive Insights · Stat Bank. No inference: the brief is already written, so this is parsing plus a local embedding (bge-small, no metered API).
 - Each claim points at this event (`claim.event_id`), carries `provenance_tier = first_hand`, `asserted_at` = the event date, confidence from the brief's HIGH/MED tags (0.8 / 0.6; 0.7 untagged), and a speaker link when the bullet names someone on this event's roster.
