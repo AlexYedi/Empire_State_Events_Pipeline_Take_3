@@ -49,6 +49,14 @@
 /.claude/evals/                            @AlexYedi
 /.claude/references/style/registry.yaml    @AlexYedi
 /.claude/references/style/rank-rubric.md   @AlexYedi
+# Supabase boundary (YED-595): the check, its allowlist, and every allowlisted file outside an already-T2 path.
+/.claude/scripts/spine_boundary.py         @AlexYedi
+/.claude/references/spine-boundary-allowlist.json @AlexYedi
+/.claude/scripts/ats_pulse.py              @AlexYedi
+/.claude/scripts/company_signals.py        @AlexYedi
+/.claude/scripts/dockb_common.py           @AlexYedi
+/.claude/scripts/recompute_relevance.py    @AlexYedi
+/.claude/scripts/slice.py                  @AlexYedi
 /supabase/                          @AlexYedi
 **/*.sql                            @AlexYedi
 **/.github/**                       @AlexYedi
