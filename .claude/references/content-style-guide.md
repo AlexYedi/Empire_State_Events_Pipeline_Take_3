@@ -184,7 +184,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ de36c45f6622)
+## Rule reference (generated from `style/registry.yaml` @ 225941769922)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -221,10 +221,11 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Pass: Quillmoor spent 4 of 6 weeks on test sets, according to its lead engineer.
   Fail: 4 of 6 weeks went to test sets. (whose figure?)
   Scope: all · block · enforced by editor · source: Rank run 2 Dec 2026: all three judges flagged an unattributed figure
-- **FID-06** (tier 1, edit): Use they/them for anyone whose pronouns are not stated in the evidence; never infer pronouns from a name.
+- **FID-06** (tier 1, edit): Name people and use they/them for everyone; a gendered pronoun or Mr./Ms. appears only inside a quotation of someone's own words (YED-596; checked by output_checks.py pronouns and review.py ready).
+  Exception: Inside quotation marks: the speaker's words stay verbatim.
   Pass: Dessa Ferraine said their team tried to ship in eight weeks.
-  Fail: Dessa Ferraine said her team... (pronouns not stated)
-  Scope: all · block · enforced by editor · source: Standing rule
+  Fail: Dessa Ferraine said her team... (any gendered pronoun outside a quotation)
+  Scope: all · block · enforced by script · source: Standing rule; tightened 2026-12-06 (YED-596)
 - **FID-07** (tier 1, edit): Never state which events Alex will attend.
   Exception: The pre-event post for an event he is going to may say he is going.
   Pass: Three rooms worth knowing about tonight.

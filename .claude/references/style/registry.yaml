@@ -139,12 +139,12 @@ rules:
     scope: [all]
     force: "block"
     action: "edit"
-    enforced_by: "editor"
-    rule: "Use they/them for anyone whose pronouns are not stated in the evidence; never infer pronouns from a name."
-    exception: ""
+    enforced_by: "script"
+    rule: "Name people and use they/them for everyone; a gendered pronoun or Mr./Ms. appears only inside a quotation of someone's own words (YED-596; checked by output_checks.py pronouns and review.py ready)."
+    exception: "Inside quotation marks: the speaker's words stay verbatim."
     pass: "Dessa Ferraine said their team tried to ship in eight weeks."
-    fail: "Dessa Ferraine said her team... (pronouns not stated)"
-    source: "Standing rule"
+    fail: "Dessa Ferraine said her team... (any gendered pronoun outside a quotation)"
+    source: "Standing rule; tightened 2026-12-06 (YED-596)"
     status: "active"
 
   - id: "FID-07"
