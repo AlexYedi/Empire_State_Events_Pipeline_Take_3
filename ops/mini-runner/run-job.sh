@@ -136,18 +136,24 @@ case "$JOB" in
     # One sync at a time: /freshen and the hourly launchd run can overlap. Wait up to 90 s; a lock older than
     # 15 min is stale (a killed run) and is cleared.
     LOCK="$PRIVATE/.sync.lock"; mkdir -p "$PRIVATE"
-    for _ in {1..30}; do mkdir "$LOCK" 2>/dev/null && break
+    GOT=0   # YED-563 read-out: only the run that created the lock may delete it, and no lock means no sync
+    for _ in {1..30}; do mkdir "$LOCK" 2>/dev/null && { GOT=1; break; }
       [[ -n "$(find "$LOCK" -maxdepth 0 -mmin +15 2>/dev/null)" ]] && rmdir "$LOCK" 2>/dev/null; sleep 3; done
-    [[ -d "$LOCK" ]] && trap 'rmdir "$LOCK" 2>/dev/null' EXIT
-    sync_inputs
-    RC=$?
-    if [[ $RC -ne 255 ]]; then
+    if (( GOT )); then
+      trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+      sync_inputs
+      RC=$?
+    else
+      echo "sync: another sync still holds $LOCK after 90 s; skipping this run (exit 0, no alert)"
+      RC=0
+    fi
+    if (( GOT )) && [[ $RC -ne 255 ]]; then   # no lock: skip the private and memory syncs too
       sync_private; PRC=$?; [[ $PRC -eq 255 ]] && PRC=0; [[ $RC -eq 0 && $PRC -ne 0 ]] && RC=$PRC
       sync_memory;  MRC=$?; [[ $MRC -eq 255 ]] && MRC=0; [[ $RC -eq 0 && $MRC -ne 0 ]] && RC=10
     fi
-    [[ $RC -eq 0 ]] && echo "sync OK: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
+    (( GOT )) && { [[ $RC -eq 0 ]] && echo "sync OK: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
                     || { [[ $RC -eq 255 ]] && echo "sync SKIP: laptop unreachable (asleep / off Tailscale); next hour retries" \
-                                           || echo "sync FAIL rc=$RC: a real error, read this log"; }
+                                           || echo "sync FAIL rc=$RC: a real error, read this log"; }; }
     ;;
   reconcile)
     # Read-only (reconcile.py writes nothing to any database). Only output: the gitignored queue file + this log.
