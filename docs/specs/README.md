@@ -31,7 +31,7 @@ Lane key: **F** = the factory can build it end to end. **F+C** = the factory bui
 | S-02 | [Feed layer: code half](shared/S-02-feed-layer-code.md) | pipeline | YED-251 | F+C |
 | S-03 | [Reference-architecture layers](shared/S-03-reference-architecture-layers.md) | pipeline | YED-126 | F |
 | S-04 | [PII Phase 2: proposals only](shared/S-04-pii-phase-2-proposals.md) | pipeline | YED-183 | F (docs) · A (adopt) |
-| S-05 | Agent guardrail layer (`AGENTS.md`, `.obvious/skills`, `.obvious/review`) in all four repos | all | see spec | Done (this PR set) |
+| S-05 | Agent guardrail layer (`AGENTS.md`; the `.obvious/` half was removed 12/06 after the Obvious trial ended, YED-563) in all four repos | all | see spec | Done (this PR set) |
 
 ## GTM
 | ID | Spec | Repo | Linear | Lane |
