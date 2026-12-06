@@ -188,7 +188,7 @@ Inputs: approved brief + triage plan + raw invite text + today's date + Google C
 1. **Build the payload** at `<scratchpad>/notion-payload-<event-slug>-w<N>.json` (shape in `.claude/scripts/notion_payload.py`):
    - `run`: the event name · `manifest`: `.claude/.state/notion-manifests/<event-slug>.json` (gitignored; one per event, shared by Step 1.7c, all four waves and Step 4.5, so a rerun of any of them is safe)
    - `allowed_page_ids`: the bare UUIDs of the existing pages this wave updates (REFRESH targets from Step 1.5b, the existing Event on a re-run). The validator and the writer refuse an update to any page not in the manifest or this list, and a create into any database not among the 8 in CLAUDE.md §3.
-   - `key`: `company:<slug>` · `topic:<slug>` · `person:<slug>` · `event:<event-slug>` · `draft:<event-slug>:research_brief` · `relink:<event-slug>:prior_context_pack`. Refresh updates add `:<YYYY-MM-DD>` so the next event's refresh of the same record is not skipped as done. **Re-runs (4f):** `event:<event-slug>:rerun:<YYYY-MM-DD>` and `draft:<event-slug>:research_brief:rerun:<YYYY-MM-DD>`, so corrections are never skipped as already in the manifest.
+   - `key`: `company:<slug>` · `topic:<slug>` · `person:<slug>` · `event:<event-slug>` · `draft:<event-slug>:research_brief` (in shell, write `"draft:${SLUG}:research_brief"`: an unbraced `$SLUG:r…` is a zsh modifier, YED-551) · `relink:<event-slug>:prior_context_pack`. Refresh updates add `:<YYYY-MM-DD>` so the next event's refresh of the same record is not skipped as done. **Re-runs (4f):** `event:<event-slug>:rerun:<YYYY-MM-DD>` and `draft:<event-slug>:research_brief:rerun:<YYYY-MM-DD>`, so corrections are never skipped as already in the manifest.
    - every `create` into a database carries `dedup` = the exact title. **Search-before-create stays explicit (invariant 8):** Step 1.5b already classified NEW vs existing, and the writer searches again before every create, so a record that appeared mid-run is skipped, not duplicated.
    - `update` takes the bare-UUID `page_id` (gotcha o); relations take the full page URLs from the manifest's `url` field (gotcha c).
    - Email / Phone / Phone Number never go in a payload built from research (gotcha n, ADR-9 tier 1); the validator refuses them on People unless the op carries `"alex_provided": true`.
@@ -221,9 +221,10 @@ attended row and attaches these claims to it automatically. Private-corresponden
 **4.2b Stage it:**
 ```
 .venv/bin/python .claude/scripts/substrate.py stage-research --manifest .claude/.state/research/<slug>.manifest.json \
-    --evidence .claude/.state/research/<slug>.evidence.md --brief-ref notion:<research brief Content Draft id from 4g> \
+    --evidence .claude/.state/research/<slug>.evidence.md --brief-ref "notion:<research brief Content Draft id from 4g>" \
     --usage-from <scratch>/<slug>.context-pack.md.usage.json
 ```
+A bare or malformed `--brief-ref` (e.g. `notion:` with no id) exits 2 before anything is written (YED-551).
 **`--usage-from` is mandatory** (YED-262): it logs one `claim_usage` row per claim the Step 1.7a pack kept, against
 this brief's `research_brief` document. It prints `usage: logged N` or `usage: NOT LOGGED (<reason>)`. It refuses a
 sidecar that isn't for this event (its event, slugged from the seed's `event_title`, must match this manifest's title or Event page id), isn't lens `event`,
