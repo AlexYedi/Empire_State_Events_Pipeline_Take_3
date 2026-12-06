@@ -53,7 +53,14 @@
       ".claude/references/style/registry.yaml",
       ".claude/references/style/rank-rubric.md",
       ".claude/agents/**/output-evaluator.md",
-      ".github/factory-tiers.json"
+      ".github/factory-tiers.json",
+      ".claude/scripts/spine_boundary.py",
+      ".claude/references/spine-boundary-allowlist.json",
+      ".claude/scripts/ats_pulse.py",
+      ".claude/scripts/company_signals.py",
+      ".claude/scripts/dockb_common.py",
+      ".claude/scripts/recompute_relevance.py",
+      ".claude/scripts/slice.py"
     ]
   },
   "t2_new_file_globs": [
