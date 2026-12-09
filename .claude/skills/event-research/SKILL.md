@@ -762,7 +762,7 @@ change per event.
 - Merge (union, no drops): `Role Context` multi-select — if this event adds a new context
   (e.g., "organizer" in addition to prior "speaker"), add it.
 - Fill-if-empty only: `LinkedIn URL` — if triage found it missing from the record, backfill it.
-- Fill-if-empty only: the page `icon` — set the verified headshot only when the record has no image icon yet.
+- Fill-if-empty only: the page `icon` — set the verified headshot only when the record has no image icon yet, or when Alex vetoed the old one at Step 3 or it no longer loads.
   Never overwrite a non-empty LinkedIn. Never write `Email` / `Phone Number` from research.
 - `Company` relation — if the person has switched companies, add the new Company URL to
   the relation. Keep the prior company in the relation (career history is useful).

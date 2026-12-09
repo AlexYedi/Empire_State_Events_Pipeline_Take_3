@@ -66,20 +66,45 @@ def surname(person: str) -> str:
     return parts[-1].strip(",.") if parts else ""
 
 
+TAGS = re.compile(r"<(script|style|noscript)\b.*?</\1\s*>|<!--.*?-->", re.I | re.S)
+ANY_TAG = re.compile(r"<[^>]+>")
+NEAR = 1500   # characters of raw HTML either side of the <img> in which the name must appear
+
+
+def visible(html: str) -> str:
+    """Text a reader sees: scripts, styles and comments dropped, tags to spaces, entities decoded."""
+    import html as h
+    return re.sub(r"\s+", " ", h.unescape(ANY_TAG.sub(" ", TAGS.sub(" ", html))))
+
+
+def names_person(text: str, person: str) -> bool:
+    """Whole-word full-name match (every name part, in order), so 'Li' never matches <li> or 'link'."""
+    parts = [re.escape(p) for p in re.split(r"\s+", (person or "").strip()) if p]
+    return bool(parts) and re.search(r"(?<!\w)" + r"\W+".join(parts) + r"(?!\w)", text, re.I) is not None
+
+
 def page_carries(html: str, person: str, image_url: str) -> str | None:
-    """None if the page names the person and carries the image; else the reason."""
+    """None if the page prints the person's full name next to this image; else the reason.
+
+    Binding, not co-occurrence: on a lineup page every speaker's name and photo share one HTML file, so the name must
+    sit in the <img> tag itself (alt/title) or within NEAR characters of it."""
+    alts = " | ".join(re.findall(r'(?:alt|title)\s*=\s*"([^"]*)"', html, re.I))
+    if not names_person(visible(html) + " | " + visible(alts), person):
+        return f"source page does not print the full name {person!r}"
+    u = urllib.parse.urlsplit(image_url)
+    needles = {u.path, u.path.replace("&", "&amp;")} if len(u.path) >= 8 else set()
     low = html.lower()
-    sn = surname(person).lower()
-    if not sn or sn not in low:
-        return f"source page does not name {person!r}"
-    path = urllib.parse.urlsplit(image_url).path
-    base = path.rsplit("/", 1)[-1]
-    variants = {image_url, image_url.replace("&", "&amp;"), path}
-    if len(base) >= 8:
-        variants.add(base)
-    if not any(v and v.lower() in low for v in variants):
+    spots = [m.start() for n in needles if n for m in re.finditer(re.escape(n.lower()), low)]
+    if not spots:
         return "image not found on the source page (the photo must sit on a page that names the person)"
-    return None
+    for i in spots:
+        tag_start = html.rfind("<", 0, i)
+        tag = html[tag_start:html.find(">", i) + 1] if tag_start >= 0 else ""
+        if names_person(visible(" ".join(re.findall(r'(?:alt|title)\s*=\s*"([^"]*)"', tag, re.I))), person):
+            return None
+        if names_person(visible(html[max(0, i - NEAR):i + NEAR]), person):
+            return None
+    return "image is on the page but not next to this person's name (on a lineup page that may be someone else)"
 
 
 def http_get(url: str, limit: int) -> tuple[int, str, bytes]:
@@ -88,8 +113,14 @@ def http_get(url: str, limit: int) -> tuple[int, str, bytes]:
         return r.status, r.headers.get("Content-Type", ""), r.read(limit)
 
 
+NOT_PHOTO = ("image/svg", "image/x-icon", "image/vnd.microsoft.icon")
+
+
 def verify(cands: list[dict], get=http_get) -> dict:
-    verified, rejected = {}, []
+    """Candidates are tried in order, first pass wins per person: put record icons (from_record) first so the Event page
+    and the People page show the same face. Later candidates for a person already verified go to `superseded`, not to
+    `rejected` (they are not a missing photo)."""
+    verified, rejected, superseded, seen_url = {}, [], [], {}
     for c in cands:
         person, url, src = c.get("person", ""), c.get("image_url", ""), c.get("source_page", "")
 
@@ -99,7 +130,10 @@ def verify(cands: list[dict], get=http_get) -> dict:
             no("missing person or image_url")
             continue
         if person in verified:
-            no("already have a verified photo for this person")
+            superseded.append({"person": person, "image_url": url})
+            continue
+        if url in seen_url and seen_url[url] != person:
+            no(f"same image already verified for {seen_url[url]} (a banner or a swapped face)")
             continue
         p = url_problem(url)
         if p:
@@ -126,24 +160,45 @@ def verify(cands: list[dict], get=http_get) -> dict:
         if status != 200 or not ctype.lower().startswith("image/"):
             no(f"image URL answered {status} {ctype or 'no content-type'}, not an image")
             continue
-        verified[person] = {"image_url": url, "source_page": src}
-    return {"verified": verified, "rejected": rejected}
+        if ctype.lower().startswith(NOT_PHOTO):
+            no(f"{ctype} is a logo or icon format, not a photo")
+            continue
+        verified[person] = {"image_url": url, "source_page": src, "from_record": bool(c.get("from_record"))}
+        seen_url[url] = person
+    return {"verified": verified, "rejected": rejected, "superseded": superseded}
+
+
+SECTION = re.compile(r"^#{2,3}\s+People at-a-glance\s*$", re.I)
 
 
 def insert(scan_head: str, verified: dict) -> tuple[str, list[str]]:
-    """Add `![Name](url)` under each person's line. Returns (text, names not found in the head)."""
+    """Put `![Name](url)` under each person's line inside People at-a-glance only. Returns (text, names not placed).
+
+    A person's line is `#### Name …`, `**Name**` or `- **Name**`. If an image for that person already sits right
+    under it, it is replaced (a changed photo never stacks), else inserted. Idempotent."""
     lines = scan_head.split("\n")
+    start = next((i for i, ln in enumerate(lines) if SECTION.match(ln.strip())), None)
+    if start is None:
+        return scan_head, list(verified)
+    level = len(lines[start].strip()) - len(lines[start].strip().lstrip("#"))
+    end = next((i for i in range(start + 1, len(lines))
+                if re.match(r"^#{1,%d}\s" % level, lines[i].strip())), len(lines))
     missing = []
     for person, v in verified.items():
-        url = v["image_url"]
-        if url in scan_head:
-            continue
-        pat = re.compile(r"^\s*(?:#{2,5}\s+|\*\*)\s*" + re.escape(person) + r"\b", re.I)
-        idx = next((i for i, ln in enumerate(lines) if pat.match(ln)), None)
+        img = f"![{person}]({v['image_url']})"
+        pat = re.compile(r"^\s*(?:[-*]\s+)?(?:#{2,5}\s+|\*\*)\s*" + re.escape(person) + r"(?!\w)", re.I)
+        idx = next((i for i in range(start + 1, end) if pat.match(lines[i])), None)
         if idx is None:
             missing.append(person)
             continue
-        lines[idx + 1:idx + 1] = ["", f"![{person}]({url})", ""]
+        j = idx + 1
+        while j < end and lines[j].strip() == "":
+            j += 1
+        if j < end and re.match(r"^!\[" + re.escape(person) + r"\]\(", lines[j].strip(), re.I):
+            lines[j] = img
+        else:
+            lines[idx + 1:idx + 1] = ["", img, ""]
+            end += 3
     return "\n".join(lines), missing
 
 
@@ -160,49 +215,76 @@ def selftest() -> int:
     ok("url: plain https passes", url_problem("https://images.lumacdn.com/avatars/ab/cd.png") is None)
     ok("surname: suffix dropped", surname("Pat Lee Jr.") == "Lee")
 
-    html = '<div><img src="https://cdn.example/team/pat-lee-2026.jpg"><h3>Pat Lee</h3></div>'
+    pad = "<p>" + "x " * 1200 + "</p>"   # pushes the other speaker out of NEAR range
+    html = ('<div><img src="https://cdn.example/team/pat-lee-2026.jpg"><h3>Pat Lee</h3></div>' + pad +
+            '<div><img src="//cdn.example/team/sam-ortiz.jpg" alt="Sam Ortiz"></div>' + pad +
+            '<div><img src="https://cdn.example/brand/banner.png"></div>' + pad + '<p>Also speaking: Mo Li</p>'
+            '<ul><li>link</li></ul><img src="https://cdn.example/logo.svg" alt="Pat Lee">')
     pages = {"https://event.example/speakers": html}
 
     def fake_get(url, limit):
         if url in pages:
             return 200, "text/html", pages[url].encode()
+        if url.endswith(".svg"):
+            return 200, "image/svg+xml", b"<svg/>"
         if url.endswith(".jpg") or url.endswith(".png"):
             return 200, "image/jpeg", b"\xff\xd8"
         if url.endswith(".html"):
             return 200, "text/html", b"<html>"
         raise urllib.error.URLError("unreachable")
 
-    good = {"person": "Pat Lee", "image_url": "https://cdn.example/team/pat-lee-2026.jpg",
-            "source_page": "https://event.example/speakers"}
+    src = "https://event.example/speakers"
+    good = {"person": "Pat Lee", "image_url": "https://cdn.example/team/pat-lee-2026.jpg", "source_page": src}
     r = verify([good], fake_get)
-    ok("verify: photo on a page naming the person passes", "Pat Lee" in r["verified"])
+    ok("verify: photo next to the person's name passes", "Pat Lee" in r["verified"])
+    r = verify([{"person": "Sam Ortiz", "image_url": "https://cdn.example/team/sam-ortiz.jpg", "source_page": src}],
+               fake_get)
+    ok("verify: alt text binds a protocol-relative photo", "Sam Ortiz" in r["verified"])
     r = verify([dict(good, person="Sam Ortiz")], fake_get)
-    ok("verify: page that does not name the person refused", r["rejected"] and "does not name" in r["rejected"][0]["why"])
+    ok("verify: lineup page, someone else's photo refused (swapped face)",
+       r["rejected"] and "not next to" in r["rejected"][0]["why"])
+    r = verify([dict(good, person="Ana Ng")], fake_get)
+    ok("verify: name absent from the page refused", r["rejected"] and "full name" in r["rejected"][0]["why"])
+    ok("names: short surname does not match markup", not names_person(visible("<ul><li>link</li></ul>"), "Bo Li"))
+    ok("names: full name, whole words", names_person("Speakers: Pat Lee, CTO", "pat lee")
+       and not names_person("Pat Leewood", "Pat Lee"))
+    r = verify([{"person": "Mo Li", "image_url": "https://cdn.example/brand/banner.png", "source_page": src}], fake_get)
+    ok("verify: an unbound banner refused", r["rejected"] and "not next to" in r["rejected"][0]["why"])
+    r = verify([dict(good, image_url="https://cdn.example/logo.svg")], fake_get)
+    ok("verify: an SVG logo refused even with the name in alt", r["rejected"] and "logo" in r["rejected"][0]["why"])
     r = verify([dict(good, image_url="https://cdn.example/other/someone-else.jpg")], fake_get)
     ok("verify: image absent from the source page refused", r["rejected"] and "not found" in r["rejected"][0]["why"])
     r = verify([dict(good, source_page="")], fake_get)
     ok("verify: no source page refused", r["rejected"] and "source_page" in r["rejected"][0]["why"])
-    r = verify([{"person": "Pat Lee", "image_url": "https://cdn.example/x/notimage.html",
-                 "source_page": "", "from_record": True}], fake_get)
+    r = verify([{"person": "Pat Lee", "image_url": "https://cdn.example/x/notimage.html", "from_record": True}],
+               fake_get)
     ok("verify: URL that is not an image refused", r["rejected"] and "not an image" in r["rejected"][0]["why"])
-    r = verify([{"person": "Pat Lee", "image_url": "https://cdn.example/rec/pl.png", "from_record": True}], fake_get)
-    ok("verify: record icon skips the page test but must load", "Pat Lee" in r["verified"])
-    r = verify([good, dict(good, image_url="https://cdn.example/team/pat-lee-2026b.jpg")], fake_get)
-    ok("verify: one photo per person", len(r["verified"]) == 1 and len(r["rejected"]) == 1)
+    rec = {"person": "Pat Lee", "image_url": "https://cdn.example/rec/pl.png", "from_record": True}
+    r = verify([rec, good], fake_get)
+    ok("verify: record icon first wins; the new candidate is superseded, not rejected",
+       r["verified"]["Pat Lee"]["image_url"].endswith("pl.png") and not r["rejected"] and len(r["superseded"]) == 1)
+    r = verify([{"person": "Pat Lee", "image_url": "https://cdn.example/rec/x.png", "from_record": True},
+                {"person": "Sam Ortiz", "image_url": "https://cdn.example/rec/x.png", "from_record": True}], fake_get)
+    ok("verify: one image for two people refused", len(r["verified"]) == 1 and "same image" in r["rejected"][0]["why"])
     r = verify([dict(good, source_page="https://down.example/")], fake_get)
     ok("verify: unreachable source page refused", r["rejected"] and "fetch failed" in r["rejected"][0]["why"])
 
-    head = ("## People at-a-glance\n#### Pat Lee — CTO, Acme (speaker)\n- *Who:* x\n\n"
-            "**Sam Ortiz**\n- Pronouns: unstated\n")
+    head = ("## Quick Take\n**Pat Lee** is the draw tonight.\n\n## People at-a-glance\n"
+            "#### Pat Lee — CTO, Acme (speaker)\n- *Who:* x\n\n- **Sam Ortiz** — host\n- Pronouns: unstated\n\n"
+            "## Questions to ask\n**Nobody Here** asked\n")
     v = {"Pat Lee": {"image_url": "https://cdn.example/p.jpg"}, "Sam Ortiz": {"image_url": "https://cdn.example/s.jpg"},
          "Nobody Here": {"image_url": "https://cdn.example/n.jpg"}}
     out, missing = insert(head, v)
     ok("insert: image right under the #### heading",
        "#### Pat Lee — CTO, Acme (speaker)\n\n![Pat Lee](https://cdn.example/p.jpg)\n" in out)
-    ok("insert: image right under the **Name** line", "**Sam Ortiz**\n\n![Sam Ortiz](https://cdn.example/s.jpg)\n" in out)
-    ok("insert: a name not in the head is reported", missing == ["Nobody Here"])
+    ok("insert: never in Quick Take", "**Pat Lee** is the draw tonight.\n\n## People" in out)
+    ok("insert: a bulleted **Name** line works", "- **Sam Ortiz** — host\n\n![Sam Ortiz](https://cdn.example/s.jpg)" in out)
+    ok("insert: a name outside People at-a-glance is not placed", missing == ["Nobody Here"])
     out2, _ = insert(out, v)
-    ok("insert: idempotent", out2.count("https://cdn.example/p.jpg") == 1)
+    ok("insert: idempotent", out2 == out)
+    out3, _ = insert(out, {"Pat Lee": {"image_url": "https://cdn.example/p2.jpg"}})
+    ok("insert: a changed photo replaces the old one", "p2.jpg" in out3 and "p.jpg)" not in out3)
+    ok("insert: no People at-a-glance section places nothing", insert("## Quick Take\n", v)[1] == list(v))
 
     fails = [n for n, c in checks if not c]
     for n in fails:
