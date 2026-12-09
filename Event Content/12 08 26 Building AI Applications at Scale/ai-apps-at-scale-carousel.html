@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Building AI Applications at Scale: pre-event carousel</title>
+<style>
+:root{--ground:#0E1320;--panel:#161D2E;--rule:#2A3550;--ink:#F1F3F8;--muted:#A9B4CA;--accent:#8FE83A;--mark:#34D399;
+--display:"Iowan Old Style","Palatino","Georgia",serif;--body:"Avenir Next","Helvetica Neue",Helvetica,sans-serif;--mono:Menlo,monospace;color-scheme:dark}
+@page{size:1080px 1350px;margin:0}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--ground);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.slide{width:1080px;height:1350px;background:var(--ground);color:var(--ink);position:relative;padding:100px 96px 96px;overflow:hidden;font-family:var(--body)}
+.slide:not(:last-child){break-after:page}
+.eyebrow{font-family:var(--mono);font-size:25px;letter-spacing:.1em;text-transform:uppercase;color:var(--mark)}
+h1,h2{font-family:var(--display);font-weight:600;letter-spacing:-.01em;text-wrap:balance}
+h1{font-size:136px;line-height:1.04;margin-top:60px}
+h2{font-size:84px;line-height:1.08;margin-top:26px}
+.u{text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:7px;text-underline-offset:14px;text-decoration-skip-ink:none;white-space:nowrap}
+.srcline{position:absolute;left:96px;right:96px;bottom:126px;font-family:var(--mono);font-size:21px;line-height:1.45;color:var(--muted)}
+.foot{position:absolute;left:96px;right:96px;bottom:60px;display:flex;justify-content:space-between;align-items:flex-end}
+.name{font-weight:600;font-size:24px;border-bottom:4px solid var(--accent);padding-bottom:4px}
+.page{font-family:var(--mono);font-size:22px;color:var(--muted)}
+/* 1 */
+.own{margin-top:86px}
+.own .r{display:grid;grid-template-columns:1fr 70px 1fr 110px;align-items:center;padding:23px 0;border-top:2px solid var(--rule);font-size:40px;font-weight:600}
+.own .a{color:var(--mark)}.own .d{font-family:var(--mono);font-weight:400;font-size:26px;color:var(--muted);text-align:right}
+/* 2 */
+.camps{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:64px}
+.camp{border:2px solid var(--rule);border-radius:14px;background:var(--panel);padding:34px 32px}
+.camp .c{font-size:42px;font-weight:700}
+.lab{font-family:var(--mono);font-size:23px;letter-spacing:.06em;color:var(--muted);margin:30px 0 12px}
+.box{border-radius:10px;height:104px;display:flex;align-items:center;justify-content:center;font-size:40px;font-weight:700;border:3px solid var(--ink)}
+.box.new{background:var(--mark);border-color:var(--mark);color:#0E1320}
+.via{font-size:27px;line-height:1.35;color:var(--muted);margin-top:16px;min-height:74px}
+.join{display:block;margin:10px auto 0}
+.same{text-align:center;font-family:var(--display);font-weight:600;font-size:50px;margin-top:14px}
+/* 3 */
+.t{margin-top:50px;width:100%;border-collapse:collapse}
+.t th{font-family:var(--mono);font-size:24px;font-weight:400;letter-spacing:.06em;color:var(--muted);text-align:left;padding:0 18px 18px 0}
+.t td{border-top:2px solid var(--rule);padding:32px 18px 32px 0;font-size:33px;line-height:1.25;vertical-align:top;font-weight:500}
+.t td:first-child{font-weight:700;font-size:36px;width:290px}.t td:nth-child(2){color:var(--mark);width:290px}
+/* 4 */
+.lst{margin-top:60px;display:grid;gap:26px}
+.it{border:2px solid var(--rule);border-radius:14px;background:var(--panel);padding:34px 36px}
+.it b{display:block;font-size:44px;line-height:1.15}.it span{display:block;font-size:31px;line-height:1.35;color:var(--muted);margin-top:10px}
+.it.hot{background:var(--mark);border-color:var(--mark);color:#0E1320}.it.hot span{color:#0E1320}
+/* 5 */
+.meta{margin-top:40px;font-size:36px;line-height:1.4;color:var(--muted)}.meta b{color:var(--ink)}
+.flow{display:flex;align-items:center;justify-content:space-between;margin-top:64px}
+.flow .box{width:258px;font-size:34px}.flow .ar{font-size:40px;color:var(--muted)}
+.who{margin-top:70px;font-family:var(--display);font-size:54px;font-weight:600}
+.opts{margin-top:30px;display:grid;gap:0}.opts div{border-top:2px solid var(--rule);padding:24px 0;font-size:38px;font-weight:500}
+</style></head><body>
+
+<!-- Alt: Title card, Build or buy? Buy from whom?, above four deals: Langfuse to ClickHouse in January, Arize to Dynatrace in October, Altinity to EDB and Xata to ClickHouse in November 2026. -->
+<section class="slide">
+<div class="eyebrow">Building AI Applications at Scale · NYC · Dec 8</div>
+<h1>Build or buy?<br>Buy from <span class="u">whom?</span></h1>
+<div class="own">
+<div class="r"><span>Langfuse</span><span class="a">→</span><span>ClickHouse</span><span class="d">Jan</span></div>
+<div class="r"><span>Arize</span><span class="a">→</span><span>Dynatrace</span><span class="d">Oct</span></div>
+<div class="r"><span>Altinity</span><span class="a">→</span><span>EDB</span><span class="d">Nov 5*</span></div>
+<div class="r"><span>Xata</span><span class="a">→</span><span>ClickHouse</span><span class="d">Nov 9</span></div>
+</div>
+<div class="srcline">*Announced. Sources: ClickHouse, Dynatrace and EDB announcements, 2026</div>
+<div class="foot"><span class="name">Alex Yedi</span><span class="page">1 / 5 →</span></div></section>
+
+<!-- Alt: Two columns. EDB started with Postgres and added ClickHouse through Altinity. ClickHouse Inc. started with ClickHouse and added Postgres through Managed Postgres and Xata. Both lead to the same pitch. -->
+<section class="slide">
+<div class="eyebrow">The convergence</div>
+<h2>Opposite starts. <span class="u">Same pair.</span></h2>
+<div class="camps">
+<div class="camp"><div class="c">EDB</div><div class="lab">STARTED WITH</div><div class="box">Postgres</div><div class="lab">ADDED</div><div class="box new">ClickHouse</div><div class="via">via Altinity (deal announced Nov 5)</div></div>
+<div class="camp"><div class="c">ClickHouse Inc.</div><div class="lab">STARTED WITH</div><div class="box">ClickHouse</div><div class="lab">ADDED</div><div class="box new">Postgres</div><div class="via">via Managed Postgres and Xata (Nov 9)</div></div>
+</div>
+<svg class="join" width="888" height="70" viewBox="0 0 888 70" aria-hidden="true"><path d="M212 4V24Q212 36 224 36H432Q444 36 444 62Q444 36 456 36H664Q676 36 676 24V4" fill="none" stroke="#34D399" stroke-width="4" stroke-linecap="round"/></svg>
+<div class="same">Records + analytics, for agents</div>
+<div class="srcline">Sources: EDB press release, 2026; ClickHouse blog, 2026</div>
+<div class="foot"><span class="name">Alex Yedi</span><span class="page">2 / 5 →</span></div></section>
+
+<!-- Alt: Table of four meanings of an agent sandbox. Read-only role, isolated compute, cloned data and human review, each with what it limits and what it leaves open. -->
+<section class="slide">
+<div class="eyebrow">Ask the vendor</div>
+<h2>“Sandboxed” how? <span class="u">Four answers.</span></h2>
+<table class="t"><tr><th></th><th>LIMITS</th><th>LEAVES OPEN</th></tr>
+<tr><td>Read-only role</td><td>Changes to data</td><td>Heavy queries, sensitive reads</td></tr>
+<tr><td>Isolated compute</td><td>Slowing everyone else down</td><td>Bad writes, if writes are allowed</td></tr>
+<tr><td>Cloned data</td><td>Damage to production</td><td>Sensitive data inside the clone</td></tr>
+<tr><td>Human review</td><td>Unapproved writes</td><td>Reads, and reviewer speed</td></tr></table>
+<div class="srcline">My breakdown, not a vendor’s. Topic: Robert Hodges’ talk abstract, Luma, 2026</div>
+<div class="foot"><span class="name">Alex Yedi</span><span class="page">3 / 5 →</span></div></section>
+
+<!-- Alt: Checklist of three signs a team needs a dedicated LLM platform: searching prompts at volume, splitting cost by customer, and, highlighted, tying each trace to a quality score. -->
+<section class="slide">
+<div class="eyebrow">The buying test</div>
+<h2>When do the <span style="white-space:nowrap">open-source</span> basics <span class="u">run out?</span></h2>
+<div class="lst">
+<div class="it"><b>Volume</b><span>You need to search prompts and answers across all your traffic.</span></div>
+<div class="it"><b>Cost</b><span>You need spend split by customer, not one total.</span></div>
+<div class="it hot"><b>Quality</b><span>You need each trace tied to a score: was the answer right?</span></div>
+</div>
+<div class="srcline">Paraphrased from Matt Wimpelberg’s talk abstract, Luma, 2026. Order and highlight are mine.</div>
+<div class="foot"><span class="name">Alex Yedi</span><span class="page">4 / 5 →</span></div></section>
+
+<!-- Alt: Also today, Factory in Action, a 12 to 1 PM ET livestream. A failing test leads to a Droid fix and then a check, with three possible checkers: the project's own tests, a separate validator, or the same agent. -->
+<section class="slide">
+<div class="eyebrow">Also today</div>
+<h2>Factory in Action: <span class="u">who checks</span> the fix?</h2>
+<div class="meta"><b>12–1 PM ET · livestream</b><br>Hosted by Giulia Comarin, Factory</div>
+<div class="flow"><div class="box">Test fails</div><span class="ar">→</span><div class="box">Droid fixes</div><span class="ar">→</span><div class="box new">Check?</div></div>
+<div class="who">Three possible checkers</div>
+<div class="opts"><div>The project’s own tests</div><div>A separate validator</div><div>The same agent</div></div>
+<div class="srcline">Source: Factory webinar listing, 2026</div>
+<div class="foot"><span class="name">Alex Yedi</span><span class="page">5 / 5</span></div></section>
+</body></html>
