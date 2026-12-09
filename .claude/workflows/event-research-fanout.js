@@ -69,6 +69,19 @@ const SPECIALIST_SCHEMA = {
       },
     },
     thin: { type: 'boolean', description: 'true if you could not find enough to cover your entities properly' },
+    headshots: {
+      type: 'array',
+      description: 'person-researcher only (others return []): one candidate photo per person, for the Event page. The direct image URL must appear on source_page, a page that names the person (event or speaker page first, then company team page, personal site, talk or podcast page). Never a LinkedIn media.licdn.com link (signed, expires), never from an image search alone, never generated. Omit a person rather than guess; code checks every candidate (headshots.py verify).',
+      items: {
+        type: 'object',
+        properties: {
+          person: { type: 'string', description: 'Exact person name as given in your entity list' },
+          image_url: { type: 'string', description: 'Direct https URL of the image file' },
+          source_page: { type: 'string', description: 'Full URL of the page that shows this photo next to the person\'s name' },
+        },
+        required: ['person', 'image_url', 'source_page'],
+      },
+    },
   },
   required: ['report', 'ledger', 'thin'],
 }
@@ -177,7 +190,8 @@ const results = await parallel(active.map(s => async () => {
     if (r2 && (!r || a2.admissible.length >= a.admissible.length)) { r = r2; a = a2 }
   }
   if (!r) return { s, failed: true, retried }
-  return { s, retried, thin: a.thin, report: r.report, admissible: a.admissible, dropped: a.dropped }
+  return { s, retried, thin: a.thin, report: r.report, admissible: a.admissible, dropped: a.dropped,
+    headshots: s.key === 'person' && Array.isArray(r.headshots) ? r.headshots : [] }
 }))
 
 const done = results.filter(Boolean).filter(x => !x.failed)
@@ -219,6 +233,8 @@ if (dropped.length) log(`${dropped.length} ledger rows dropped as inadmissible (
 return {
   scan_head: synth.scan_head,
   evidence_set: renderEvidenceSet(synth),
+  // Step 2.6: candidate photos for headshots.py verify (unverified until code checks them).
+  headshots: done.flatMap(x => x.headshots || []),
   // Step 4.2a fallback when the Evidence Set lost its ledger headings: write this instead.
   specialist_returns: specialistText,
   audit: {

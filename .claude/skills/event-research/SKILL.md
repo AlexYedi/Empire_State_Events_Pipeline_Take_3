@@ -522,6 +522,10 @@ unsourced thesis/positioning claims. Surfaced here, never silently resolved.]
 Any changes before I proceed?
 ```
 
+**Headshots are added by code, not written into the head.** Keep each person's line starting with their exact name
+(`#### Name — …` or `**Name**`): at Step 4, `headshots.py insert` places the verified photo (`![Name](url)`) right under
+it on the Event page and the research_brief draft. Never type an image link into the head yourself.
+
 **What is NOT in the head:** the topic/company bullet lattice. That depth is now the **Deep Read** (Primer/Landscape + Companies), rendered in Step 4.5 from the Evidence Set. Putting the lattice in the head is the regression this design exists to remove. The Documentarian Angle also drops out of the head as a standalone section — it lives as the Quick Take's "best angle" line, and the full continuity narrative becomes the Deep Read's Cross-Event Threads.
 
 **Wait for Alex's approval.** He may want to:
@@ -732,6 +736,7 @@ For each new person:
 "Known POV / Bio": "[what they're known for]"       — text
 "Role Context": "[\"speaker\", \"host\", ...]"      — multi_select (JSON array)
 "Company": "[company page URL from Step 4b]"        — relation (JSON array of page URLs)
+icon: "[verified headshot URL]"                     — page icon, not a property (Step 2.6 headshots.py verify; omit if none)
 "date:Last Researched:start": "2026-04-09"          — date
 "date:Last Researched:is_datetime": 0               — integer
 ```
@@ -757,6 +762,7 @@ change per event.
 - Merge (union, no drops): `Role Context` multi-select — if this event adds a new context
   (e.g., "organizer" in addition to prior "speaker"), add it.
 - Fill-if-empty only: `LinkedIn URL` — if triage found it missing from the record, backfill it.
+- Fill-if-empty only: the page `icon` — set the verified headshot only when the record has no image icon yet.
   Never overwrite a non-empty LinkedIn. Never write `Email` / `Phone Number` from research.
 - `Company` relation — if the person has switched companies, add the new Company URL to
   the relation. Keep the prior company in the relation (career history is useful).

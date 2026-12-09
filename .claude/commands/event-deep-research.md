@@ -107,6 +107,19 @@ For each specialist, pass: **(1) the full `VERBATIM SOURCE` description block fr
 
 Wait for all four to return before proceeding to Step 2.5. If a specialist returns thin output, re-invoke just that one with deeper scope — do not restart the whole fan-out.
 
+## Step 2.6 — Verify speaker headshots (this conversation, code)
+
+Alex wants a face beside every name on the Event page so he can spot people in the room (2026-12-09). The workflow
+returns `headshots`, person-researcher's candidate photos (hand-run fallback: the `- **Headshot:**` lines in its
+return). **Add a candidate for every SKIP or REFRESH person whose People page already has an image icon** (read in the
+Step 1.5b fetch): `{"person", "image_url": <icon URL>, "source_page": <page URL>, "from_record": true}`. Then:
+
+`python3 .claude/scripts/headshots.py verify <scratch>/<event-slug>.headshots.json --out <scratch>/<event-slug>.headshots.verified.json`
+
+It keeps a photo only if the image is https, not a signed or expiring link (LinkedIn), loads as an image, and sits on a
+page that names the person (code fetches that page; a record icon skips this test). Rejections are normal: list them
+with the Scan head at Step 3 (`no photo: <name> — <why>`), never a blocker. Hold the verified file for Step 4.
+
 ## Step 2.5 — Synthesis (delegated to event-research-synthesizer)
 
 _The `event-research-fanout` workflow runs this step itself. The text below is the contract, and the hand-run fallback._
@@ -181,9 +194,9 @@ Inputs: approved brief + triage plan + raw invite text + today's date + Google C
 |---|---|---|
 | 1 | Companies (4b) + Topics (4c): NEW → `create`; REFRESH / FRAME-ONLY / APPEND-CURRENT-EVENTS-ONLY → `update` (+ `content_updates` before `⟦/research-log⟧` for the dated body section); SKIP → no operation | none |
 | — | **Before wave 2, seed every SKIP entity** (all types) into the manifest as `"<type>:<slug>": {"page_id", "url", "op": "skip", "at"}` from the Step 1.5b hits (a local file write by the parent; no Notion call) | |
-| 2 | People (4d), same mapping | `Company` ← wave 1 + seeded SKIP URLs |
-| 3 | Event (4e): `create` with the markers above, body = Scan head + `## Deep Read` (pending) + `## Prior Snapshots` (the 4b audit-trail blocks) + `## Prior-Context Pack` mirror. Re-run of an existing Event → `update` with `content_updates` on the `research_brief` markers (4f re-run path) | `People` / `Companies` / `Topics` ← every created, refreshed **and** SKIP URL |
-| 4 | `research_brief` Content Draft (4f) `create` (re-run → `update` with `content_updates`) + the Step 1.7c `prior_context_pack` relink (`update`, properties only) | `Event` ← wave 3 |
+| 2 | People (4d), same mapping. Set `icon` to the person's verified headshot URL (Step 2.6): always on a create; on a refresh only when the page has no image icon yet (fill-if-empty, like `LinkedIn URL`) | `Company` ← wave 1 + seeded SKIP URLs |
+| 3 | Event (4e): `create` with the markers above, body = Scan head **with headshots** (run `headshots.py insert <approved scan head> <verified.json> --out …` on the head Alex approved; it puts `![Name](url)` under each person's line in People at-a-glance and lists any name it could not place) + `## Deep Read` (pending) + `## Prior Snapshots` (the 4b audit-trail blocks) + `## Prior-Context Pack` mirror. Re-run of an existing Event → `update` with `content_updates` on the `research_brief` markers (4f re-run path) | `People` / `Companies` / `Topics` ← every created, refreshed **and** SKIP URL |
+| 4 | `research_brief` Content Draft (4f) `create` (same headshot-bearing Scan head as wave 3) (re-run → `update` with `content_updates`) + the Step 1.7c `prior_context_pack` relink (`update`, properties only) | `Event` ← wave 3 |
 
 1. **Build the payload** at `<scratchpad>/notion-payload-<event-slug>-w<N>.json` (shape in `.claude/scripts/notion_payload.py`):
    - `run`: the event name · `manifest`: `.claude/.state/notion-manifests/<event-slug>.json` (gitignored; one per event, shared by Step 1.7c, all four waves and Step 4.5, so a rerun of any of them is safe)
@@ -279,6 +292,8 @@ Present the Step 6 summary block from event-research SKILL.md (Notion + HubSpot 
   is itself a defect to report.
 - `rooms:` the Step 1.7a rooms audit entry (questions, room claims, identity holds, `ok` / `graph pull degraded` /
   `skipped (--no-graph)`) and the `rooms usage:` line from Step 4.2.
+- `Headshots:` `<n> of <people> on the Event page`, then each person without one and why (Step 2.6 rejection, or
+  not placed by `insert`), so Alex knows whose face to look up himself.
 
 ## Step 6.1 — Watch card for the event-day inbox refresh (YED-530, ADR-17)
 

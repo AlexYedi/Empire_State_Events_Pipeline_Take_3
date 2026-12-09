@@ -23,6 +23,8 @@ Payload shape (JSON):
       "content_updates": [{"old_str": "<exact stored text>", "new_str": "<replacement>"}],
                                                # optional; update only: replace a marker-bounded section, or insert
                                                # before a terminal marker the parent wrote at create time
+      "icon": "<emoji or https image URL>",    # optional; People pages carry the verified headshot here
+                                               # (headshots.py verify); signed/expiring links are refused
       "alex_provided": true,                   # optional; only when Alex gave the Email / Phone himself (ADR-9)
       "frozen_statuses": ["scheduled", "published"]  # optional; never touch a page whose status is one of these
     }
@@ -44,6 +46,8 @@ Body-edit rules (content_updates):
   heading, new_str must end on the same heading and write the new ⟦deep-read: ...⟧ … ⟦/deep-read⟧ pair.
 - Real newlines only (a literal backslash-n lands as a stray "n", gotcha m).
 People pages never get Email / Phone / Phone Number unless "alex_provided": true (ADR-9 tier 1).
+Images (an `icon` URL, or a ![caption](url) line in a body) must be https and not signed/expiring (LinkedIn
+media.licdn.com, an e=/exp=/Expires= or signature query): the headshot check in headshots.py, enforced again here.
 Post / connection-note / DM copy (Content Type linkedin_*) is plain paragraphs, never code fences (gotcha p).
 Property names must exist in the target database (YED-398), per the snapshot in
 .claude/references/notion-property-names.json: a name the database lacks, a read-only property, a bare date name
@@ -126,6 +130,34 @@ def truncation_problems(tag, o):
             out.append(f"{tag} (key '{o.get('key')}') property '{name}' looks cut mid-word (E-08): "
                        f"length {len(val)} >= {TRUNCATION_CUT_LENGTH} with a final alphanumeric "
                        f"character and no terminal punctuation — value ends: ...{val[-40:]}")
+    return out
+
+
+MD_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
+
+
+def image_problems(tag, o):
+    """Headshots and other images: https, never a signed or expiring link (headshots.py)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from headshots import url_problem   # same rule as the headshot check, one copy
+    out = []
+    icon = o.get("icon")
+    if icon is not None:
+        if not isinstance(icon, str) or not icon.strip():
+            out.append(f"{tag} 'icon' must be a non-empty string (an emoji or an https image URL)")
+        elif re.match(r"^[a-z]+://", icon.strip(), re.I):
+            p = url_problem(icon.strip())
+            if p:
+                out.append(f"{tag} icon {p}")
+    bodies = [o.get("content")] + [cu.get("new_str") for cu in (o.get("content_updates") or [])
+                                    if isinstance(cu, dict)]
+    for b in bodies:
+        if not isinstance(b, str):
+            continue
+        for url in MD_IMAGE.findall(b):
+            p = url_problem(url)
+            if p:
+                out.append(f"{tag} image {url[:60]}: {p}")
     return out
 
 
@@ -385,8 +417,10 @@ def problems(p):
                 out.append(f"{tag} page_id {pid} is not in the manifest or allowed_page_ids")
             else:
                 people = known.get(norm(pid), "").startswith("person:")
-            if not o.get("properties") and not o.get("content_updates") and not o.get("replace_content"):
-                out.append(f"{tag} update has nothing to do (no properties, no content_updates, no replace_content)")
+            if not o.get("properties") and not o.get("content_updates") and not o.get("replace_content") \
+                    and not o.get("icon"):
+                out.append(f"{tag} update has nothing to do (no properties, no content_updates, no replace_content, "
+                           "no icon)")
         if isinstance(key, str) and key.startswith("person:"):
             people = True
         if "properties" in o and not isinstance(o["properties"], dict):
@@ -397,6 +431,7 @@ def problems(p):
                 out.append(f"{tag} People page gets {', '.join(pii)} without \"alex_provided\": true (ADR-9 tier 1)")
         if "content" in o and not isinstance(o["content"], str):
             out.append(f"{tag} 'content' must be a string")
+        out += image_problems(tag, o)
         fs = o.get("frozen_statuses")
         if fs is not None and (not isinstance(fs, list) or not all(isinstance(s, str) for s in fs)):
             out.append(f"{tag} 'frozen_statuses' must be a list of status strings")
@@ -503,6 +538,18 @@ def selftest():
        bool(hits(pay([update_op(properties="oops")]), "'properties' must be an object")))
     ck("update: content that is not a string rejected",
        bool(hits(pay([update_op(content=5)]), "'content' must be a string")))
+    p = pay([update_op(icon="https://cdn.example/p.jpg")])
+    del p["operations"][0]["properties"]
+    ck("icon: an icon-only update is something to do",
+       not hits(p, "nothing to do") and not hits(p, "icon") and not hits(p, "properties"))
+    ck("icon: an https headshot passes",
+       not hits(pay([update_op(icon="https://images.lumacdn.com/avatars/p.jpg")]), "icon"))
+    ck("icon: a LinkedIn signed image refused",
+       bool(hits(pay([update_op(icon="https://media.licdn.com/dms/image/x.jpg?e=1767225600&t=z")]), "icon LinkedIn")))
+    ck("icon: an emoji passes", not hits(pay([update_op(icon="🎤")]), "icon"))
+    ck("image: a body headshot on an expiring link refused",
+       bool(hits(pay([create_op(content="#### Pat Lee\n\n![Pat Lee](https://b.example/p.jpg?Expires=99)\n")]),
+                 "image https://b.example")))
     ck("frozen_statuses: non-list rejected",
        bool(hits(pay([update_op(frozen_statuses="scheduled")]), "'frozen_statuses' must be a list")))
 
