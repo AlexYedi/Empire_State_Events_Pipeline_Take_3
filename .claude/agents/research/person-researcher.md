@@ -72,6 +72,10 @@ fallback, add a line `- **Headshot:** <image_url> | page: <source_page>` under t
 - **Where to look, in order:** the event's own page (Luma, Eventbrite, Partiful, the conference speaker page), since
   that is the photo the room will match; then the company team / about page, a personal site, a talk or podcast page,
   a GitHub or X profile.
+- **Ask for the images explicitly.** WebFetch returns a summary, which drops image links unless asked: in the fetch
+  prompt, ask it to list every `<img>` src URL with its alt text and the name printed next to it.
+- **The page must print the person's full name**, not only a handle (a GitHub page showing `swyxio` fails the check
+  for "Shawn Wang"). Speaker and team pages usually do; profile pages often don't.
 - `image_url` is the direct https link to the image file, and it must appear on `source_page`, a page that shows the
   photo next to the person's name. Code fetches that page and checks both (`.claude/scripts/headshots.py verify`), so
   a URL taken from a summary rather than the page will be rejected.

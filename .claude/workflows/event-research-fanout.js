@@ -71,7 +71,7 @@ const SPECIALIST_SCHEMA = {
     thin: { type: 'boolean', description: 'true if you could not find enough to cover your entities properly' },
     headshots: {
       type: 'array',
-      description: 'person-researcher only (others return []): one candidate photo per person, for the Event page. The direct image URL must appear on source_page, a page that names the person (event or speaker page first, then company team page, personal site, talk or podcast page). Never a LinkedIn media.licdn.com link (signed, expires), never from an image search alone, never generated. Omit a person rather than guess; code checks every candidate (headshots.py verify).',
+      description: 'person-researcher only (others return []): one candidate photo per person, for the Event page. The direct image URL must appear on source_page, a page that names the person (event or speaker page first, then company team page, personal site, talk or podcast page). The page must print the full name (a handle alone fails). Ask WebFetch to list every <img> src with its alt text. Never a LinkedIn media.licdn.com link (signed, expires), never from an image search alone, never generated. Omit a person rather than guess; code checks every candidate (headshots.py verify).',
       items: {
         type: 'object',
         properties: {
