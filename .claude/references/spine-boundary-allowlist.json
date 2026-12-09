@@ -1,0 +1,276 @@
+{
+ "version": 1,
+ "_doc": "Deny-by-default list of code files allowed to reach Supabase (YED-595). Checked by .claude/scripts/spine_boundary.py in factory-tests. One entry per file. mode is a fact about the file (does it import spine_client); target is where it points. Every listed file must be T2.",
+ "entries": [
+  {
+   "path": ".claude/scripts/ats_pulse.py",
+   "target": "prod",
+   "mode": "imports_spine_client",
+   "reason": "pipeline script; spine writes go through spine_client"
+  },
+  {
+   "path": ".claude/scripts/company_signals.py",
+   "target": "prod",
+   "mode": "imports_spine_client",
+   "reason": "pipeline script; spine writes go through spine_client"
+  },
+  {
+   "path": ".claude/scripts/dockb_common.py",
+   "target": "prod",
+   "mode": "imports_spine_client",
+   "reason": "pipeline script; spine writes go through spine_client"
+  },
+  {
+   "path": ".claude/scripts/email_channel.py",
+   "target": "twin/prod",
+   "mode": "imports_spine_client",
+   "reason": "pipeline script; spine writes go through spine_client"
+  },
+  {
+   "path": ".claude/scripts/pii_guard_watch.py",
+   "target": "twin/prod",
+   "mode": "imports_spine_client",
+   "reason": "pipeline script; spine writes go through spine_client"
+  },
+  {
+   "path": ".claude/scripts/recompute_relevance.py",
+   "target": "prod",
+   "mode": "imports_spine_client",
+   "reason": "pipeline script; spine writes go through spine_client"
+  },
+  {
+   "path": ".claude/scripts/slice.py",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "read-only HTTPS GETs (its own http.client exchange); no writes"
+  },
+  {
+   "path": ".claude/scripts/spine_boundary.py",
+   "target": "none",
+   "mode": "no_spine_client",
+   "reason": "the boundary checker; Supabase strings appear only in its selftest fixtures (temp git repo)"
+  },
+  {
+   "path": ".claude/scripts/spine_client.py",
+   "target": "prod",
+   "mode": "guard",
+   "reason": "the guard itself: every spine write goes through req()/write() here (invariant 1)"
+  },
+  {
+   "path": ".github/workflows/ats-pulse.yml",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "workflow passes Supabase secrets to a listed script; the script's own entry says how it writes"
+  },
+  {
+   "path": ".github/workflows/company-signals.yml",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "workflow passes Supabase secrets to a listed script; the script's own entry says how it writes"
+  },
+  {
+   "path": ".github/workflows/hf-frontier.yml",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "workflow passes Supabase secrets to a listed script; the script's own entry says how it writes"
+  },
+  {
+   "path": ".github/workflows/mi-2b-nightly-healthcheck.yml",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "workflow passes Supabase secrets to a listed script; the script's own entry says how it writes"
+  },
+  {
+   "path": ".github/workflows/pii-guard-watch.yml",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "workflow passes Supabase secrets to a listed script; the script's own entry says how it writes"
+  },
+  {
+   "path": ".github/workflows/relevance-recompute.yml",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "workflow passes Supabase secrets to a listed script; the script's own entry says how it writes"
+  },
+  {
+   "path": "docs/archive/scripts/inbox_signal_write.py",
+   "target": "prod",
+   "mode": "imports_spine_client",
+   "reason": "archived, not run; kept for history"
+  },
+  {
+   "path": "docs/archive/skills/doc-knowledge-base/ab_harness.py",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "archived, not run; kept for history"
+  },
+  {
+   "path": "supabase/scripts/build_2a_link.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "builds or loads the twin over psql; reads prod/gtm-os over REST GET"
+  },
+  {
+   "path": "supabase/scripts/build_2b_canonical_v2.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "builds or loads the twin over psql; reads prod/gtm-os over REST GET"
+  },
+  {
+   "path": "supabase/scripts/carry_forward_canonical.py",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "one-shot carry-forward of topic_intelligence tables (no person or contact columns), raw POST outside spine_client; ARCHIVE PENDING Alex's go (YED-595)"
+  },
+  {
+   "path": "supabase/scripts/carry_forward_topic_intelligence.py",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "one-shot carry-forward of topic_intelligence tables (no person or contact columns), raw POST outside spine_client; ARCHIVE PENDING Alex's go (YED-595)"
+  },
+  {
+   "path": "supabase/scripts/healthcheck_2b.py",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "health check: reads prod over psql; loads spine_client only for FORBIDDEN_COLUMNS; its inserts are into a local selftest fixture DB"
+  },
+  {
+   "path": "supabase/scripts/load_twin.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "builds or loads the twin over psql; reads prod/gtm-os over REST GET"
+  },
+  {
+   "path": "supabase/scripts/reference_impl_2b.py",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "read-only validation or reference computation"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0016.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0017.py",
+   "target": "twin",
+   "mode": "imports_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0019.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0020.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0021.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0022.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0023.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0024.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0025.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0026.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0027.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0028.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0029.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0030.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_s04_d1.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/rehearse_s1a.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
+   "path": "supabase/scripts/test_topic_cluster_assign.py",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "read-only validation or reference computation"
+  },
+  {
+   "path": "supabase/scripts/topic_cluster_assign.py",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "read-only validation or reference computation"
+  },
+  {
+   "path": "supabase/scripts/topic_intel_compute.py",
+   "target": "prod",
+   "mode": "no_spine_client",
+   "reason": "driver for the topic_intelligence SQL compute over psql (pipeline_writer role, topic tables only); dry-run by default"
+  },
+  {
+   "path": "supabase/scripts/validate_canonical.py",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "read-only validation or reference computation"
+  },
+  {
+   "path": "supabase/scripts/validate_twin.py",
+   "target": "prod/twin",
+   "mode": "no_spine_client",
+   "reason": "read-only validation or reference computation"
+  }
+ ]
+}

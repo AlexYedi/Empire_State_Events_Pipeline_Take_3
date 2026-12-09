@@ -28,6 +28,10 @@ concurrency:
   group: hf-frontier
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   frontier:
     environment: prod   # YED-341: prod secrets live only in the main-restricted prod environment

@@ -1,0 +1,31 @@
+name: gate-watch
+# YED-561: the cloud copy of ops/mini-runner/gate_watch.py, so the gate stays watched when the Mac mini is down.
+# Hourly, stateless: alerts only on findings that became true in the last 60 minutes. A new finding posts to Slack
+# (secret SLACK_WEBHOOK_URL) and fails this run, so GitHub also emails Alex. Read-only: no checkout writes, no PR access.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  pull-requests: read
+concurrency:
+  group: gate-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/mini-runner/gate_watch.py
+          sparse-checkout-cone-mode: false
+      - name: Watch the gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python3 ops/mini-runner/gate_watch.py check --interval 60 --exit-on-find

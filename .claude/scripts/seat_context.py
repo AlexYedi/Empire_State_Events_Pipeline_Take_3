@@ -222,9 +222,11 @@ def serve(paths: list[str], repo: str, pin: str, *, gate_fn=None, cap_reached: b
     return render(recs, texts, pin), recs
 
 
-def public_log(seat: str, recs: list[dict]) -> str:
-    """Transcript lines: path, served or denied, hash. The real denial reason stays in the local run record."""
-    return "".join(f"> REQUEST from {seat}: `{r['path']}` {r['status']}"
+def public_log(seat: str, recs: list[dict], repo: str | None = None) -> str:
+    """Transcript lines: path, served or denied, hash. The real denial reason stays in the local run record.
+    `repo` (YED-588): the label of the repo the broker read, printed in front of each path (`owner/name:path`)."""
+    pre = f"{repo}:" if repo else ""
+    return "".join(f"> REQUEST from {seat}: `{pre}{r['path']}` {r['status']}"
                    f"{' sha256 ' + r['sha256'][:12] if r['status'] == 'served' else ''}\n" for r in recs)
 
 
@@ -647,6 +649,9 @@ def _council_verify_selftest(tmp, repo, pin, gate_fn, check) -> bool:
     def d_(d, st, man):
         st["fetches"].pop(0); man["fetches"].pop(0)
 
+    lg = public_log("Gemini", [{"path": "CLAUDE.md", "status": "served", "sha256": "ab" * 32}], "AlexYedi/gtm-os-hub")
+    check("public_log: repo label printed before the path (YED-588)",
+          lg.startswith("> REQUEST from Gemini: `AlexYedi/gtm-os-hub:CLAUDE.md` served"))
     check("verify: control, an untouched copy of the run passes", tampered("0", lambda *x: None) is True)
     for name, fn in (("A altered block", a), ("B body rewritten, sha updated", b),
                      ("C served relabelled as denied", c_), ("D fetch record deleted", d_)):

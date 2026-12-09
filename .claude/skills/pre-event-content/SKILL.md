@@ -35,6 +35,8 @@ Alex provides one of:
 - A pasted research brief (if generating outside the Notion workflow)
 - A list of events for The Upcoming Week post
 
+Optional: **`--no-graph`** skips the room block (Step 1.3c), the follow-up question search (Step 1.9) and the Step 6 room-claim usage logging. It is the pilot's control arm (YED-567). `/check-new-events --no-graph` passes it here.
+
 ---
 
 ## Step 1: Load Context
@@ -49,6 +51,7 @@ Alex provides one of:
    - Documentarian angle
    - **Verification Flags / provenance exclusions (v1.2, YED-132)** — the brief's `Verification Flags` section AND, if a `prior_context_pack` Content Draft is linked to this Event, its `UNVERIFIED` and `do-not-cite` items. These are the claims that must NOT flow into public copy as fact.
 3b. **Pull prior posts on the theme (YED-208).** Pick the post's 1–3 themes from the fixed list and run the back-catalog query in `content-style-guide.md` → *Variants and prior-post callbacks*. Carry the hits into Steps 2–3 as callback candidates.
+3c. **Load the room block (YED-567), unless `--no-graph`.** From the linked `prior_context_pack`, take the Continuity Ledger's `From earlier rooms` lines: first-hand claims from earlier rooms, each with speaker, event, date, `c:` id and flags. They ground the Step 1.9 forks. Keep every flag visible. An `identity unverified` line grounds nothing until its source is checked. A pack without the subsection (older run, or researched with `--no-graph`) means no room block: say so at 1.9. The Upcoming Week roundup never reads it.
 4. Confirm with Alex what content types to generate for this event:
    - The Upcoming Week post (only if multiple events queued for the week)
    - Pre-Event LinkedIn post
@@ -71,6 +74,16 @@ changes how far each variant leans into its reader?"* Grounded in a brief sectio
 (prep-then-ask). **If the brief has no real fork, say so and proceed.** Keep the loop open; persist
 the forks + Alex's calls into the `## Author Steer` (Sharpen) block and honor them below. Skippable.
 
+**Forks from earlier rooms (YED-567).** When the Step 1.3c room block holds a line that bears on this event,
+offer at least one fork grounded in it: *"[speaker] argued X at [event] — build the post on testing that here,
+or keep the event-forward frame?"* Write each fork's `c:` ids into the Author Steer block, and later into Step
+5.5's `ledger.json` as the claim's source, so they travel in the draft's working notes and audit toggle. If
+Alex picks a **new** angle the room block doesn't cover, you may make **one** follow-up call:
+`.venv/bin/python .claude/scripts/retrieve.py --ask "<≤45 chars, no names>" --json --exclude-document <this
+event's research_brief doc id>`. Check its audit the same way as research does (`rpc_status`, `semantic: FAILED`
+→ say "graph pull degraded"). Never make that call in a pilot paired run (the steer stays frozen across arms) or
+with `--no-graph`.
+
 (Touch 1 / Aim ran earlier — the pre-research intake at Step 1.5 or via `/check-new-events` Step
 6a.0. This is the post-brief Sharpen touch.)
 
@@ -78,7 +91,7 @@ the forks + Alex's calls into the `## Author Steer` (Sharpen) block and honor th
 
 **When:** Sunday (or week-open) post covering events for **the coming week only**.
 **Input:** Multiple event research briefs (one per event that week).
-**Sources = the briefs only (Alex, 2026-09-27).** Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
+**Sources = the briefs only (Alex, 2026-09-27).** The room block and any `--ask` call never feed the roundup. Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
 **Length:** Long-form, up to the 3,000 cap. Each event unit gets the room it needs; no target below the cap.
 
 > **The roundup's job is to SET THE TABLE — not to take a side (rule added 2026-05-30, Upcoming Week post review).** This is the single most important thing about this format. The roundup calls out the topics, gives a brief state-of-the-union, and surfaces the genuine tensions in the field — **without taking a position on them.** Per the stance-license rule in `content-style-guide.md`: a viewpoint needs room for context + analysis to be worth anything, and a synopsis has none. **A hot take in a synopsis = zero value** (social-media slop / unearned posturing). Bold POV is deferred to the per-event and post-event posts, where there's space to earn it. Do NOT editorialize, do NOT declare winners, do NOT append a clever interrogation ("the number worth interrogating: X") to a synopsis — see `content-anti-patterns.md` (editorial kicker, taking-sides, self-as-protagonist).
@@ -563,7 +576,7 @@ Applies to every post: the day post, The Upcoming Week and X drafts. Connection 
 3. **Integrate.** Apply, adjust or reject every edit, recording a reason for each rejection. Then run `content_ledger.py check drafts.json finals.json ledger.json` (X: add `--channel x --x-mode <mode>`), which must exit 0 (finals are exactly A, B and C; a failure already in the draft shows as `pre_existing` and is fixed or noted, not charged to an edit).
 4. **Rank.** Run `python3 .claude/scripts/review.py rank finals.json --format day-post --channel linkedin --edit <edit run folder> --label <event-slug>-day-post` (same `--format`, `--channel` and `--x-mode` as step 2; `--edit` is required for the ready gate). It runs the `content_ledger` check first: a failing check calls no seat and exits 4. It gives three blind ballots on the full text (the shared events block included), Borda scoring and a head-to-head tie-break. A three-way tie is "no consensus", shown in order A, B, C. A seat that failed is named and the result is marked as two judges. Exit 4 means fewer than 2 valid ballots: no winner, re-run rank. It writes `flags.json`: every blocking flag from the edit pass and the ballots, each with `disposition: null`.
 5. **Dispose of every flag.** For each flag: `python3 .claude/scripts/review.py flags <rank run> --resolve F<n> --as verified|softened|cut --note "<what was checked or changed>"`. `softened` and `cut` change the text, so they also take `--finals finals.json` (the corrected file); the corrected text must pass `content_ledger.py check` again or the disposition is refused. The ballots judged the old text, so re-run step 4 on the corrected finals with `--carry <rank run>`: a disposition carries over only where its flag's span still exists, and the rest are disposed again on the new run.
-6. **Ready gate, then order for Notion.** `python3 .claude/scripts/review.py ready <rank run> --finals finals.json` must exit 0 before the Step 6 write. Exit 4 = an undisposed flag (including an ambiguous hedge the ledger check raised), an incomplete ranking, no `--edit` run or one whose drafts don't match the check, finals that fail the check now (the cap, or the X checks), or finals other than the text the ballots judged. Then write the variants in rank order, using `rank.md`'s vote lines, with each flag's disposition in the audit toggle. The source check (`output-evaluator`) still runs on the finals before the write, after `python3 .claude/scripts/output_checks.py pronouns --draft <each final.md> --people <brief.md>` (YED-292): exit 0 required, exit 4 = fix the pronoun, exit 5 = an older brief with no Pronouns field, reported as not checked, never as a pass.
+6. **Ready gate, then order for Notion.** `python3 .claude/scripts/review.py ready <rank run> --finals finals.json` must exit 0 before the Step 6 write. Exit 4 = an undisposed flag (including an ambiguous hedge the ledger check raised), an incomplete ranking, no `--edit` run or one whose drafts don't match the check, finals that fail the check now (the cap, or the X checks), or finals other than the text the ballots judged. Then write the variants in rank order, using `rank.md`'s vote lines, with each flag's disposition in the audit toggle. The source check (`output-evaluator`) still runs on the finals before the write. `ready` also enforces the pronoun rule (YED-596): public copy names people and uses they/them; any gendered pronoun or Mr./Ms. outside a quotation blocks the write. Run `python3 .claude/scripts/output_checks.py pronouns --draft <final.md>` to see the sentences.
 
 ## Step 6: Write to Notion
 
@@ -602,6 +615,29 @@ text into `notion-create-pages` by hand.
    If the writer itself is unavailable, stop: do not write inline. Keep the payload, tell Alex which drafts are unwritten, and re-dispatch when the writer is back (CLAUDE.md invariant 5). Report it in Step 7.
 
 > **Visual carousel persistence rule (revised 2026-05-12):** Every LinkedIn post Content Draft (`linkedin_post_pre`, `linkedin_post_post`, `linkedin_post_synthesis`) MUST include the Step 3b carousel brief in the same page body, appended below the post copy under a `## Visual Brief — N-slide carousel` H2. The brief is one 3-5 slide carousel, not three single-image briefs — see `.claude/skills/content-patterns/visual-briefs.md` for the canonical shape. The carousel brief lives with the post it supports so Alex has both the copy and the per-slide prompts in one place. Step 3b.5 renders the carousel with Claude design (Gemini for pictorial imagery). The brief remains in the page body for human reference and for later iteration. If Step 3b was skipped for a given post, that's a Step 3b execution gap, not a Step 6 schema gap — go back and run it.
+
+**Room-claim usage (YED-567, YED-577), after `notion_readback.py` prints `PASS`, unless `--no-graph`.** A
+`--no-graph` run registers and logs nothing.
+1. **Register each shipped page as a graph document.** Run this once per day-post page (one per day post, not per
+   variant: the variants live on that page), plus once per carousel or connection-note page that has its own Notion
+   page:
+   `.venv/bin/python .claude/scripts/substrate.py register-content-doc --source-type linkedin_post|carousel|connection_note --title "<page title>" --notion-page-id <page id> --event-id <Going event's Notion page id> --doc-date <post date> --produced-by pre-event-content`.
+   It prints the document id. A re-run returns the same id.
+2. **Log only what the post cited.** The cited ids are the `c:` tokens in `ledger.json`'s sources, because the
+   ledger lists every claim in the shipped variants. Author Steer ids that never reached the ledger were offered,
+   not cited, so don't log them.
+   `.venv/bin/python .claude/scripts/substrate.py log-cited --document <post doc id> --ids-file ledger.json --consumer content`.
+   Log a carousel's own cited ids against the carousel's document, the same way.
+   - Exit 2 means a prefix was missing, ambiguous or malformed, and nothing was written. Fix the ledger entry, or
+     pass the full uuid with `--ids`.
+   - `email_signal` claims are skipped and named in the line.
+   - Never use `retrieve.py --log-usage content` here: it logs every claim a call printed, not what the post cited.
+   - Never log against the research brief's document: its (claim, document) pairs are already the brief's.
+3. **Report** `rooms usage: logged N cited claims → doc <id>` in Step 7, with one line per document.
+
+**Published (manual, later):** when Alex reports the post went live, run
+`substrate.py log-cited --document <post doc id> --ids-file ledger.json --consumer published`. It upgrades those
+pairs from `content` to `published` in place. Don't automate this step.
 
 ### Content pages to create:
 
@@ -701,6 +737,7 @@ Page body: the compiled question list from Step 5
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled
+- Rooms (YED-567): [n room lines read · forks grounded in them · follow-up --ask yes/no · cited c: ids] or `skipped (--no-graph)`; `rooms usage: logged N cited claims → doc <id>` per registered page (or `skipped (--no-graph)`)
 
 ### Written to Notion
 - Content Drafts: [count] pages created
@@ -715,6 +752,7 @@ All drafts set to "needs_review" — Alex reviews and moves to "approved" when r
 ## Error Handling
 
 - **Research brief not found:** Ask Alex to run event-research skill first or paste the brief directly.
+- **Follow-up `--ask` degraded or failed (Step 1.9):** say "graph pull degraded" at the fork, carry on from the brief and the room block, and don't retry in a loop.
 - **No people in the brief:** Skip connection-note generation (Step 4). Only produce posts.
 - **Notion write fails** (a `failed` row in the writer's table): Report exactly what failed. Fix that operation and re-dispatch (the manifest makes it safe), or present the content in conversation for manual copy.
 - **Anti-pattern detected in own output:** Flag it, explain why, and regenerate that section.

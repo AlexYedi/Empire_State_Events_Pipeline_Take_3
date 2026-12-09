@@ -6,23 +6,26 @@
 # Skill fixture tests (.claude/skills/*/fixtures/test_*.py — offline convention checks that live
 # beside the fixtures they check, e.g. the dossier field-presence test) run in a second step.
 name: selftests
+# Push to main only (YED-561 D2): on PRs, factory-tests runs the same selftests and fixture tests and more
+# (tests_command in .github/factory-tiers.json, with a floor on how many checks ran), so a PR trigger here
+# only duplicated it. This run stays as the post-merge signal that main itself is green.
 on:
-  pull_request:
-    paths:
-      - '.claude/scripts/**'
-      - '.claude/skills/*/fixtures/**'
-      - '.github/workflows/selftests.yml'
   push:
     branches: [main]
     paths:
       - '.claude/scripts/**'
       - '.claude/skills/*/fixtures/**'
       - '.github/workflows/selftests.yml'
+permissions:
+  contents: read
+
 jobs:
   selftest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - name: Run every offline --selftest
         run: |
           cd .claude/scripts

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "tests_command": "cd .claude/scripts\nfailed=0\nfor f in *.py; do\n  [ \"$f\" = inbox_boundary.py ] && continue\n  grep -q -- --selftest \"$f\" || continue\n  python3 \"$f\" --selftest >/dev/null 2>&1 && echo \"pass $f\" || { echo \"FAIL $f\"; failed=1; }\ndone\nfor f in test_*.py; do\n  [ -e \"$f\" ] || continue\n  python3 \"$f\" >/dev/null 2>&1 && echo \"pass $f\" || { echo \"FAIL $f\"; failed=1; }\ndone\ncd ../..\nfor f in .claude/skills/*/fixtures/test_*.py; do\n  [ -e \"$f\" ] || continue\n  python3 \"$f\" >/dev/null 2>&1 && echo \"pass $f\" || { echo \"FAIL $f\"; failed=1; }\ndone\nexit $failed\n",
+  "tests_command": "# Guard (YED-561): show why a check failed, and fail if fewer checks ran than expected.\n# MIN_CHECKS is the count on main when the guard landed. Lower it only in the PR that removes a check.\nMIN_CHECKS=71\nlog=$(mktemp)\nran=0\nfailed=0\ncheck() {\n  ran=$((ran + 1))\n  if \"$@\" >\"$log\" 2>&1; then echo \"pass $*\"; else echo \"FAIL $*\"; tail -n 20 \"$log\" | sed 's/^/    /'; failed=1; fi\n}\ncd .claude/scripts\nfor f in *.py; do\n  [ \"$f\" = inbox_boundary.py ] && continue\n  grep -q -- --selftest \"$f\" || continue\n  check python3 \"$f\" --selftest\ndone\nfor f in test_*.py; do\n  [ -e \"$f\" ] || continue\n  check python3 \"$f\"\ndone\ncd ../..\nfor f in .claude/skills/*/fixtures/test_*.py; do\n  [ -e \"$f\" ] || continue\n  check python3 \"$f\"\ndone\nrm -f \"$log\"\necho \"$ran checks ran (floor $MIN_CHECKS)\"\nif [ \"$ran\" -lt \"$MIN_CHECKS\" ]; then echo \"FAIL: only $ran checks ran; expected at least $MIN_CHECKS\"; failed=1; fi\nexit $failed\n",
   "code_owners": [
     "AlexYedi"
   ],
@@ -10,7 +10,7 @@
       "docs/adr/*.md",
       "docs/specs/*.md",
       "docs/proposals/*.md",
-      "docs/bakeoff/**",
+      "docs/bakeoff/**/*.md",
       "docs/history.md"
     ],
     "t1": [
@@ -32,13 +32,42 @@
       ".claude/scripts/inbox_boundary.py",
       ".claude/scripts/output_checks.py",
       ".claude/scripts/vault.py",
+      ".claude/references/agent-routing.md",
+      ".claude/references/factory-merge-tiers.md",
+      ".claude/references/platform-constraints.md",
+      ".claude/scripts/substrate.py",
+      ".claude/scripts/market_brief.py",
+      ".claude/scripts/inbox_refresh.py",
+      ".claude/scripts/email_channel.py",
+      ".claude/scripts/sweep_*.py",
       "supabase/**",
-      "**/*.sql"
+      "**/*.sql",
+      ".claude/scripts/test_*.py",
+      ".claude/scripts/fixtures/**",
+      ".claude/skills/*/fixtures/**",
+      ".claude/references/judge.md",
+      ".claude/references/claim-judge-v2-prompt.md",
+      ".claude/references/cross-provider-judge.md",
+      ".claude/commands/judge-build.md",
+      ".claude/evals/**",
+      ".claude/references/style/registry.yaml",
+      ".claude/references/style/rank-rubric.md",
+      ".claude/agents/**/output-evaluator.md",
+      ".github/factory-tiers.json",
+      ".claude/scripts/spine_boundary.py",
+      ".claude/references/spine-boundary-allowlist.json",
+      ".claude/scripts/ats_pulse.py",
+      ".claude/scripts/company_signals.py",
+      ".claude/scripts/dockb_common.py",
+      ".claude/scripts/recompute_relevance.py",
+      ".claude/scripts/slice.py"
     ]
   },
   "t2_new_file_globs": [
     ".claude/scripts/**",
-    ".claude/skills/**"
+    ".claude/skills/**",
+    ".claude/references/**",
+    ".claude/commands/**"
   ],
   "t2_if_diff_contains": [
     "service_role",

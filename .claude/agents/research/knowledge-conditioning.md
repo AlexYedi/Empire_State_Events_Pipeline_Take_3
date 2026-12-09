@@ -36,6 +36,7 @@ The parent has already run Steps 1, 1.5, and 1.7a. It hands you:
    - **Topics `Current Events`** — the accumulating dated `[Trend Radar {date}] …` newsletter/trend notes + Last Updated date.
    - **Gmail correspondence** — relationship-state summaries the parent pulled for named people/companies.
    - **Supabase graph rows** — prior `market`-kind signal events on these companies/people/topics (may be empty in early runs — that's expected, not an error).
+4. **`FROM EARLIER ROOMS` block** (YED-567; absent on a `--no-graph` run) — the graph's question search: first-hand claims from *other* events on this event's topics, one line each: `[status] speaker (company) — event, date: claim — "quote" c:<8> ⚠ flags`. Carry every line you keep **verbatim with its flags** (`do-not-publish`, `private: …`, `identity unverified`, `graph pull degraded`); never strip a flag or a quote. A line marked **`identity unverified`** shares a name with a person or company this event names but may be someone else. Never attach it to that person or company, never aim it at them, and list it under Audit until the parent confirms the source.
 
 You receive these as **text**. You do no I/O.
 
@@ -58,6 +59,13 @@ research — it aims it.
   - Covered LangChain's "Agent Improvement Loop" (reliability) — [Event: LangChain NY, 2026-04-xx]
   - Prior AI Demo Night: sponsor stack was X; note what changed since — [Event: AI Demo Night, 2026-05-xx]
 - Explicit "watch the narrowing/arc" note the synthesizer can turn into a documentarian through-line.
+
+### From earlier rooms  (YED-567 — the Cross-Event Threads source; omit on a --no-graph run)
+- [The kept room lines, verbatim with their c: ids and flags, grouped by the thread they bear on.]
+  Each is the speaker's claim in their room (first-hand rule below), e.g.
+  - Thread: GTM tooling is collapsing into the agent tool layer
+    - [approved] Tom Andrews (Airspeed) — Revolt! Day 1, 2026-10-14: … c:9cd00ae0
+- Drop lines unrelated to this event's agenda and list them under Audit → Dropped. A degraded pull's note stays visible here.
 
 ## Company Cards  (for company-researcher + competitive-signal-scanner)
 ### [Company Name]  — prior path: [NEW has none | REFRESH-* has a card]
@@ -94,7 +102,10 @@ research — it aims it.
 - **Conditioning confidence:** [High / Medium / Low] — one line why.
 - **Dropped as not-relevant:** [entities/records pulled but excluded, + why — so the filter is auditable].
 - **Coverage gaps:** [entities with NO prior record — these are pure-NEW, web-search from scratch].
+- **Identity holds:** [every `identity unverified` room line, by c: id — none if none].
 ```
+
+**First-touch event with a room block:** the cards may all be empty. The pack is then the `From earlier rooms` lines, Aimed Questions and Audit. That is a full pack, not a thin one.
 
 ## The trust flags (apply to every carried fact)
 
@@ -113,7 +124,7 @@ Distilling is half the job. The other half is **aiming**: turn the strongest car
 **Why:** the YED-172 A/B (2026-09-24) found that a pack with good material can still lose on *packaging*. The pack a blind rater preferred at Apollo turned prior knowledge into *"specific, speaker-named, chase-able questions"*. The other pack had better topic cards, but its best question had no named target. This step makes aiming part of the spec instead of something that happens by luck, whichever retrieval source fed the pack.
 
 **Sources you may aim from (anchors):**
-- Any claim/fact you carried onto a Company, People, or Topic card or into Graph Signals.
+- Any claim/fact you carried onto a Company, People, or Topic card, into Graph Signals, or into the Continuity Ledger's `From earlier rooms` lines (cite the `c:` id; never an `identity unverified` line). These are the questions grounded in what earlier rooms said: "At [event], [speaker] argued X. Does that hold for you?"
 - A `Top Questions` item already on a Topic record in the pull. That's already a question, so aim it rather than rewording it. It is anchored to that topic record.
 - Nothing else. **Never** use general knowledge, the invite's marketing copy on its own, or your own speculation. If there's no carried claim behind it, there's no question.
 

@@ -136,18 +136,24 @@ case "$JOB" in
     # One sync at a time: /freshen and the hourly launchd run can overlap. Wait up to 90 s; a lock older than
     # 15 min is stale (a killed run) and is cleared.
     LOCK="$PRIVATE/.sync.lock"; mkdir -p "$PRIVATE"
-    for _ in {1..30}; do mkdir "$LOCK" 2>/dev/null && break
+    GOT=0   # YED-563 read-out: only the run that created the lock may delete it, and no lock means no sync
+    for _ in {1..30}; do mkdir "$LOCK" 2>/dev/null && { GOT=1; break; }
       [[ -n "$(find "$LOCK" -maxdepth 0 -mmin +15 2>/dev/null)" ]] && rmdir "$LOCK" 2>/dev/null; sleep 3; done
-    [[ -d "$LOCK" ]] && trap 'rmdir "$LOCK" 2>/dev/null' EXIT
-    sync_inputs
-    RC=$?
-    if [[ $RC -ne 255 ]]; then
+    if (( GOT )); then
+      trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+      sync_inputs
+      RC=$?
+    else
+      echo "sync: another sync still holds $LOCK after 90 s; skipping this run (exit 0, no alert)"
+      RC=0
+    fi
+    if (( GOT )) && [[ $RC -ne 255 ]]; then   # no lock: skip the private and memory syncs too
       sync_private; PRC=$?; [[ $PRC -eq 255 ]] && PRC=0; [[ $RC -eq 0 && $PRC -ne 0 ]] && RC=$PRC
       sync_memory;  MRC=$?; [[ $MRC -eq 255 ]] && MRC=0; [[ $RC -eq 0 && $MRC -ne 0 ]] && RC=10
     fi
-    [[ $RC -eq 0 ]] && echo "sync OK: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
+    (( GOT )) && { [[ $RC -eq 0 ]] && echo "sync OK: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
                     || { [[ $RC -eq 255 ]] && echo "sync SKIP: laptop unreachable (asleep / off Tailscale); next hour retries" \
-                                           || echo "sync FAIL rc=$RC: a real error, read this log"; }
+                                           || echo "sync FAIL rc=$RC: a real error, read this log"; }; }
     ;;
   reconcile)
     # Read-only (reconcile.py writes nothing to any database). Only output: the gitignored queue file + this log.
@@ -192,9 +198,10 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     RC=$?
     ;;
   email)
-    # YED-571 / ADR-18: email channel, slice one (hiring + information). launchd wakes it at 06:30, every 30 min, and
-    # 17:30; email_channel.py decides the mode (catch-up, close-out or a code-only poll). Gmail is read with the
-    # read-only token in $ESEP_PRIVATE (gmail_auth.py), never through a connector. The reader run holds no tools.
+    # YED-571 / ADR-18, delivery v2 YED-584 / ADR-19: email channel (hiring + information). launchd wakes it every 30
+    # min 06:30-19:30; email_channel.py decides the mode (06:30 / 12:00 / 17:00 digest batches, else a code-only poll).
+    # Gmail is read with the read-only token in $ESEP_PRIVATE (gmail_auth.py), never through a connector; the Slack
+    # bot token and slack.json live there too. The reader run holds no tools. Hiring -> HubSpot tasks, news -> Slack DM.
     # Watch cards (event topics for calendar weighting) come from the laptop mirror, like the inbox job.
     sync_inputs >/dev/null 2>&1 && echo "pre-email sync OK" || echo "WARN: pre-email sync failed; using last mirror"
     INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" ESEP_PRIVATE="$PRIVATE" PY="$PY" zsh ops/mini-runner/email-channel.sh auto
@@ -204,6 +211,13 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     # YED-571: alerts when no email run has landed for 2 hours inside 07:00-19:30 ET. Runs from its own plist, so a
     # dead email job can't silence its own alarm. No model, no Gmail call; reads the cursor file only.
     "$PY" .claude/scripts/email_channel.py heartbeat
+    RC=$?
+    ;;
+  gate-watch)
+    # YED-561: Slack DM when a factory-gate run never starts (startup_failure) or an open PR has no factory-verdict
+    # 20 min after its last push. Public GitHub reads only, no model, no repo writes. Each finding alerts once
+    # (state file below). Exit 12 = GitHub unreadable, which alerts through alert.py like any failed job.
+    "$PY" ops/mini-runner/gate_watch.py check --state "$HOME/Library/Logs/esep-runner/.gate-watch.json"
     RC=$?
     ;;
   export)
@@ -277,7 +291,7 @@ PYEOF
     RC=$?
     ;;
   *)
-    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, export, brief, parity)"; RC=64 ;;
+    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, export, brief, parity)"; RC=64 ;;
 esac
 echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
 # Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus a notification and ALERTS.txt; once per job per day),

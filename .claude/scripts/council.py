@@ -6,7 +6,7 @@ Nothing passes through the orchestrating session. Every turn is written word for
 manifest.json, so Alex reads every voice directly (`tail -f` the transcript while it runs).
 
   python3 .claude/scripts/council.py start BRIEF.md [--rounds 2] [--seats gemini,claude,codex]
-                                     [--attach PATH ...] [--repo-context]
+                                     [--attach PATH ...] [--repo-context] [--repo PATH]
                                      [--claude-model fable] [--gemini-model gemini-4-neon-high] [--codex-model M]
   python3 .claude/scripts/council.py say RUN_DIR "Alex's message"   (every seat answers Alex)
   python3 .claude/scripts/council.py round RUN_DIR                   (one more exchange: each answers the others' last turns)
@@ -27,13 +27,15 @@ More context without the disk (YED-534, seat_context.py): `--attach` inlines tra
 adds the file manifest at the pinned origin/main SHA, and any seat may end a reply with `REQUEST: <path>` lines; the
 broker serves those files from git objects at the pinned SHA in that seat's next prompt. Every fetch is logged
 (path, status, sha256) in the transcript, with the real denial reason only in manifest.json; `verify` re-hashes
-each fetch block and re-derives each served file from git.
+each fetch block and re-derives each served file from git. `--repo PATH` (YED-588) points the broker at another
+local checkout: REQUEST, --attach and --repo-context then read that repo's origin/main, the run records it, `verify`
+re-derives from it, and each fetch line in the transcript names it. Another repo must have a public GitHub origin.
 Claude leads; Gemini and Codex advise. All three run on subscriptions (Claude $100, Google AI Pro and ChatGPT about
 $20 each); nothing here bills per token, but the smaller plans run out sooner. `run_claude` is also the Claude seat
 for `review.py rank` (a fresh `claude -p` context, no tools, no MCP servers, an empty folder outside the repo).
 """
 from __future__ import annotations
-import argparse, datetime as dt, hashlib, json, os, subprocess, sys, tempfile
+import argparse, datetime as dt, hashlib, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -161,7 +163,7 @@ class Council:
                        block.encode("utf-8")).hexdigest(), "requests": recs})
         self.state.setdefault("pending", {})[seat] = block
         self.save()
-        self.log("\n" + sc.public_log(self.name(seat), recs))
+        self.log("\n" + sc.public_log(self.name(seat), recs, self.state.get("repo_label")))
         return any(r["status"] == "served" for r in recs)
 
     def _gemini(self, prompt: str):
@@ -213,14 +215,47 @@ class Council:
         self.exchange(f"round {k}", prompts)
 
 
+def _git_out(repo: str, *args: str) -> str:
+    p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def repo_label(repo: str) -> str:
+    """owner/name from the origin URL, else the folder name. Printed in the transcript's fetch lines."""
+    url = _git_out(repo, "remote", "get-url", "origin")
+    m = url and re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else os.path.basename(repo.rstrip("/"))
+
+
+def resolve_repo(path: str | None) -> str:
+    """The repo the file broker reads (YED-588). Default: this repo. Another repo must be a local git checkout whose
+    GitHub origin is public: the privacy gate still applies to every served file, and this keeps private repos out."""
+    if not path:
+        return so.ROOT
+    top = _git_out(os.path.abspath(os.path.expanduser(path)), "rev-parse", "--show-toplevel")
+    if not top:
+        raise so.Refused(f"--repo {path}: not a git checkout")
+    if os.path.realpath(top) == os.path.realpath(so.ROOT):
+        return so.ROOT
+    label = repo_label(top)
+    if "/" not in label:
+        raise so.Refused(f"--repo {path}: no GitHub origin to check visibility against")
+    p = subprocess.run(["gh", "repo", "view", label, "--json", "visibility", "-q", ".visibility"],
+                       capture_output=True, text=True)
+    vis = p.stdout.strip() if p.returncode == 0 else "unknown"
+    if vis != "PUBLIC":
+        raise so.Refused(f"--repo {path}: {label} is not a public repo ({vis})")
+    return top
+
+
 def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), repo_context=False,
-          attach_working=False) -> str:
+          attach_working=False, repo: str = so.ROOT) -> str:
     text = open(brief, encoding="utf-8").read()
     so.gate(text)
     body = text.split("\n", 1)[1]
-    pin = sc.pin_main()                            # fetch, then pin origin/main for the whole run
-    extra, att = sc.attachments(list(attach), pin=pin, working=attach_working)
-    ctx, ctx_recs = sc.repo_context(pin, diff=False) if repo_context else ("", {})
+    pin = sc.pin_main(repo)                        # fetch, then pin origin/main for the whole run
+    extra, att = sc.attachments(list(attach), pin=pin, repo=repo, working=attach_working)
+    ctx, ctx_recs = sc.repo_context(pin, diff=False, repo=repo) if repo_context else ("", {})
     body = "\n\n".join(x for x in (body, extra, ctx) if x)
     so.gate("visibility: public\n" + body)        # the assembled brief: two clean pieces can still match together
     run = os.path.join(so.ALT_DIR, "council-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
@@ -228,10 +263,11 @@ def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), re
     open(os.path.join(run, "brief.md"), "w", encoding="utf-8").write(text)
     c = Council(run)
     c.state = {"brief": "brief.md", "seats": seats, "turns": [], "pin": pin, "attachments": att,
-               "repo_context": ctx_recs, **{f"{k}_model": v for k, v in models.items()}}
+               "repo_context": ctx_recs, "repo": repo, "repo_label": repo_label(repo),
+               **{f"{k}_model": v for k, v in models.items()}}
     c.save()
-    c.log(f"# Council transcript\n\nBrief: `brief.md` · seats: {', '.join(c.name(s) for s in seats)} · started "
-          f"{now()}\n\nEvery turn below is verbatim model output. Hashes: manifest.json.\n\n## Brief\n\n{body}\n\n---\n")
+    c.log(f"# Council transcript\n\nBrief: `brief.md` · seats: {', '.join(c.name(s) for s in seats)} · repo: "
+          f"`{c.state['repo_label']}` @ {pin[:12]} · started {now()}\n\nEvery turn below is verbatim model output. Hashes: manifest.json.\n\n## Brief\n\n{body}\n\n---\n")
     print(run, flush=True)
     c.exchange("round 0 (blind)", {s: (body if s == "claude" else frame(s, seats) + "\n\n" + body) for s in seats})
     for _ in range(rounds):
@@ -297,7 +333,7 @@ def verify(run: str, quiet: bool = False, gate_fn=None) -> bool:
     tx = open(os.path.join(run, "transcript.md"), encoding="utf-8").read() if os.path.exists(
         os.path.join(run, "transcript.md")) else ""
     logged = [l for l in tx.splitlines() if l.startswith("> REQUEST from ")]
-    expect = [l for f in fx for l in sc.public_log(c.name(f["seat"]), f["requests"]).splitlines()]
+    expect = [l for f in fx for l in sc.public_log(c.name(f["seat"]), f["requests"], st.get("repo_label")).splitlines()]
     mark(logged == expect, "transcript REQUEST lines = fetch records")
     for o in ob:
         text = open(os.path.join(run, "outbound", o["file"]), encoding="utf-8").read()
@@ -324,6 +360,8 @@ def main(argv):
     s.add_argument("--codex-model", default=None)
     s.add_argument("--attach", action="append", default=[], help="a git-tracked repo file to inline (repeatable)")
     s.add_argument("--repo-context", action="store_true", help="add the origin/main file manifest to the brief")
+    s.add_argument("--repo", default=None, help="serve REQUEST, --attach and --repo-context from this local "
+                   "checkout's origin/main instead of this repo's (public GitHub repos only; YED-588)")
     s.add_argument("--attach-working", action="store_true",
                    help="allow an --attach file whose working copy differs from origin/main, if its own first line "
                         "is `visibility: public`")
@@ -339,7 +377,7 @@ def main(argv):
                 raise SystemExit(f"--seats needs 2+ of {SEATS}; got {seats}")
             models = {"claude": a.claude_model, "gemini": a.gemini_model, "codex": a.codex_model}
             run = start(a.brief, a.rounds, seats, {k: v for k, v in models.items() if k in seats}, a.attach,
-                        a.repo_context, a.attach_working)
+                        a.repo_context, a.attach_working, resolve_repo(a.repo))
             print(os.path.join(run, "transcript.md"))
         elif a.cmd == "say":
             say(a.run, a.message)

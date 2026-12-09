@@ -1,0 +1,583 @@
+{
+ ".claude/evals/calibration_stats.py": {
+  "C901": 1,
+  "E401": 1,
+  "E731": 1
+ },
+ ".claude/evals/controls.py": {
+  "E401": 1,
+  "E702": 3
+ },
+ ".claude/evals/fixtures/fixture_repo.py": {
+  "E401": 1,
+  "E741": 1
+ },
+ ".claude/evals/judge.py": {
+  "E401": 1,
+  "E702": 10,
+  "E741": 1
+ },
+ ".claude/evals/judge_lib.py": {
+  "E401": 2,
+  "E702": 4,
+  "E741": 8
+ },
+ ".claude/evals/test_bundle_multifile.py": {
+  "E401": 1,
+  "E702": 6,
+  "E731": 1,
+  "E741": 1,
+  "F401": 1
+ },
+ ".claude/evals/test_event_claim.py": {
+  "E401": 1,
+  "E702": 6
+ },
+ ".claude/evals/test_judge_e2e.py": {
+  "E401": 1,
+  "E702": 2,
+  "E731": 2,
+  "E741": 2
+ },
+ ".claude/evals/test_judge_lib.py": {
+  "E401": 2,
+  "E402": 1,
+  "E702": 3,
+  "E731": 1,
+  "F401": 3
+ },
+ ".claude/evals/test_notion_payload.py": {
+  "E401": 1,
+  "E702": 6
+ },
+ ".claude/evals/test_null_baseline.py": {
+  "E401": 1,
+  "E702": 3,
+  "F401": 1
+ },
+ ".claude/hooks/check-tombstones.py": {
+  "E401": 1,
+  "E702": 2
+ },
+ ".claude/hooks/event-claim.py": {
+  "E401": 1,
+  "E702": 2,
+  "F401": 1
+ },
+ ".claude/hooks/seat-log.py": {
+  "E401": 1,
+  "E702": 6
+ },
+ ".claude/scripts/align_slides.py": {
+  "E401": 1
+ },
+ ".claude/scripts/assign_clusters.py": {
+  "E401": 1,
+  "E702": 13,
+  "E741": 1
+ },
+ ".claude/scripts/ats_pull.py": {
+  "C901": 1,
+  "E702": 8
+ },
+ ".claude/scripts/ats_pulse.py": {
+  "C901": 3,
+  "E702": 12,
+  "F401": 1
+ },
+ ".claude/scripts/build_journal.py": {
+  "C901": 1,
+  "E401": 1
+ },
+ ".claude/scripts/check_aimed_questions.py": {
+  "C901": 1,
+  "E741": 2
+ },
+ ".claude/scripts/check_pii_corpus.py": {
+  "E401": 1
+ },
+ ".claude/scripts/claim_extract_v2.py": {
+  "C901": 1,
+  "E401": 1,
+  "E702": 20
+ },
+ ".claude/scripts/close_check.py": {
+  "C901": 1,
+  "E401": 1,
+  "E741": 1
+ },
+ ".claude/scripts/comp_gate.py": {
+  "E702": 6
+ },
+ ".claude/scripts/company_signals.py": {
+  "C901": 1,
+  "E702": 6
+ },
+ ".claude/scripts/content_ledger.py": {
+  "C901": 1,
+  "E401": 2,
+  "E702": 7,
+  "E741": 1
+ },
+ ".claude/scripts/council.py": {
+  "E401": 1,
+  "E702": 11,
+  "E741": 2
+ },
+ ".claude/scripts/dispatch_record.py": {
+  "C901": 1
+ },
+ ".claude/scripts/dockb_common.py": {
+  "E401": 1,
+  "E701": 5,
+  "E702": 3,
+  "E741": 3,
+  "F401": 3
+ },
+ ".claude/scripts/email_channel.py": {
+  "C901": 2,
+  "E401": 1,
+  "E731": 1,
+  "E741": 3
+ },
+ ".claude/scripts/inbox_boundary.py": {
+  "E401": 1,
+  "E702": 26,
+  "E731": 1,
+  "E741": 4
+ },
+ ".claude/scripts/ingest_recording.py": {
+  "C901": 1,
+  "E401": 1,
+  "E701": 5,
+  "E702": 2,
+  "E741": 1,
+  "F541": 1
+ },
+ ".claude/scripts/journal_pack.py": {
+  "E401": 1
+ },
+ ".claude/scripts/journal_record.py": {
+  "E401": 1
+ },
+ ".claude/scripts/lane0_create_companies.py": {
+  "E401": 1,
+  "E702": 2,
+  "F401": 1
+ },
+ ".claude/scripts/lane0_link_topics.py": {
+  "E401": 1,
+  "E702": 4
+ },
+ ".claude/scripts/lane0_person_links.py": {
+  "E401": 1,
+  "E402": 1,
+  "E702": 5
+ },
+ ".claude/scripts/lane0_pilot_write.py": {
+  "E401": 1,
+  "E702": 3,
+  "E731": 1
+ },
+ ".claude/scripts/lane0_relink_new.py": {
+  "E401": 1,
+  "E702": 2,
+  "E741": 1
+ },
+ ".claude/scripts/lane0_retag_plan.py": {
+  "E401": 1,
+  "E701": 2,
+  "E702": 3
+ },
+ ".claude/scripts/lint_agent_tools.py": {
+  "E401": 1,
+  "E731": 1
+ },
+ ".claude/scripts/market_brief.py": {
+  "C901": 2
+ },
+ ".claude/scripts/notion_export.py": {
+  "C901": 2,
+  "E401": 2,
+  "E731": 2
+ },
+ ".claude/scripts/notion_payload.py": {
+  "C901": 1
+ },
+ ".claude/scripts/notion_readback.py": {
+  "C901": 1,
+  "E401": 1
+ },
+ ".claude/scripts/phrase_gate.py": {
+  "E702": 1
+ },
+ ".claude/scripts/pii_guard_watch.py": {
+  "C901": 1
+ },
+ ".claude/scripts/pii_normalize.py": {
+  "E401": 1
+ },
+ ".claude/scripts/prose_extract.py": {
+  "C901": 1,
+  "E401": 1,
+  "E702": 26
+ },
+ ".claude/scripts/recompute_relevance.py": {
+  "C901": 1,
+  "E401": 1,
+  "E741": 2,
+  "F401": 3
+ },
+ ".claude/scripts/reconcile.py": {
+  "C901": 3,
+  "E401": 1
+ },
+ ".claude/scripts/render_resume.py": {
+  "C901": 4,
+  "E731": 2,
+  "E741": 1
+ },
+ ".claude/scripts/retrieve.py": {
+  "C901": 1,
+  "E401": 3,
+  "E702": 4,
+  "E731": 5,
+  "E741": 1,
+  "F541": 1
+ },
+ ".claude/scripts/review.py": {
+  "C901": 5,
+  "E401": 2,
+  "E702": 69,
+  "E741": 4
+ },
+ ".claude/scripts/route_brief.py": {
+  "C901": 1,
+  "E401": 1,
+  "E702": 6
+ },
+ ".claude/scripts/run_state.py": {
+  "E401": 1,
+  "E702": 2
+ },
+ ".claude/scripts/seat_context.py": {
+  "C901": 1,
+  "E401": 1,
+  "E702": 12,
+  "E741": 1
+ },
+ ".claude/scripts/seat_prep.py": {
+  "E401": 1,
+  "E702": 8,
+  "E741": 1
+ },
+ ".claude/scripts/second_opinion.py": {
+  "E401": 1,
+  "E702": 10,
+  "E741": 1
+ },
+ ".claude/scripts/slack_connect.py": {
+  "F401": 1
+ },
+ ".claude/scripts/slice.py": {
+  "C901": 3,
+  "E702": 1,
+  "E741": 3,
+  "F541": 3
+ },
+ ".claude/scripts/spine_boundary.py": {
+  "E401": 1,
+  "E731": 1
+ },
+ ".claude/scripts/spine_client.py": {
+  "C901": 3,
+  "E401": 2
+ },
+ ".claude/scripts/spine_write.py": {
+  "E401": 1
+ },
+ ".claude/scripts/style_compile.py": {
+  "C901": 1,
+  "E401": 1,
+  "E702": 1,
+  "E741": 1,
+  "F401": 1
+ },
+ ".claude/scripts/substrate.py": {
+  "C901": 6,
+  "E401": 6,
+  "E731": 1,
+  "E741": 9,
+  "F841": 3
+ },
+ ".claude/scripts/sweep_manifest.py": {
+  "C901": 1
+ },
+ ".claude/scripts/sweep_seed.py": {
+  "E731": 1
+ },
+ ".claude/scripts/test_adr16_public_tiers.py": {
+  "E741": 4
+ },
+ ".claude/scripts/test_close_check.py": {
+  "F401": 1
+ },
+ ".claude/scripts/test_dispatch_record.py": {
+  "E401": 1,
+  "E702": 4
+ },
+ ".claude/scripts/test_factory_tiers.py": {
+  "F401": 1
+ },
+ ".claude/scripts/test_mock_interviewer.py": {
+  "C901": 1
+ },
+ ".claude/scripts/test_route_brief.py": {
+  "E741": 1
+ },
+ ".claude/scripts/test_spine_boundary.py": {
+  "E401": 1
+ },
+ ".claude/scripts/test_tag_outcome_taxonomy.py": {
+  "E702": 3,
+  "E741": 3
+ },
+ ".claude/scripts/vault.py": {
+  "C901": 1,
+  "E401": 1,
+  "E741": 5
+ },
+ "Event Content/04 27 26 The Shortlist NYC April Founder Showcase/carousel-generator/generate_slides.py": {
+  "F841": 2
+ },
+ "Event Content/10 30 26 Frontier Hackathon October/obvious-specs/scorecard.py": {
+  "E401": 1,
+  "E731": 1
+ },
+ "docs/archive/scripts/inbox_signal_write.py": {
+  "E401": 1,
+  "F401": 1
+ },
+ "docs/archive/skills/doc-knowledge-base/ab_harness.py": {
+  "E401": 1
+ },
+ "docs/archive/skills/doc-knowledge-base/ask_library.py": {
+  "E401": 1
+ },
+ "docs/archive/skills/doc-knowledge-base/eval_retrieval.py": {
+  "E401": 1
+ },
+ "docs/archive/skills/doc-knowledge-base/extract_claims.py": {
+  "E401": 1,
+  "E702": 4
+ },
+ "docs/archive/skills/doc-knowledge-base/ingest_doc.py": {
+  "E401": 1
+ },
+ "docs/archive/skills/doc-knowledge-base/rerank.py": {
+  "E401": 1
+ },
+ "docs/archive/skills/doc-knowledge-base/retrieval_metrics.py": {
+  "E401": 1
+ },
+ "docs/archive/skills/doc-knowledge-base/validate_eval_set.py": {
+  "C901": 1,
+  "E401": 1
+ },
+ "docs/archive/skills/marketing-autoresearch/autoresearch.py": {
+  "F541": 4
+ },
+ "docs/bakeoff/2026-11-05-lane2/clay_extract.py": {
+  "E401": 1,
+  "E701": 8,
+  "E702": 1,
+  "E731": 1
+ },
+ "docs/bakeoff/2026-11-05-lane2/extract.py": {
+  "E401": 1,
+  "E701": 7
+ },
+ "docs/bakeoff/2026-11-05-lane2/fetch0.py": {
+  "E401": 1,
+  "E701": 10,
+  "E702": 7
+ },
+ "docs/bakeoff/2026-11-05-lane2/gdelt_retry.py": {
+  "E401": 1,
+  "E402": 1,
+  "E702": 3
+ },
+ "docs/bakeoff/2026-11-05-lane2/prep_clay.py": {
+  "E401": 1,
+  "E701": 1,
+  "E702": 1
+ },
+ "docs/bakeoff/2026-11-05-lane2/prep_label.py": {
+  "E401": 1,
+  "E402": 2,
+  "E701": 3,
+  "E702": 2
+ },
+ "docs/bakeoff/2026-11-05-lane2/rescore_yed354.py": {
+  "E401": 1,
+  "E701": 7,
+  "E702": 5,
+  "E731": 5
+ },
+ "docs/bakeoff/2026-11-05-lane2/score.py": {
+  "E401": 1,
+  "E701": 7,
+  "E702": 3,
+  "E731": 2
+ },
+ "ops/mini-runner/alert.py": {
+  "E401": 1,
+  "E702": 1,
+  "E731": 1
+ },
+ "ops/mini-runner/gate_watch.py": {
+  "E401": 1
+ },
+ "ops/mini-runner/memory_inbox.py": {
+  "E401": 1,
+  "E702": 17,
+  "E741": 2
+ },
+ "ops/mini-runner/memory_sync.py": {
+  "C901": 1,
+  "E401": 1,
+  "E702": 6,
+  "E741": 4
+ },
+ "ops/mini-runner/parity_check.py": {
+  "E401": 1,
+  "E741": 2
+ },
+ "signal-stream/producers/hn_producer.py": {
+  "E401": 1
+ },
+ "signal-stream/scripts/encode_creds.py": {
+  "E401": 1
+ },
+ "signal-stream/sinks/notion_sink.py": {
+  "E401": 1
+ },
+ "supabase/scripts/build_2b_canonical_v2.py": {
+  "C901": 1,
+  "E701": 6,
+  "E702": 12
+ },
+ "supabase/scripts/build_manifests.py": {
+  "E401": 1
+ },
+ "supabase/scripts/carry_forward_canonical.py": {
+  "E401": 1,
+  "E701": 1,
+  "E702": 1,
+  "F841": 1
+ },
+ "supabase/scripts/cold_export.py": {
+  "E401": 1
+ },
+ "supabase/scripts/healthcheck_2b.py": {
+  "C901": 1,
+  "F541": 1
+ },
+ "supabase/scripts/load_twin.py": {
+  "E401": 1,
+  "E702": 1
+ },
+ "supabase/scripts/reference_impl_2b.py": {
+  "C901": 1,
+  "E701": 3
+ },
+ "supabase/scripts/rehearse_0016.py": {
+  "C901": 1,
+  "E741": 1
+ },
+ "supabase/scripts/rehearse_0017.py": {
+  "E401": 1,
+  "E702": 3,
+  "E741": 2
+ },
+ "supabase/scripts/rehearse_0019.py": {
+  "E401": 1,
+  "E702": 1,
+  "E741": 3
+ },
+ "supabase/scripts/rehearse_0020.py": {
+  "C901": 1,
+  "E401": 1,
+  "E741": 1,
+  "F401": 1,
+  "F541": 2
+ },
+ "supabase/scripts/rehearse_0021.py": {
+  "C901": 1,
+  "E741": 2
+ },
+ "supabase/scripts/rehearse_0022.py": {
+  "C901": 1,
+  "E741": 4
+ },
+ "supabase/scripts/rehearse_0023.py": {
+  "C901": 1,
+  "E741": 3
+ },
+ "supabase/scripts/rehearse_0024.py": {
+  "C901": 1,
+  "E741": 3
+ },
+ "supabase/scripts/rehearse_0025.py": {
+  "E741": 2
+ },
+ "supabase/scripts/rehearse_0026.py": {
+  "E741": 1
+ },
+ "supabase/scripts/rehearse_0027.py": {
+  "C901": 1,
+  "E741": 4
+ },
+ "supabase/scripts/rehearse_0028.py": {
+  "C901": 1,
+  "E741": 5
+ },
+ "supabase/scripts/rehearse_0029.py": {
+  "C901": 1,
+  "E741": 7
+ },
+ "supabase/scripts/rehearse_0030.py": {
+  "C901": 1,
+  "E741": 9
+ },
+ "supabase/scripts/rehearse_0031.py": {
+  "C901": 1,
+  "E741": 1
+ },
+ "supabase/scripts/rehearse_0032.py": {
+  "C901": 1,
+  "E741": 2
+ },
+ "supabase/scripts/rehearse_s04_d1.py": {
+  "C901": 1
+ },
+ "supabase/scripts/rehearse_s1a.py": {
+  "C901": 1,
+  "E401": 1,
+  "E741": 1,
+  "F401": 1
+ },
+ "supabase/scripts/test_topic_cluster_assign.py": {
+  "E731": 1
+ },
+ "supabase/scripts/validate_canonical.py": {
+  "E401": 1,
+  "E701": 1,
+  "E702": 3
+ },
+ "supabase/scripts/validate_twin.py": {
+  "E401": 1,
+  "E701": 3,
+  "E702": 2
+ }
+}

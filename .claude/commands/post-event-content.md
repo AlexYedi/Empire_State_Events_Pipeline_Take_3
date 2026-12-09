@@ -326,7 +326,7 @@ After 3.8a, the Notion Event row's People / Companies / Topics relations are the
 Save the Step 3.7 `post_event_brief` body to `.claude/.state/briefs/<event-slug>.md` (gitignored; the same text written to Notion), then:
 ```
 .venv/bin/python .claude/scripts/substrate.py stage-claims --manifest <m.json> --brief <brief.md> \
-    --brief-ref notion:<post_event_brief page id>
+    --brief-ref "notion:<post_event_brief page id>"
 ```
 - Parses **only** The Thesis · Pro-Tips · Best Practices · Pitfalls · Hot Takes · Substantive Insights · Stat Bank. No inference: the brief is already written, so this is parsing plus a local embedding (bge-small, no metered API).
 - Each claim points at this event (`claim.event_id`), carries `provenance_tier = first_hand`, `asserted_at` = the event date, confidence from the brief's HIGH/MED tags (0.8 / 0.6; 0.7 untagged), and a speaker link when the bullet names someone on this event's roster.
@@ -456,7 +456,7 @@ Public copy only (posts, first comment, carousel copy); DMs skip this. The check
 
 1. **Write the inputs to local files** in `$WD` (Step 1): each public draft *with its first comment and sources*, and the Step 3.7 `post_event_brief` (speaker map, quote bank, evidence). A check that can't see the sources reports false "unsourced" fails (validated 2026-10-15).
 2. **Run the deterministic pass** for each draft file:
-   `python3 .claude/scripts/output_checks.py quotes --draft <draft> --transcript <conditioned transcript>` (repeat `--transcript` per recording) and `python3 .claude/scripts/output_checks.py sources --draft <draft>`.
+   `python3 .claude/scripts/output_checks.py quotes --draft <draft> --transcript <conditioned transcript>` (repeat `--transcript` per recording) and `python3 .claude/scripts/output_checks.py sources --draft <draft>`, and `python3 .claude/scripts/output_checks.py pronouns --draft <draft>` (YED-596: names and they/them only; exit 4 lists each sentence with a gendered pronoun outside a quotation; fix them before Step 5).
 3. **Dispatch `output-evaluator` twice in one message** (`model: opus`), mode `quote` and mode `source`, passing the draft, both JSON outputs, the transcript path(s), the brief file, and the event folder's slide photos. It is read-only; it never edits copy.
 4. **Carry the verdict into Step 5:** each draft page starts with a callout `Checks: PASS` or `Checks: FAIL n` plus the fails table (item · code · evidence · direction). Fix nothing silently: Alex decides each fail at review. A `PARAPHRASE-AS-QUOTE` or `MISATTRIBUTED` finding is named in the Step 6 summary.
 

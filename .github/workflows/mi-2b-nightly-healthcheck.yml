@@ -46,8 +46,10 @@ jobs:
     environment: prod   # YED-341: prod secrets live only in the main-restricted prod environment
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
       - name: Install psql (libpq client)
@@ -76,7 +78,7 @@ jobs:
           python3 supabase/scripts/topic_cluster_assign.py --validate --evidence-dir supabase/evidence
       - name: Upload the baseline evidence report
         if: always()   # --validate writes the report before failing the gate (exit 3)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: yed-304-holdout-validation
           path: supabase/evidence/yed-304-holdout-validation-*.md

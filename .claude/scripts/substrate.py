@@ -68,9 +68,25 @@ Verbs (W1 four + the S1b-lite `merge`; record-usage / record-outcome stay out of
   demote-claims   --ids-file ids.txt --reason "…" [--revert] [--dry-run]
                   (YED-455) approved -> candidate by id (readers go verify-first); prior status, prior reviewed_at,
                   reason and stamp kept under metadata.demoted_*; idempotent; --revert restores them exactly.
+  retier-claims   --ids-file ids.txt --tier <tier> --reason "…" [--revert] [--dry-run]
+                  (YED-576) THE way to change claim.provenance_tier: prior tier, reason and stamp kept under
+                  metadata.retiered_*; idempotent; never touches email_signal rows or retiers into email_signal;
+                  --revert restores the prior tier exactly.
+  export-unlinked-firsthand --out F.jsonl
+                  (YED-576) READ-ONLY: non-rejected first_hand claims with no person link and no locator.speaker,
+                  one JSON row each (id, claim_text, claim_type, locator, event title/date, document title).
   approve-claims  --ids-file ids.txt [--include-prose] [--dry-run]
                   (YED-455) approve ONLY the listed ids that are candidate; never do_not_publish, never email_signal,
                   never prose unless --include-prose. No manifest; prints the batch's reviewed_at stamp.
+  register-content-doc --source-type linkedin_post|carousel|connection_note --title T --notion-page-id P
+                  --doc-date YYYY-MM-DD --produced-by pre-event-content [--event-id UUID|NOTION_ID] [--external-ref R]
+                  [--dry-run]   (YED-577) one documents row per shipped Content Drafts page, idempotent on
+                  (notion_page_id, source_type); prints the document id. visibility private, no body stored.
+  log-cited       --document UUID --ids c:<8>… | --ids-file F [--consumer content|published] [--dry-run]
+                  (YED-577) claim_usage for ONLY the claims a post cited. Prefixes resolve to full ids; a missing,
+                  ambiguous or malformed one refuses the run (exit 2, nothing written). email_signal rows are
+                  skipped and reported. --ids-file takes every c: token in any file (ledger.json, notes). Idempotent;
+                  `published` upgrades an existing 'content' pair (claim_usage is unique on claim + document).
   reconcile       --report | --queue [PATH] [--root DIR] [--baseline PRIOR.json]
                   (YED-384, plan B1) READ-ONLY completeness ledger: joins Event Content/ folders, event-transcripts/,
                   .claude/.state/{research,briefs,post-event}/ and prod (GETs only) by date + title; one row per event
@@ -180,6 +196,26 @@ def pid_variants(pid: str | None) -> list[str]:
     if len(h) != 32:
         return [pid]
     return [h, f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"]
+
+
+def ref_problem(ref: str | None) -> str | None:
+    """YED-551: why an external_ref can't key a document, or None if it can. A bare scheme ('notion:', what zsh
+    leaves when `$SLUG:research_brief` fires the :r modifier) matched the last document with the same bare ref and
+    versioned over it, five briefs in a chain. Every ref needs a value after the scheme; a Notion ref needs a real
+    32-hex page id, dashed or not."""
+    if not ref or not re.fullmatch(r"[a-z][a-z0-9_]*:\S+", ref):
+        return f"external_ref {ref!r} has no value after the scheme (expected e.g. notion:<page id>)"
+    if ref.startswith("notion:") and len(pid_variants(ref[7:])) != 2:
+        return f"external_ref {ref!r} is not a Notion page id (need 32 hex characters, dashed or not)"
+    return None
+
+
+def brief_ref_arg(value: str) -> str:
+    """argparse type for --brief-ref: refuse a bad ref before anything is written (exit 2)."""
+    bad = ref_problem(value)
+    if bad:
+        raise argparse.ArgumentTypeError(bad)
+    return value
 
 
 def norm_text(s: str) -> str:
@@ -1330,6 +1366,9 @@ class Graph:
         body = d.get("body_text") or open(d["body_path"], encoding="utf-8").read()
         digest = sha(body)
         ref = d["external_ref"]
+        bad = ref_problem(ref)        # YED-551 backstop: never look up, version or mint on a bare or malformed ref
+        if bad:
+            raise SystemExit(f"ensure_document: refusing {bad}")
         # YED-406: a Notion ref names the same page dashed or undashed; match either form, never mint a duplicate.
         refs = [ref]
         if ref.startswith("notion:") and pid_variants(ref[7:]):
@@ -1359,6 +1398,9 @@ class Graph:
 # stage-claims
 # ---------------------------------------------------------------------------------------------
 def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, approve: bool) -> int:
+    if brief_ref is not None and ref_problem(brief_ref):   # YED-551: refuse before any write
+        sys.stderr.write(f"stage-claims: refusing {ref_problem(brief_ref)}\n")
+        return 2
     ev = manifest["event"]
     items = parse_brief(md)
     if not items:
@@ -1812,6 +1854,10 @@ def stage_research(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, 
     already exists for this page (a re-run after attendance), claims attach to it. Returns 3 on zero claims
     (loud), 5 when the manifest lacks the Notion event page id (4 is retired: it was the graph freeze's; 6 is retired,
     YED-543)."""
+    if brief_ref is not None and ref_problem(brief_ref):   # YED-551: refuse before any write
+        sys.stderr.write(f"stage-research: refusing {ref_problem(brief_ref)}\n")
+        print("usage: NOT LOGGED (stage-research exit 2: bad --brief-ref, nothing written)")
+        return 2
     ev = manifest.get("event") or {}
     if not ev.get("notion_page_id"):
         sys.stderr.write("stage-research: manifest.event.notion_page_id is required (it keys the claims)\n")
@@ -2102,6 +2148,90 @@ def demote_claims(g: "Graph", ids: list[str], reason: str, *, revert: bool = Fal
     return n
 
 
+# YED-576 — provenance tier changes. The tier CHECK (migration 0009) allows exactly these values.
+TIERS = ("first_hand", "web_verified", "email_signal", "notion_prior", "reference", "model_inferred")
+RETIER_KEYS = ("retiered_prior_tier", "retiered_reason", "retiered_at")
+
+
+def retier_claims(g: "Graph", ids: list[str], tier: str | None, reason: str, *, revert: bool = False) -> int:
+    """Change claims' provenance_tier by id (e.g. our own synthesis staged as first_hand -> model_inferred). Keeps the
+    prior tier, a reason and a stamp under metadata.retiered_*; idempotent. email_signal rows are never retiered, and
+    nothing is retiered INTO email_signal (ADR-16 keys the private tag on that tier). A row already retiered is left
+    alone until reverted, so the stored prior tier is always the original. With revert, restores the prior tier exactly
+    and removes the keys. Nothing is deleted. Returns rows changed."""
+    if not revert:
+        if tier not in TIERS or tier == "email_signal":
+            raise SystemExit(f"retier-claims: --tier must be one of {', '.join(t for t in TIERS if t != 'email_signal')}")
+        if not (reason or "").strip():
+            raise SystemExit("retier-claims: --reason is required")
+    ids = list(dict.fromkeys(ids))
+    rows = _rows_by_id(g, ids, "id,provenance_tier,metadata")
+    stamp, n = _utc_stamp(), 0
+    for cid in ids:
+        r = rows.get(cid)
+        if not r:
+            g.stats.bump("claim", "not_found")
+            continue
+        md, cur = dict(r.get("metadata") or {}), r.get("provenance_tier")
+        if revert:
+            if "retiered_prior_tier" not in md:
+                g.stats.bump("claim", "revert_skipped")
+                continue
+            prior = md.pop("retiered_prior_tier")
+            for k in RETIER_KEYS:
+                md.pop(k, None)
+            g.patch("claim", f"id=eq.{cid}", {"provenance_tier": prior, "metadata": md})
+            g.stats.bump("claim", "reverted")
+        else:
+            if cur == "email_signal":
+                g.stats.bump("claim", "refused_email_signal")
+                continue
+            if "retiered_prior_tier" in md:
+                g.stats.bump("claim", "already_retiered" if cur == tier else "retiered_elsewhere_revert_first")
+                continue
+            if cur == tier:
+                g.stats.bump("claim", f"skipped_already_{tier}")
+                continue
+            g.patch("claim", f"id=eq.{cid}", {"provenance_tier": tier,
+                                              "metadata": {**md, "retiered_prior_tier": cur,
+                                                           "retiered_reason": reason.strip(), "retiered_at": stamp}})
+            g.stats.bump("claim", f"retiered_{cur}_to_{tier}")
+        n += 1
+    return n
+
+
+def unlinked_firsthand(g: "Graph") -> list[dict]:
+    """READ-ONLY. Non-rejected first_hand claims with no person link (any role) and no locator.speaker: the rows the
+    ask Rooms block shows with no speaker. One row each: id, claim_text, claim_type, locator, event title + date,
+    document title. Paged GETs; writes nothing."""
+    rows, off = [], 0
+    while True:
+        page = g.get("/claim?provenance_tier=eq.first_hand&order=id&limit=1000"
+                     f"&offset={off}&select=id,status,claim_text,claim_type,locator,event_id,document_id")
+        rows += [r for r in page if r.get("status") != "rejected"]
+        if len(page) < 1000:
+            break
+        off += 1000
+    ids, linked = [r["id"] for r in rows], set()
+    for i in range(0, len(ids), 80):
+        linked |= {x["claim_id"] for x in g.get(f"/claim_entity?claim_id=in.({','.join(ids[i:i + 80])})"
+                                                 "&entity_type=eq.person&select=claim_id")}
+    rows = [r for r in rows if r["id"] not in linked
+            and not (r.get("locator") if isinstance(r.get("locator"), dict) else {}).get("speaker")]
+
+    def by_id(table: str, col: str, select: str) -> dict[str, dict]:
+        want, out = sorted({str(r[col]) for r in rows if r.get(col)}), {}
+        for i in range(0, len(want), 80):
+            out |= {x["id"]: x for x in g.get(f"/{table}?id=in.({','.join(want[i:i + 80])})&select={select}")}
+        return out
+    evs, docs = by_id("event", "event_id", "id,title,event_date"), by_id("documents", "document_id", "id,title")
+    return [{"id": r["id"], "claim_text": r.get("claim_text"), "claim_type": r.get("claim_type"),
+             "event_title": (evs.get(str(r.get("event_id"))) or {}).get("title"),
+             "event_date": str((evs.get(str(r.get("event_id"))) or {}).get("event_date") or "")[:10] or None,
+             "document_title": (docs.get(str(r.get("document_id"))) or {}).get("title"),
+             "locator": r.get("locator")} for r in rows]
+
+
 def approve_claim_ids(g: "Graph", ids: list[str], *, include_prose: bool = False) -> str:
     """approve-claims --ids-file: approve ONLY the listed claims that are currently candidate. Never do_not_publish,
     never email_signal, never prose (extractor 'claude') unless include_prose; rejected/approved rows are untouched.
@@ -2268,6 +2398,8 @@ def _research_links(g: "Graph", ev: dict, manifest: dict, packet: dict, brief_md
     row by Notion page id; else a 'researched' occasion (0022); else unlinked + reported. Then the roster entities and
     the research_brief document (brief_ref from the rebuilt packet = manifest.notion_export, never the checked file).
     Returns (event id | None, linkage text, [(type, name, id)], document id | None)."""
+    if packet.get("brief_ref") and ref_problem(packet["brief_ref"]):   # YED-551: refuse before any write
+        raise SystemExit(f"stage: refusing {ref_problem(packet['brief_ref'])}")
     found = g.find_event(ev)
     eid, linkage = (found["id"], f"matched ({found.get('kind')})") if found else (None, None)
     if not found:
@@ -2659,6 +2791,190 @@ def stage_v2(g: "Graph", judged: dict, manifest: dict, *, brief_md: str | None =
                        "recheck_dropped": rechecked["dropped"]}, f, indent=1, ensure_ascii=False)
         print(f"  preview: {len(out)} rows -> {preview_out}")
     return 0
+
+
+# ---------------------------------------------------------------------------------------------
+# YED-577 — shipped content drafts as `documents` rows, and claim_usage for ONLY the claims a post cited.
+# register-content-doc: one row per shipped Notion draft page (a day post, a carousel or a connection note with its own
+# page), keyed on (notion_page_id, source_type), so a re-run returns the same id. No body is stored (the copy lives in
+# Notion), so sha256 is a digest of that key. visibility 'private', like every content-adjacent row today (0009 default;
+# no reader filters on public_ok yet, ADR-15 d11). log-cited: the `c:` ids a post actually cited -> claim_usage against
+# that document, through retrieve.log_usage (the one usage write loop, spine_client guarded). A prefix that is missing,
+# ambiguous or malformed refuses the whole run (nothing written). email_signal rows are reported and skipped.
+# claim_usage is unique on (claim_id, document_id), so `--consumer published` UPGRADES a pair already logged as
+# 'content' (a PATCH) instead of inserting a second row; a 'content' run never downgrades a 'published' pair.
+# ---------------------------------------------------------------------------------------------
+CONTENT_DOC_TYPES = ("linkedin_post", "carousel", "connection_note")   # all in documents_source_type_check (0022)
+CITED_CONSUMERS = ("content", "published")                           # in claim_usage_consumer_check (0022)
+CITED_EXIT_REFUSED = 2
+CITED_PREFIX_RE = re.compile(r"^[0-9a-f]{8}$")
+CITED_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])c:([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                            r"[0-9a-fA-F]{12})?)(?![0-9A-Za-z-])")
+DOC_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def content_doc_sha(source_type: str, notion_page_id: str) -> str:
+    """documents.sha256 for a body-less content row: the digest of its idempotency key (undashed page id)."""
+    return sha(f"content:{source_type}:notion:{pid_variants(notion_page_id)[0]}")
+
+
+def register_content_doc(g: "Graph", *, source_type: str, title: str, notion_page_id: str, doc_date: str,
+                         produced_by: str, event_ref: str | None = None, external_ref: str | None = None) -> str:
+    """One `documents` row per shipped content page; returns its id (the existing one on a re-run). event_ref is an
+    event uuid or the Event's Notion page id; a Notion id with no event row yet (pre-event research makes none,
+    ADR-10 D9) goes to metadata.notion_event_id instead of guessing."""
+    if source_type not in CONTENT_DOC_TYPES:
+        raise SystemExit(f"register-content-doc: --source-type must be one of {', '.join(CONTENT_DOC_TYPES)}")
+    pids = pid_variants(notion_page_id)
+    if len(pids) != 2:                            # pid_variants echoes a non-32-hex input back as one element
+        raise SystemExit("register-content-doc: --notion-page-id is not a Notion page id")
+    if not (title or "").strip():
+        raise SystemExit("register-content-doc: --title is required")
+    if not DOC_DATE_RE.match(doc_date or ""):
+        raise SystemExit("register-content-doc: --doc-date must be YYYY-MM-DD")
+    cur = g.get(f"/documents?notion_page_id=in.({','.join(pids)})&source_type=eq.{source_type}"
+                f"&is_current=is.true&select=id&limit=1")
+    if cur:
+        g.stats.bump("documents", "matched")
+        return cur[0]["id"]
+    event_id, md = None, {}
+    if event_ref:
+        # A dashed Notion page id is uuid-shaped too: an event uuid first, then the Event's Notion page id.
+        if UUID_RE.match(event_ref) and g.get(f"/event?id=eq.{event_ref}&select=id&limit=1"):
+            event_id = event_ref
+        elif len(pid_variants(event_ref)) == 2:
+            row = g.by_pid("event", event_ref, select="id,metadata")
+            if row:
+                event_id = row["id"]
+            else:
+                md["notion_event_id"] = pid_variants(event_ref)[0]
+        else:
+            raise SystemExit("register-content-doc: --event-id must be an event uuid or a Notion page id")
+    if external_ref:
+        clash = g.get(f"/documents?external_ref=eq.{q(external_ref)}&is_current=is.true&select=id,source_type&limit=1")
+        if clash:   # documents_external_ref_current_uq (0009): one current row per ref
+            raise SystemExit(f"register-content-doc: --external-ref {external_ref} is already current on document "
+                             f"{clash[0]['id']} ({clash[0]['source_type']}); omit it or pass this page's own ref")
+    row = {k: v for k, v in {
+        "title": title.strip(), "source_type": source_type, "sha256": content_doc_sha(source_type, notion_page_id),
+        "external_ref": external_ref, "doc_date": doc_date, "event_id": event_id, "produced_by": produced_by,
+        "visibility": "private", "is_current": True, "notion_page_id": pids[-1], "metadata": md,
+    }.items() if v not in (None, "", {})}
+    g.stats.bump("documents", "created")
+    return g.post("documents", row)[0]["id"]
+
+
+def cited_tokens(text: str) -> list[str]:
+    """Every `c:<8 hex>` / `c:<uuid>` token in a file (ledger.json, working notes), plus lines that are a bare id.
+    Lowercased, de-duplicated, order kept. Bare 8-hex words inside prose are NOT taken (they could be any hash)."""
+    out = [m.lower() for m in CITED_TOKEN_RE.findall(text)]
+    for line in text.splitlines():
+        s = line.strip().removeprefix("c:").lower()
+        if CITED_PREFIX_RE.match(s) or UUID_RE.match(s):
+            out.append(s)
+    return list(dict.fromkeys(out))
+
+
+def resolve_cited(g: "Graph", tokens: list[str]) -> tuple[dict[str, dict], list[str]]:
+    """token -> its one claim row (id, provenance_tier), or an error line per token that is malformed, matches no
+    claim, or matches more than one. An 8-char prefix is a uuid range read (uuid has no LIKE in PostgREST)."""
+    found, errors = {}, []
+    for raw in tokens:
+        t = raw.strip().removeprefix("c:").lower()
+        if UUID_RE.match(t):
+            rows = g.get(f"/claim?id=eq.{t}&select=id,provenance_tier&limit=2")
+        elif CITED_PREFIX_RE.match(t):
+            rows = g.get(f"/claim?id=gte.{t}-0000-0000-0000-000000000000&id=lte.{t}-ffff-ffff-ffff-ffffffffffff"
+                         f"&select=id,provenance_tier&limit=2")
+        else:
+            errors.append(f"c:{raw}: malformed (want 8 hex characters or a full claim uuid)")
+            continue
+        if not rows:
+            errors.append(f"c:{t}: no claim has this id")
+        elif len(rows) > 1:
+            errors.append(f"c:{t}: ambiguous ({', '.join(r['id'] for r in rows)}…); pass the full uuid")
+        else:
+            found[t] = rows[0]
+    return found, errors
+
+
+def log_cited(g: "Graph", document_id: str, tokens: list[str], consumer: str) -> tuple[int, str]:
+    """claim_usage for the cited ids only -> (exit code, one `usage: …` line). Exit 2 = refused, nothing written."""
+    import spine_client
+    from retrieve import log_usage                  # lazy: retrieve imports this module
+    if consumer not in CITED_CONSUMERS:
+        return CITED_EXIT_REFUSED, f"usage: REFUSED (--consumer must be one of {', '.join(CITED_CONSUMERS)})"
+    if not UUID_RE.match(document_id or ""):
+        return CITED_EXIT_REFUSED, "usage: REFUSED (--document must be a documents uuid)"
+    note = ""
+    if not g.get(f"/documents?id=eq.{document_id}&select=id&limit=1"):
+        if not g.dry:
+            return CITED_EXIT_REFUSED, f"usage: REFUSED (no documents row {document_id}; run register-content-doc first)"
+        note = " · document not found (dry-run continues)"
+    found, errors = resolve_cited(g, list(dict.fromkeys(tokens)))
+    if errors:
+        for e in errors:
+            print(f"  ✗ {e}", file=sys.stderr)
+        return CITED_EXIT_REFUSED, f"usage: REFUSED ({len(errors)} of {len(tokens)} ids did not resolve; nothing written)"
+    rows = list({r["id"]: r for r in found.values()}.values())
+    email = [r["id"] for r in rows if r.get("provenance_tier") == "email_signal"]
+    keep = [r["id"] for r in rows if r["id"] not in email]
+    existing = {r["claim_id"]: r.get("consumer") for r in
+                g.get(f"/claim_usage?document_id=eq.{document_id}&select=claim_id,consumer&limit=2000")}
+    new = [c for c in keep if c not in existing]
+    upgrade = [c for c in keep if consumer == "published" and existing.get(c) == "content"]
+    already = len(keep) - len(new) - len(upgrade)
+    tail = ((f" · {len(upgrade)} content→published" if upgrade else "")
+            + (f" · {already} already logged" if already else "")
+            + (f" · {len(email)} email_signal skipped ({', '.join('c:' + e[:8] for e in email)})" if email else "")
+            + note)
+    if g.dry:
+        return 0, (f"usage: DRY-RUN would log {len(new)} cited claims → doc {document_id} (consumer {consumer})"
+                   + tail + "".join(f"\n  {t} → {r['id']} [{r.get('provenance_tier')}]" for t, r in found.items()))
+    n = 0
+    if new:
+        res = log_usage(new, document_id, consumer, get_fn=g.get,
+                        write_fn=lambda *a, **k: spine_client.write(*a, **k))   # resolved per call (patchable)
+        if res.startswith("logged "):
+            n = int(res.split()[1])
+        elif not res.startswith("not logged ("):  # 'already logged': a concurrent writer landed them; nothing to do
+            return 1, f"usage: NOT LOGGED (claim_usage write {res}; re-run to retry — read-before-write skips what landed)"
+    for i in range(0, len(upgrade), 50):
+        g.patch("claim_usage", f"document_id=eq.{document_id}&consumer=eq.content&claim_id=in.({','.join(upgrade[i:i + 50])})",
+                {"consumer": "published"})
+    g.stats.bump("claim_usage", "created", n)
+    g.stats.bump("claim_usage", "upgraded", len(upgrade))
+    return 0, f"usage: logged {n} cited claims → doc {document_id} (consumer {consumer})" + tail
+
+
+def content_usage_main(a, g: "Graph", ap) -> int:
+    """CLI for register-content-doc and log-cited (kept apart from main's manifest verbs)."""
+    tag = "DRY-RUN " if a.dry_run else ""
+    if a.verb == "register-content-doc":
+        missing = [f for f, v in (("--source-type", a.source_type), ("--title", a.title),
+                                  ("--notion-page-id", a.notion_page_id), ("--doc-date", a.doc_date),
+                                  ("--produced-by", a.produced_by)) if not v]
+        if missing:
+            ap.error(f"register-content-doc needs {', '.join(missing)}")
+        did = register_content_doc(g, source_type=a.source_type, title=a.title, notion_page_id=a.notion_page_id,
+                                   doc_date=a.doc_date, produced_by=a.produced_by, event_ref=a.event_id,
+                                   external_ref=a.external_ref)
+        print(did)
+        made = "would create" if a.dry_run else "created"
+        print(f"{tag}register-content-doc: {'matched' if g.stats.c.get('documents', {}).get('matched') else made}"
+              f" {a.source_type} → {did}", file=sys.stderr)
+        return 0
+    if not a.document or not (a.ids or a.ids_file):
+        ap.error("log-cited needs --document and --ids or --ids-file")
+    tokens = [t.strip().removeprefix("c:").lower() for t in (a.ids or [])]
+    if a.ids_file:
+        tokens += cited_tokens(open(a.ids_file, encoding="utf-8").read())
+    if not tokens:
+        print(f"usage: logged 0 cited claims → doc {a.document} (consumer {a.consumer}) · no c: ids found")
+        return 0
+    rc, line = log_cited(g, a.document, list(dict.fromkeys(tokens)), a.consumer)
+    print(line)
+    return rc
 
 
 # ---------------------------------------------------------------------------------------------
@@ -3170,6 +3486,69 @@ def _review_verbs_selftest(ok) -> None:
        and st["d-1"]["reviewed_at"] == "2026-11-12T03:00:00Z" and st["d-1"]["metadata"] == {"keep": 1}
        and st["d-2"]["metadata"] == {})
     ok("demote --revert: idempotent", demote_claims(fg, ["d-1"], "", revert=True) == 0)
+
+    # YED-576: retier-claims (dry-run, apply, idempotent, revert, refusals) + the read-only export
+    rg = _FakeGraph()
+    rg.t["claim"] = [
+        {"id": "t-1", "provenance_tier": "first_hand", "status": "approved", "metadata": {"keep": 1}},
+        {"id": "t-2", "provenance_tier": "first_hand", "status": "candidate", "metadata": {}},
+        {"id": "t-mail", "provenance_tier": "email_signal", "status": "approved", "metadata": {}},
+        {"id": "t-mi", "provenance_tier": "model_inferred", "status": "approved", "metadata": {}},
+    ]
+    rs = {c["id"]: c for c in rg.t["claim"]}
+    dry = Graph(True, Stats())
+    dry.get = rg.get                                  # dry Graph over the fake's rows: Graph.patch's dry branch is real
+    nd = retier_claims(dry, ["t-1", "t-2"], "model_inferred", "our synthesis")
+    ok("retier --dry-run: counts the rows it would change, writes nothing",
+       nd == 2 and dry.stats.c["claim"]["retiered_first_hand_to_model_inferred"] == 2
+       and rs["t-1"]["provenance_tier"] == "first_hand" and rs["t-1"]["metadata"] == {"keep": 1})
+    n = retier_claims(rg, ["t-1", "t-2", "t-mail", "t-mi", "missing", "t-1"], "model_inferred", "our synthesis")
+    md = rs["t-1"]["metadata"]
+    ok("retier: first_hand -> model_inferred, prior tier + reason + stamp kept, other metadata intact, status untouched",
+       n == 2 and rs["t-1"]["provenance_tier"] == "model_inferred" and md["retiered_prior_tier"] == "first_hand"
+       and md["retiered_reason"] == "our synthesis" and md["retiered_at"] and md["keep"] == 1
+       and rs["t-1"]["status"] == "approved")
+    ok("retier: email_signal row refused, same-tier row skipped, missing counted",
+       rs["t-mail"]["provenance_tier"] == "email_signal" and "retiered_at" not in rs["t-mail"]["metadata"]
+       and rg.stats.c["claim"]["refused_email_signal"] == 1 and rg.stats.c["claim"]["skipped_already_model_inferred"] == 1
+       and rg.stats.c["claim"]["not_found"] == 1)
+    ok("retier: idempotent (second run changes 0, reason unchanged)",
+       retier_claims(rg, ["t-1", "t-2"], "model_inferred", "again") == 0
+       and rs["t-1"]["metadata"]["retiered_reason"] == "our synthesis")
+    ok("retier: a retiered row is not re-retiered elsewhere (prior tier stays the original)",
+       retier_claims(rg, ["t-1"], "reference", "x") == 0 and rs["t-1"]["metadata"]["retiered_prior_tier"] == "first_hand")
+    for bad_tier, bad_reason, label in (("bogus", "r", "unknown tier"), ("email_signal", "r", "tier email_signal"),
+                                        (None, "r", "no tier"), ("model_inferred", " ", "empty reason")):
+        try:
+            retier_claims(rg, ["t-2"], bad_tier, bad_reason)
+            ok(f"retier: {label} refused", False)
+        except SystemExit:
+            ok(f"retier: {label} refused", True)
+    ok("retier --revert round trip: tier and metadata restored exactly; unretiered rows skipped",
+       retier_claims(rg, ["t-1", "t-2", "t-mi"], None, "", revert=True) == 2
+       and rs["t-1"]["provenance_tier"] == "first_hand" and rs["t-1"]["metadata"] == {"keep": 1}
+       and rs["t-2"]["metadata"] == {} and rs["t-mi"]["provenance_tier"] == "model_inferred")
+    ok("retier --revert: idempotent", retier_claims(rg, ["t-1"], None, "", revert=True) == 0)
+    xg = _FakeGraph()
+    xg.t["event"] = [{"id": "ev1", "title": "Room", "event_date": "2026-11-02"}]
+    xg.t["documents"] = [{"id": "doc1", "title": "Brief"}]
+    xg.t["claim"] = [
+        {"id": "x-1", "claim_text": "our read", "claim_type": "thesis", "provenance_tier": "first_hand",
+         "status": "approved", "event_id": "ev1", "document_id": "doc1", "locator": {"section": "thesis", "speaker": None}},
+        {"id": "x-spk", "claim_text": "said", "claim_type": "learning", "provenance_tier": "first_hand",
+         "status": "approved", "locator": {"section": "insights", "speaker": "Bo"}},
+        {"id": "x-link", "claim_text": "linked", "claim_type": "learning", "provenance_tier": "first_hand",
+         "status": "approved", "locator": {"section": "insights", "speaker": None}},
+        {"id": "x-rej", "claim_text": "gone", "claim_type": "learning", "provenance_tier": "first_hand",
+         "status": "rejected", "locator": {}},
+        {"id": "x-web", "claim_text": "web", "claim_type": "learning", "provenance_tier": "web_verified",
+         "status": "approved", "locator": {}},
+    ]
+    xg.t["claim_entity"] = [{"claim_id": "x-link", "entity_type": "person", "entity_id": "p1", "role": "asserted_by"}]
+    ex = unlinked_firsthand(xg)
+    ok("export-unlinked-firsthand: only unlinked, speakerless, non-rejected first_hand rows, with event + document titles",
+       [r["id"] for r in ex] == ["x-1"] and ex[0]["event_title"] == "Room" and ex[0]["event_date"] == "2026-11-02"
+       and ex[0]["document_title"] == "Brief" and ex[0]["locator"]["section"] == "thesis")
     approve_claim_ids(fg, ["p-flag"], include_prose=True)
     ok("approve --ids-file: a review_flag row is held even with --include-prose (ADR-15 d7, #363 x #387)",
        st["p-flag"]["status"] == "candidate" and fg.stats.c["claim"]["held_review_flag"] == 1)
@@ -3355,6 +3734,28 @@ def _docref_selftest(ok) -> None:
     ok("ensure_document: same-form ref still matches", did2 == "doc-1" and len(fg.t["documents"]) == 1)
     fg.ensure_document({"external_ref": "file:other.md", "title": "t", "source_type": "post_event_brief", "body_text": body})
     ok("ensure_document: non-Notion refs unaffected (new row)", len(fg.t["documents"]) == 2)
+    # YED-551: a bare or malformed ref is refused everywhere, and never matches or versions an existing row.
+    for bad in ("notion:", "notion: ", "notion:not-a-page", "", "draft"):
+        ok(f"ref_problem: refuses {bad!r}", ref_problem(bad) is not None)
+    for good in ("notion:3fad3699-c2db-8193-a00e-d1fb3a3d8e89", "notion:3fad3699c2db8193a00ed1fb3a3d8e89", "file:other.md"):
+        ok(f"ref_problem: accepts {good!r}", ref_problem(good) is None)
+    fg.t["documents"].append({"id": "doc-bare", "external_ref": "notion:", "sha256": "x", "version": 1,
+                              "is_current": True})
+    n_before = len(fg.t["documents"])
+    try:
+        fg.ensure_document({"external_ref": "notion:", "title": "t", "source_type": "research_brief", "body_text": body})
+        refused = False
+    except SystemExit:
+        refused = True
+    bare = [r for r in fg.t["documents"] if r["id"] == "doc-bare"][0]
+    ok("ensure_document: bare 'notion:' refused; the old bare-ref row stays current and nothing is minted",
+       refused and bare["is_current"] is True and len(fg.t["documents"]) == n_before)
+    try:
+        brief_ref_arg("notion:")
+        cli_refused = False
+    except argparse.ArgumentTypeError:
+        cli_refused = True
+    ok("--brief-ref type: 'notion:' is an argparse error (exit 2 before any write)", cli_refused)
 
 
 def _norm_selftest(ok) -> None:
@@ -3813,7 +4214,7 @@ def _research_selftest(ok) -> None:
          "entities": [{"type": "company", "name": "Soxton.AI", "website": "https://soxton.ai"},
                       {"type": "person", "name": "Logan Brown", "company": "Soxton.AI"},
                       {"type": "topic", "name": "Contract AI"}]}
-    rc = stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:brief123")
+    rc = stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:9cf84b9059a8a92f2ad20d0c5d70852f")
     cl = fg.t["claim"]
     ok("stage: rc 0; 7 claims, all candidate, lane research, one source_key",
        rc == 0 and len(cl) == 7 and all(c["status"] == "candidate" and c["lane"] == "research" for c in cl)
@@ -3831,12 +4232,12 @@ def _research_selftest(ok) -> None:
     ok("stage: asserted_at = the source's date", {c["asserted_at"] for c in cl} >= {"2026-08-14", "2026-09-10"})
     before = (len(fg.t["claim"]), len(fg.t["company"]), len(fg.t["documents"]), len(fg.t["claim_entity"]))
     fg.stats = Stats()
-    stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:brief123")
+    stage_research(fg, RESEARCH_SAMPLE, m, brief_ref="notion:9cf84b9059a8a92f2ad20d0c5d70852f")
     ok("stage: re-run creates nothing (created=0) and adds no rows",
        fg.stats.created() == 0 and (len(fg.t["claim"]), len(fg.t["company"]), len(fg.t["documents"]), len(fg.t["claim_entity"])) == before)
     empty = _FakeGraph()
     ok("stage: zero admissible rows -> exit 3 (loud), and NOTHING is written to any table",
-       stage_research(empty, "## Evidence Set\nnothing here", m, brief_ref="notion:x") == 3
+       stage_research(empty, "## Evidence Set\nnothing here", m, brief_ref="notion:9dd4e461268c8034f5c8564e155c67a6") == 3
        and not any(empty.t.values()))
     ok("stage: manifest without the Notion event id -> exit 5",
        stage_research(_FakeGraph(), RESEARCH_SAMPLE, {"event": {}}, brief_ref=None) == 5)
@@ -3996,7 +4397,7 @@ def _usage_selftest(ok) -> None:
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
-                rc = stage_research(fg, md, manifest or m, brief_ref="notion:usagebrief", usage_from=usage_from)
+                rc = stage_research(fg, md, manifest or m, brief_ref="notion:3c518bc359883dfe91d6cb06a5651d8e", usage_from=usage_from)
         finally:
             spine_client.write = real_write
         return rc, next((l for l in out.getvalue().splitlines() if l.startswith("usage:")), "")
@@ -4607,6 +5008,146 @@ def _link_research_selftest(ok) -> None:
     ok("link-research: 0022 not applied -> refused, nothing written", link_research(ng).get("refused") and len(ng.t["event"]) == 1)
 
 
+def _cited_selftest(ok) -> None:
+    """YED-577 register-content-doc + log-cited, offline. spine_client.write is faked onto _FakeGraph's claim_usage
+    table with the unique (claim_id, document_id) pair Postgres enforces (as _usage_selftest does)."""
+    import contextlib, io
+    import spine_client
+    real_write, calls = spine_client.write, []
+    page, evpage = "5c1d3699c2db816a828ec6410801d5de", "5c2d3699c2db816a828ec6410801d5de"
+
+    def fake(fg):
+        def w(table, rows, prefer=None, **kw):
+            calls.append((table, len(rows)))
+            tname, _, qs = table.partition("?")
+            skip = "on_conflict=claim_id,document_id" in qs and "ignore-duplicates" in (prefer or "")
+            for r in rows:
+                guard(tname, r)
+                if any(u["claim_id"] == r["claim_id"] and u["document_id"] == r["document_id"] for u in fg.t[tname]):
+                    if skip:
+                        continue
+                    return 409, {"code": "23505"}
+                fg.t[tname].append({**r, "id": fg.uuid()})
+            return 201, None
+        return w
+
+    def cited(fg, doc, toks, consumer="content"):
+        spine_client.write, err = fake(fg), io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                rc, line = log_cited(fg, doc, toks, consumer)
+        finally:
+            spine_client.write = real_write
+        return rc, line, err.getvalue()
+
+    def reg(fg, **kw):
+        base = dict(source_type="linkedin_post", title="Fixture — Pre-Event Post (Fri, 12-05)", notion_page_id=page,
+                    doc_date="2026-12-05", produced_by="pre-event-content")
+        return register_content_doc(fg, **{**base, **kw})
+
+    def refused(fn) -> bool:
+        try:
+            fn()
+            return False
+        except SystemExit:
+            return True
+
+    fg = _FakeGraph()
+    d1 = reg(fg)
+    row = fg.t["documents"][0] if fg.t["documents"] else {}
+    ok("register-content-doc: one row, linkedin_post, private, current, dashed page id, produced_by, no body",
+       len(fg.t["documents"]) == 1 and row.get("source_type") == "linkedin_post" and row.get("visibility") == "private"
+       and row.get("is_current") is True and row.get("notion_page_id") == pid_variants(page)[1]
+       and row.get("produced_by") == "pre-event-content" and row.get("sha256") == content_doc_sha("linkedin_post", page)
+       and "word_count" not in row and "event_id" not in row and "metadata" not in row)
+    ok("register-content-doc: a re-run (dashed id form) returns the same id, no new row",
+       reg(fg, notion_page_id=pid_variants(page)[1]) == d1 and len(fg.t["documents"]) == 1)
+    d_car = reg(fg, source_type="carousel")
+    ok("register-content-doc: same page, another source_type -> its own row", d_car != d1 and len(fg.t["documents"]) == 2)
+    n = len(fg.t["documents"])
+    dry = reg(_dry_fake(fg), notion_page_id="5c3d3699c2db816a828ec6410801d5de")
+    ok("register-content-doc --dry-run: nothing written, a dry id back", str(dry).startswith("dry:") and len(fg.t["documents"]) == n)
+    ok("register-content-doc --dry-run on an existing page returns the real id", reg(_dry_fake(fg)) == d1)
+    ok("register-content-doc: refuses a bad source_type, page id, date or empty title",
+       refused(lambda: reg(_FakeGraph(), source_type="research_brief")) and refused(lambda: reg(_FakeGraph(), notion_page_id="nope"))
+       and refused(lambda: reg(_FakeGraph(), doc_date="12/05/2026")) and refused(lambda: reg(_FakeGraph(), title=" ")))
+    eg = _FakeGraph()
+    eg.t["event"].append({"id": "00000000-0000-4000-8000-0000000000e1", "notion_page_id": pid_variants(evpage)[1]})
+    reg(eg, event_ref=evpage)
+    ok("register-content-doc: an Event Notion id with an event row -> event_id",
+       eg.t["documents"][0].get("event_id") == "00000000-0000-4000-8000-0000000000e1")
+    ng = _FakeGraph()
+    reg(ng, event_ref=evpage)
+    ok("register-content-doc: an Event Notion id with no event row -> metadata.notion_event_id, no event_id",
+       "event_id" not in ng.t["documents"][0] and ng.t["documents"][0]["metadata"] == {"notion_event_id": evpage})
+    dg = _FakeGraph()
+    reg(dg, event_ref=pid_variants(evpage)[1])
+    ok("register-content-doc: a DASHED Event Notion id (uuid-shaped, no event row) -> metadata.notion_event_id",
+       dg.t["documents"][0]["metadata"] == {"notion_event_id": evpage})
+    ok("register-content-doc: an --event-id that is neither an event uuid nor a Notion id refuses",
+       refused(lambda: reg(_FakeGraph(), event_ref="AI Week")))
+    xg = _FakeGraph()
+    xg.t["documents"].append({"id": "doc-brief", "external_ref": "notion:" + evpage, "is_current": True,
+                              "source_type": "research_brief"})
+    ok("register-content-doc: an --external-ref already current on another row refuses (0009 unique index)",
+       refused(lambda: reg(xg, external_ref="notion:" + evpage)) and len(xg.t["documents"]) == 1)
+
+    a1, a2 = "cc39531f-0000-4000-8000-000000000001", "9cd00ae0-0000-4000-8000-000000000002"
+    amb1, amb2 = "abcdef12-0000-4000-8000-000000000003", "abcdef12-0000-4000-8000-000000000004"
+    em = "eeee0001-0000-4000-8000-000000000005"
+    fg.t["claim"] += [{"id": a1, "provenance_tier": "first_hand"}, {"id": a2, "provenance_tier": "web_verified"},
+                      {"id": amb1, "provenance_tier": "first_hand"}, {"id": amb2, "provenance_tier": "first_hand"},
+                      {"id": em, "provenance_tier": "email_signal"}]
+    rc, line, _ = cited(fg, d1, ["cc39531f", "9CD00AE0"])
+    ok("log-cited: two 8-char prefixes (any case) -> 2 claim_usage rows on the doc, consumer content",
+       rc == 0 and line.startswith(f"usage: logged 2 cited claims → doc {d1} (consumer content)")
+       and {(u["claim_id"], u["document_id"], u["consumer"]) for u in fg.t["claim_usage"]}
+       == {(a1, d1, "content"), (a2, d1, "content")})
+    k = len(calls)
+    rc, line, _ = cited(fg, d1, ["cc39531f", a2])
+    ok("log-cited: re-run (prefix + full uuid) writes nothing, says already logged",
+       rc == 0 and len(fg.t["claim_usage"]) == 2 and len(calls) == k and "logged 0" in line and "2 already logged" in line)
+    for what, toks, why in (("ambiguous", ["cc39531f", "abcdef12"], "ambiguous"),
+                            ("missing", ["cc39531f", "00000000"], "no claim has this id"),
+                            ("malformed", ["cc39531f", "xyz"], "malformed")):
+        g2 = _FakeGraph()
+        g2.t = {**fg.t, "claim_usage": []}
+        rc, line, err = cited(g2, d1, toks)
+        ok(f"log-cited: a {what} prefix refuses the whole run (exit 2, nothing written, reason named)",
+           rc == CITED_EXIT_REFUSED and line.startswith("usage: REFUSED") and g2.t["claim_usage"] == [] and why in err)
+    g3 = _FakeGraph()
+    g3.t = {**fg.t, "claim_usage": []}
+    rc, line, _ = cited(g3, d1, ["cc39531f", "eeee0001"])
+    ok("log-cited: an email_signal claim is reported and skipped, the rest logged",
+       rc == 0 and [u["claim_id"] for u in g3.t["claim_usage"]] == [a1] and "1 email_signal skipped (c:eeee0001)" in line)
+    g4 = _FakeGraph()
+    g4.t = {**fg.t, "claim_usage": []}
+    k = len(calls)
+    rc, line, _ = cited(_dry_fake(g4), d1, ["cc39531f", "9cd00ae0"])
+    ok("log-cited --dry-run: resolves and reports, writes nothing",
+       rc == 0 and line.startswith("usage: DRY-RUN would log 2") and f"cc39531f → {a1}" in line
+       and g4.t["claim_usage"] == [] and len(calls) == k)
+    rc, line, _ = cited(_dry_fake(g4), "00000000-0000-4000-8000-00000000dead", ["cc39531f"])
+    ok("log-cited --dry-run: an unknown document still resolves, noted", rc == 0 and "document not found (dry-run" in line)
+    rc, line, _ = cited(g4, "00000000-0000-4000-8000-00000000dead", ["cc39531f"])
+    ok("log-cited: an unknown document refuses live (exit 2)", rc == CITED_EXIT_REFUSED and g4.t["claim_usage"] == [])
+    ok("log-cited: a non-uuid document or a bad consumer refuses",
+       cited(g4, "doc-1", ["cc39531f"])[0] == CITED_EXIT_REFUSED and cited(g4, d1, ["cc39531f"], "event")[0] == CITED_EXIT_REFUSED)
+    rc, line, _ = cited(fg, d1, ["cc39531f", "9cd00ae0"], "published")
+    ok("log-cited --consumer published: upgrades the content pairs in place (claim_usage is unique on claim + doc)",
+       rc == 0 and len(fg.t["claim_usage"]) == 2 and all(u["consumer"] == "published" for u in fg.t["claim_usage"])
+       and "2 content→published" in line)
+    rc, line, _ = cited(fg, d1, ["cc39531f"])
+    ok("log-cited: a later content run never downgrades a published pair",
+       rc == 0 and all(u["consumer"] == "published" for u in fg.t["claim_usage"]) and "1 already logged" in line)
+    ledger = json.dumps({"items": [{"kind": "claim", "text": "x", "source": "rooms c:cc39531f (Demo Night)"},
+                                   {"kind": "number", "text": "40%", "source": "brief §4 · c:9CD00AE0"},
+                                   {"kind": "claim", "text": "sha 0123abcd in prose", "source": "brief §2"}]})
+    ok("cited_tokens: takes c: tokens from ledger.json text and bare-id lines; ignores bare hex inside prose",
+       cited_tokens(ledger) == ["cc39531f", "9cd00ae0"] and cited_tokens("c:cc39531f\n9cd00ae0\n" + a1 + "\n")
+       == ["cc39531f", "9cd00ae0", a1])
+
+
 def _dry_fake(fg: "_FakeGraph") -> "_FakeGraph":
     """A dry-run view over the same in-memory tables (reads real, writes suppressed)."""
     d = _FakeGraph()
@@ -4758,6 +5299,7 @@ def selftest() -> bool:
     _prose_selftest(ok)          # YED-384 stage-prose
     _v2_selftest(ok)             # YED-384 / ADR-15 stage-v2
     _link_research_selftest(ok)  # YED-386 backfill
+    _cited_selftest(ok)          # YED-577 register-content-doc + log-cited
     from reconcile import selftest as _reconcile_selftest   # YED-384: offline fixture tree + stubbed req
     _reconcile_selftest(ok)
 
@@ -4780,7 +5322,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("verb", choices=["ensure-entity", "ensure-event", "ensure-document", "stage-claims",
                                      "backfill", "backfill-questions", "preview-claims", "approve-claims", "merge",
                                      "stage-research", "ensure-roles", "stage-prose", "stage-v2", "reject-claims",
-                                     "demote-claims", "link-research"])
+                                     "demote-claims", "retier-claims", "export-unlinked-firsthand", "link-research",
+                                     "register-content-doc", "log-cited"])   # YED-576, YED-577
+    ap.add_argument("--tier", choices=TIERS, help="(retier-claims, YED-576) the new provenance_tier")
+    ap.add_argument("--out", metavar="F.jsonl", help="(export-unlinked-firsthand) where to write the rows")
     ap.add_argument("--checked", metavar="BRIEF.llm.checked.json",
                     help="(stage-prose) prose_extract.py check output · (stage-v2) claim_extract_v2.py judge output")
     ap.add_argument("--preview-out", metavar="ROWS.json",
@@ -4818,12 +5363,24 @@ def main(argv: list[str]) -> int:
                                            "ensure-entity code, run over a list (there is no separate backfill path)")
     ap.add_argument("--reason", help="(merge) why these two rows are one thing — logged; REQUIRED for a live merge")
     ap.add_argument("--brief")
-    ap.add_argument("--brief-ref", help="external_ref for the brief document, e.g. notion:<page id>")
+    ap.add_argument("--brief-ref", type=brief_ref_arg,
+                    help="external_ref for the brief document, e.g. notion:<page id> (YED-551: a bare or malformed ref exits 2)")
     ap.add_argument("--approve", action="store_true",
                     help="inherited approval: brief-derived claims land approved (do_not_publish ones never do)")
     ap.add_argument("--aliases-from", metavar="REGISTRY.md",
                     help="(ensure-roles) the target-company registry; board slugs + names resolve to the graph's "
                          "existing company names (explicit company_aliases in the manifest win)")
+    # YED-577: register-content-doc / log-cited (content_usage_main)
+    ap.add_argument("--source-type", choices=CONTENT_DOC_TYPES, help="(register-content-doc) the shipped page's type")
+    ap.add_argument("--title", help="(register-content-doc) the Notion draft page title")
+    ap.add_argument("--notion-page-id", help="(register-content-doc) the Content Drafts page id (idempotency key)")
+    ap.add_argument("--event-id", help="(register-content-doc) event uuid or the Event's Notion page id (optional)")
+    ap.add_argument("--doc-date", metavar="YYYY-MM-DD", help="(register-content-doc) the post's date")
+    ap.add_argument("--produced-by", help="(register-content-doc) e.g. pre-event-content")
+    ap.add_argument("--external-ref", metavar="notion:<id>", help="(register-content-doc) optional external_ref")
+    ap.add_argument("--document", metavar="UUID", help="(log-cited) the documents row the post is")
+    ap.add_argument("--ids", nargs="+", metavar="C_ID", help="(log-cited) cited claim ids: c:<8 hex>, 8 hex or uuid")
+    ap.add_argument("--consumer", choices=CITED_CONSUMERS, default="content", help="(log-cited) claim_usage.consumer")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -4840,6 +5397,8 @@ def main(argv: list[str]) -> int:
         return 0 if items else 3
     stats = Stats()
     g = Graph(a.dry_run, stats)
+    if a.verb in ("register-content-doc", "log-cited"):   # YED-577
+        return content_usage_main(a, g, ap)
     if a.verb == "merge":
         if not (a.table and a.merge_from):
             ap.error("merge needs --table and --from (+ --into and --reason, or --revert)")
@@ -4901,6 +5460,29 @@ def main(argv: list[str]) -> int:
         print(stats.report())
         if a.json:
             print(json.dumps({"verb": a.verb, "dry_run": a.dry_run, "revert": a.revert, "changed": n, "stats": stats.c}))
+        return 0
+    if a.verb == "retier-claims":                  # YED-576: provenance_tier by id; reversible with --revert
+        if not a.ids_file:
+            ap.error("retier-claims needs --ids-file")
+        if not a.revert and not a.tier:
+            ap.error("retier-claims needs --tier (or --revert)")
+        ids = _read_ids(a.ids_file)
+        n = retier_claims(g, ids, a.tier, a.reason or "", revert=a.revert)
+        print(("DRY-RUN " if a.dry_run else "") + f"retier-claims{' --revert' if a.revert else f' -> {a.tier}'}: "
+              f"{n} of {len(ids)}")
+        print(stats.report())
+        if a.json:
+            print(json.dumps({"verb": a.verb, "dry_run": a.dry_run, "revert": a.revert, "tier": a.tier,
+                              "changed": n, "stats": stats.c}))
+        return 0
+    if a.verb == "export-unlinked-firsthand":      # YED-576: read-only candidate export for the retier review
+        if not a.out:
+            ap.error("export-unlinked-firsthand needs --out F.jsonl")
+        rows = unlinked_firsthand(g)
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        with open(a.out, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        print(f"export-unlinked-firsthand: {len(rows)} rows -> {a.out}")
         return 0
     if a.verb == "approve-claims" and a.ids_file:  # YED-455: ID-scoped approval, no manifest
         if a.manifest:

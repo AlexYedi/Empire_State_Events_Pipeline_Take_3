@@ -10,7 +10,7 @@
 /docs/adr/*.md
 /docs/specs/*.md
 /docs/proposals/*.md
-/docs/bakeoff/
+/docs/bakeoff/**/*.md
 /docs/history.md
 /.claude/scripts/
 /.claude/skills/
@@ -29,6 +29,34 @@
 /.claude/scripts/inbox_boundary.py  @AlexYedi
 /.claude/scripts/output_checks.py   @AlexYedi
 /.claude/scripts/vault.py           @AlexYedi
+/.claude/references/agent-routing.md       @AlexYedi
+/.claude/references/factory-merge-tiers.md @AlexYedi
+/.claude/references/platform-constraints.md @AlexYedi
+/.claude/scripts/substrate.py      @AlexYedi
+/.claude/scripts/market_brief.py   @AlexYedi
+/.claude/scripts/inbox_refresh.py  @AlexYedi
+/.claude/scripts/email_channel.py  @AlexYedi
+/.claude/scripts/sweep_*.py        @AlexYedi
+# Eval and grading files are policy (YED-561, eval-ownership rule, 5 Dec): whatever grades an agent's
+# work is not edited by that agent in the same PR. Mirrors the t2 list in factory-tiers.json.
+/.claude/scripts/test_*.py                 @AlexYedi
+/.claude/scripts/fixtures/                 @AlexYedi
+/.claude/skills/*/fixtures/                @AlexYedi
+/.claude/references/judge.md               @AlexYedi
+/.claude/references/claim-judge-v2-prompt.md @AlexYedi
+/.claude/references/cross-provider-judge.md @AlexYedi
+/.claude/commands/judge-build.md           @AlexYedi
+/.claude/evals/                            @AlexYedi
+/.claude/references/style/registry.yaml    @AlexYedi
+/.claude/references/style/rank-rubric.md   @AlexYedi
+# Supabase boundary (YED-595): the check, its allowlist, and every allowlisted file outside an already-T2 path.
+/.claude/scripts/spine_boundary.py         @AlexYedi
+/.claude/references/spine-boundary-allowlist.json @AlexYedi
+/.claude/scripts/ats_pulse.py              @AlexYedi
+/.claude/scripts/company_signals.py        @AlexYedi
+/.claude/scripts/dockb_common.py           @AlexYedi
+/.claude/scripts/recompute_relevance.py    @AlexYedi
+/.claude/scripts/slice.py                  @AlexYedi
 /supabase/                          @AlexYedi
 **/*.sql                            @AlexYedi
 **/.github/**                       @AlexYedi

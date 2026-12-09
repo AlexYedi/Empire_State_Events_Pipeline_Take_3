@@ -78,7 +78,7 @@ def main():
             if not (HOME / ".ssh/esep_memory").exists():
                 rec("memory", "SKIP", "no esep_memory key")
             else:
-                diff = dry("esep_memory", [f"{LAPTOP}:./"], MINI_MEM, ("--include=*.md", "--exclude=MEMORY.md", "--exclude=*"))
+                diff = dry("esep_memory", [f"{LAPTOP}:./"], MINI_MEM, ("--exclude=MEMORY.md", "--include=*.md", "--exclude=*"))  # YED-563: rsync filters are first-match-wins
                 lap_idx = PRIVATE / "memory-laptop/MEMORY.md"
                 mini_idx = MINI_MEM / "MEMORY.md"
                 missing_lines = []
