@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Demos sound right. Production has to stop right. (Agora, 9 Dec 2026)</title>
+<style>
+/* ---- carousel-base.css (house tokens, YED-259) ---- */
+:root{
+  --ground:#0E1320; --panel:#161D2E; --rule:#2A3550; --ink:#F1F3F8; --muted:#9AA6BF;
+  --accent:#8FE83A; --accent-deep:#1E40AF; --mark:#5B8DEF;
+  --display:"Iowan Old Style","Palatino","Georgia",serif;
+  --body:"Avenir Next","Helvetica Neue",Helvetica,sans-serif;
+  --mono:Menlo,"SF Mono",monospace;
+  color-scheme:dark;
+}
+@page{size:1080px 1350px;margin:0}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--ground);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.slide{width:1080px;height:1350px;background:var(--ground);color:var(--ink);position:relative;padding:110px 96px 96px;display:flex;flex-direction:column;overflow:hidden}
+.slide:not(:last-child){break-after:page}
+h1,h2{font-family:var(--display);font-weight:600;letter-spacing:-.01em;text-wrap:balance}
+h1{font-size:132px;line-height:1.0;margin-top:44px}
+h2{font-size:82px;line-height:1.04;margin-top:28px}
+.sub{font-family:var(--body);font-size:34px;line-height:1.35;color:var(--muted);margin-top:40px;max-width:840px}
+.foot{position:absolute;left:96px;right:96px;bottom:64px;display:flex;justify-content:space-between;align-items:flex-end;font-family:var(--mono);font-size:20px;color:var(--muted)}
+.name{font-family:var(--body);font-weight:600;font-size:24px;color:var(--ink);border-bottom:4px solid var(--accent);padding-bottom:4px}
+.src{max-width:720px;line-height:1.4}
+.page{font-family:var(--mono);font-size:22px;color:var(--muted)}
+
+/* ---- post tokens: topic accent = cobalt (Tech / AI) ----
+   --cobalt is the brief's #1E40AF, used as a FILL (white text on it = 8.6:1).
+   --cobalt-ink is a light tint of the same hue for cobalt TEXT on the dark ground (7.4:1);
+   #1E40AF text on #0E1320 would be ~2:1 and fail the 4.5:1 rule. */
+:root{ --cobalt:#1E40AF; --cobalt-edge:#5B8DEF; --cobalt-ink:#7FA3F5; --base-gray:#CBD5E1; }
+.slide{padding:96px 96px 96px}
+.foot-stack{position:absolute;left:96px;right:96px;bottom:56px;display:flex;flex-direction:column;gap:18px}
+.foot-stack .srcline{font-family:var(--mono);font-size:20px;line-height:1.4;color:var(--muted)}
+.foot-stack .row{display:flex;justify-content:space-between;align-items:flex-end}
+.body{font-family:var(--body)}
+.ci{color:var(--cobalt-ink)}
+
+/* slide 1 */
+.s1 h1{font-size:118px;line-height:1.02;margin-top:30px}
+.s1 h1 .soft{color:var(--muted);display:block}
+.s1 .sub{font-size:30px;margin-top:44px;max-width:860px}
+.labels{margin-top:auto;margin-bottom:120px;display:flex;flex-direction:column;gap:18px;align-items:flex-start}
+.labels span{font-family:var(--mono);font-weight:700;font-size:46px;letter-spacing:.16em;background:var(--cobalt);color:#fff;padding:16px 28px 14px;border-left:8px solid var(--cobalt-edge)}
+
+/* slide 2: range chart */
+.s2 h2{font-size:76px}
+.legend{display:flex;gap:40px;margin-top:26px;font-family:var(--body);font-size:24px;color:var(--ink);align-items:center}
+.legend i{display:inline-block;width:44px;height:22px;vertical-align:-3px;margin-right:12px}
+.sw-solid{background:var(--cobalt);border:3px solid var(--cobalt-edge)}
+.sw-out{border:3px dashed var(--cobalt-ink)}
+.axis{position:relative;height:30px;margin-top:20px;font-family:var(--mono);font-size:20px;color:var(--muted);border-bottom:2px solid var(--rule)}
+.axis span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}
+.axis span:first-child{transform:none}
+.axis span:last-child{transform:translateX(-100%)}
+.rows{display:flex;flex-direction:column;gap:14px;margin-top:16px}
+.r .lab{display:flex;justify-content:space-between;align-items:baseline;font-family:var(--body);font-size:26px;font-weight:600}
+.r .lab em{font-style:normal;font-weight:400;font-size:24px;color:var(--muted)}
+.track{position:relative;height:32px;margin-top:6px;background:linear-gradient(to right,transparent calc(33.333% - 1px),var(--rule) calc(33.333% - 1px),var(--rule) 33.333%,transparent 33.333%,transparent calc(66.667% - 1px),var(--rule) calc(66.667% - 1px),var(--rule) 66.667%,transparent 66.667%)}
+.bar{position:absolute;top:0;height:32px}
+.bar.solid{background:var(--cobalt);border:3px solid var(--cobalt-edge)}
+.bar.out{border:3px dashed var(--cobalt-ink)}
+.bar.gray{background:var(--base-gray)}
+.val{position:absolute;top:1px;font-family:var(--mono);font-size:24px;color:var(--ink);white-space:nowrap}
+.val.in{color:#0E1320;font-weight:700;left:14px}
+.divider{border-top:2px solid var(--muted);margin-top:20px}
+.sumnote{font-family:var(--body);font-size:22px;color:var(--muted);margin-top:4px}
+.callout{margin-top:24px;border-left:8px solid var(--cobalt-edge);background:var(--cobalt);padding:14px 24px;font-family:var(--display);font-size:31px;line-height:1.2;color:#fff}
+.callout small{display:block;font-family:var(--body);font-size:22px;color:#DCE5FB;margin-top:4px}
+
+/* slide 3: gate diagram */
+.s3 h2{font-size:68px;white-space:nowrap}
+.lane{margin-top:30px}
+.lane-title{font-family:var(--mono);font-size:22px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:16px}
+.lane-title b{color:var(--ink);font-weight:700}
+.flow{display:flex;align-items:stretch}
+.node{border:2px solid var(--muted);padding:14px 18px;font-family:var(--body);font-size:26px;font-weight:600;line-height:1.2;display:flex;flex-direction:column;justify-content:center}
+.node small{font-weight:400;font-size:22px;color:var(--muted);margin-top:6px;line-height:1.3}
+.arrow{flex:0 0 46px;display:flex;align-items:center;justify-content:center}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.branch{display:flex;flex-direction:column;align-items:stretch}
+.branch .cond{font-family:var(--body);font-size:26px;font-weight:600;line-height:1.2}
+.branch .rule{font-family:var(--body);font-size:24px;color:var(--muted);margin-top:4px;line-height:1.25}
+.branch .rule.ci{color:var(--cobalt-ink);font-weight:700}
+.vdown{height:46px;display:flex;justify-content:flex-start;padding-left:30px;align-items:center;font-family:var(--body);font-size:22px;color:var(--muted);gap:12px}
+.ship{border:2px solid var(--ink);font-family:var(--body);font-size:28px;font-weight:700;padding:14px 20px;text-align:center}
+.halt{background:var(--cobalt);border:3px solid var(--cobalt-edge);color:#fff;font-family:var(--body);font-size:26px;padding:12px 20px;line-height:1.25}
+.halt b{font-family:var(--mono);letter-spacing:.12em;font-size:28px;display:block}
+.flow2 .node{flex:1 1 0;font-size:24px;padding:14px 12px;text-align:center;align-items:center}
+.flow2 .arrow{flex:0 0 30px}
+.flow2 .node.end{border-color:var(--ink);font-weight:700}
+.note{font-family:var(--body);font-size:24px;color:var(--muted);margin-top:16px;line-height:1.3}
+.footline{font-family:var(--body);font-size:24px;color:var(--ink);margin-top:24px;padding-top:16px;border-top:2px solid var(--rule);line-height:1.3}
+
+/* slide 4: forecast table */
+.s4 h2{font-size:76px}
+table{border-collapse:collapse;width:100%;margin-top:40px;font-family:var(--body)}
+th{font-family:var(--mono);font-size:20px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:400;text-align:left;padding:0 0 12px;border-bottom:2px solid var(--rule)}
+th.cb{color:var(--cobalt-ink)}
+td{vertical-align:top;padding:18px 0;border-bottom:1px solid var(--rule);font-size:28px;line-height:1.22}
+td.f{width:50%;padding-right:22px}
+td.w{width:28%;padding-right:18px;font-size:24px;color:var(--muted);line-height:1.25}
+td.w b{color:var(--ink);font-weight:600}
+td.c{width:22%}
+td.c .d{font-family:var(--display);font-weight:600;font-size:36px;color:var(--cobalt-ink);display:block;line-height:1.05}
+td.c small{display:block;font-size:20px;color:var(--muted);margin-top:4px;line-height:1.25}
+td.f small{display:block;font-size:22px;color:var(--muted);margin-top:6px}
+.tfoot{font-family:var(--body);font-size:26px;color:var(--ink);margin-top:22px}
+
+/* slide 5: scorecard */
+.s5 h2{font-size:76px}
+.score{margin-top:38px;display:flex;flex-direction:column;gap:12px}
+.srow{display:grid;grid-template-columns:270px 290px 1fr;align-items:center;gap:20px;padding:16px 20px;border:2px solid var(--rule)}
+.srow.added{border:4px solid var(--accent)}
+.dim{font-family:var(--body);font-weight:700;font-size:28px;line-height:1.15}
+.chip{display:inline-flex;align-items:center;gap:10px;font-family:var(--mono);font-weight:700;font-size:20px;letter-spacing:.06em;padding:8px 12px;line-height:1.2}
+.chip.held{background:var(--cobalt);color:#fff;border:2px solid var(--cobalt-edge)}
+.chip.open{border:2px dashed var(--cobalt-ink);color:var(--cobalt-ink)}
+.chip.add{border:2px solid var(--cobalt-edge);color:var(--ink);background:transparent}
+.chip svg{flex:0 0 auto}
+.why{font-family:var(--body);font-size:24px;color:var(--muted);line-height:1.25}
+.close{font-family:var(--display);font-weight:600;font-size:66px;line-height:1.08;margin-top:46px;text-wrap:balance}
+</style>
+</head>
+<body>
+
+<!-- ============ SLIDE 1 / 5 — Hook ============ -->
+<!-- ALT: Title card saying a voice demo is judged on sound while production is judged on whether you can inspect, evaluate and stop it, with the event name and date. -->
+<section class="slide s1">
+  <h1><span class="soft">Demos sound right.</span>Production has to stop right.</h1>
+  <p class="sub">Notes from Agora’s “From Prototype to Production: Scaling Voice AI” panel · NYC · 9 Dec 2026.</p>
+  <div class="labels"><span>INSPECT</span><span>EVALUATE</span><span>STOP</span></div>
+  <div class="foot"><span class="name">Alex Yedi</span><span class="page">1 / 5 →</span></div>
+</section>
+
+<!-- ============ SLIDE 2 / 5 — Evidence ============ -->
+<!-- ALT: Bar chart of a cascaded voice turn: speech-to-text 100–200 ms, LLM first token 700–1,600 ms, text-to-speech 200–400 ms, plus 400–500 ms per tool call, totalling about 1.0–2.2 seconds before tools, against under 500 ms for speech-to-speech. -->
+<section class="slide s2">
+  <h2>Where a voice turn’s milliseconds go</h2>
+  <div class="legend"><span><i class="sw-solid"></i>range Sri gave</span><span><i class="sw-out"></i>optional add-on</span></div>
+  <div class="axis"><span style="left:0">0 ms</span><span style="left:33.333%">1,000</span><span style="left:66.667%">2,000</span><span style="left:100%">3,000 ms</span></div>
+  <div class="rows">
+    <div class="r"><div class="lab">Speech-to-text</div>
+      <div class="track"><div class="bar solid" style="left:3.333%;width:3.333%"></div><span class="val" style="left:calc(6.667% + 14px)">100–200 ms</span></div></div>
+    <div class="r"><div class="lab">LLM, time to first token <em>≤300 ms possible, “at the cost of quality”</em></div>
+      <div class="track"><div class="bar solid" style="left:23.333%;width:30%"></div><span class="val" style="left:calc(53.333% + 14px)">700–1,600 ms</span></div></div>
+    <div class="r"><div class="lab">Text-to-speech <em>sub-200 ms at a higher cost</em></div>
+      <div class="track"><div class="bar solid" style="left:6.667%;width:6.667%"></div><span class="val" style="left:calc(13.333% + 14px)">200–400 ms</span></div></div>
+    <div class="r"><div class="lab">Each tool call</div>
+      <div class="track"><div class="bar out" style="left:13.333%;width:3.333%"></div><span class="val" style="left:calc(16.667% + 14px)">+400–500 ms</span></div></div>
+  </div>
+  <div class="divider"></div>
+  <div class="rows" style="margin-top:18px">
+    <div class="r"><div class="lab">Cascade, no tools: ~1.0–2.2 s · with one tool call: ~1.4–2.7 s</div>
+      <div class="track"><div class="bar solid" style="left:33.333%;width:40%;height:14px"></div><div class="bar out" style="left:46.667%;width:43.333%;top:18px;height:14px"></div></div>
+      <div class="sumnote">sum of the ranges above; our arithmetic, not a measured end-to-end figure</div></div>
+    <div class="r"><div class="lab">Speech-to-speech, time to first byte: under 500 ms.</div>
+      <div class="track"><div class="bar gray" style="left:0;width:16.667%"><span class="val in">&lt;500</span></div></div></div>
+  </div>
+  <div class="callout">“the majority of the latency here goes into the LLM”<small>Sri Raghu Malireddi, Moss</small></div>
+  <div class="foot-stack">
+    <div class="srcline">Source: Sri Raghu Malireddi (Moss), Agora panel, 9 Dec 2026. Totals: our sum of the stated ranges.</div>
+    <div class="row"><span class="name">Alex Yedi</span><span class="page">2 / 5 →</span></div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 3 / 5 — Mechanism ============ -->
+<!-- ALT: Flow diagram of two release gates: Doctronic tests each weekly release on about 300 simulated patients, lets other metrics drop up to 2–3% but halts on any missed red flag, and OpenAI's advice for model migrations is to run the full eval set, then A/B test and canary. -->
+<section class="slide s3">
+  <h2>The release gate, drawn out</h2>
+
+  <div class="lane">
+    <div class="lane-title"><b>Doctronic, weekly release</b> · Aaron</div>
+    <div class="flow">
+      <div class="node" style="flex:0 0 220px">Release candidate</div>
+      <div class="arrow"><svg width="40" height="20" viewBox="0 0 40 20"><path d="M0 10H32M24 3l9 7-9 7" fill="none" stroke="#9AA6BF" stroke-width="3"/></svg></div>
+      <div class="node" style="flex:1">~300 simulated patients<small>set up by internal doctors; personas rotated: “still gonna overfit at some point”</small></div>
+    </div>
+    <!-- connector: down from the patients box to a split diamond, then out to two branches -->
+    <svg width="888" height="100" viewBox="0 0 888 100" style="display:block">
+      <path d="M577 0V26" stroke="#9AA6BF" stroke-width="3"/>
+      <path d="M577 26l24 24-24 24-24-24z" fill="none" stroke="#F1F3F8" stroke-width="3"/>
+      <path d="M553 50H40V92M33 82l7 12 7-12" fill="none" stroke="#9AA6BF" stroke-width="3"/>
+      <path d="M577 74V80H498V92M491 82l7 12 7-12" fill="none" stroke="#7FA3F5" stroke-width="3"/>
+    </svg>
+    <div class="split">
+      <div class="branch">
+        <div class="cond">Other metrics (completeness, precision)</div>
+        <div class="rule">may drop “maybe 2–3%” max</div>
+        <div class="vdown"><svg width="20" height="40" viewBox="0 0 20 40"><path d="M10 0V32M3 24l7 10 7-10" fill="none" stroke="#9AA6BF" stroke-width="3"/></svg></div>
+        <div class="ship">Ship</div>
+      </div>
+      <div class="branch">
+        <div class="cond">Red-flag list</div>
+        <div class="rule ci">0 drops allowed</div>
+        <div class="vdown"><svg width="20" height="40" viewBox="0 0 20 40"><path d="M10 0V32M3 24l7 10 7-10" fill="none" stroke="#7FA3F5" stroke-width="3"/></svg>a miss</div>
+        <div class="halt"><b>HALT</b>“It automatically stops everything.”</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lane" style="margin-top:44px">
+    <div class="lane-title"><b>Model migration</b> · Sid Rampally, OpenAI</div>
+    <div class="flow flow2">
+      <div class="node">New model</div>
+      <div class="arrow"><svg width="26" height="20" viewBox="0 0 26 20"><path d="M0 10H20M13 3l9 7-9 7" fill="none" stroke="#9AA6BF" stroke-width="3"/></svg></div>
+      <div class="node" style="flex-grow:1.4">Full eval set, every time</div>
+      <div class="arrow"><svg width="26" height="20" viewBox="0 0 26 20"><path d="M0 10H20M13 3l9 7-9 7" fill="none" stroke="#9AA6BF" stroke-width="3"/></svg></div>
+      <div class="node">A/B test</div>
+      <div class="arrow"><svg width="26" height="20" viewBox="0 0 26 20"><path d="M0 10H20M13 3l9 7-9 7" fill="none" stroke="#9AA6BF" stroke-width="3"/></svg></div>
+      <div class="node">Canary rollout</div>
+      <div class="arrow"><svg width="26" height="20" viewBox="0 0 26 20"><path d="M0 10H20M13 3l9 7-9 7" fill="none" stroke="#9AA6BF" stroke-width="3"/></svg></div>
+      <div class="node end" style="flex-grow:.7">Ship</div>
+    </div>
+    <div class="note">Coverage check first: some teams’ evals cover “a third or even less” of what the agent does.</div>
+  </div>
+
+  <div class="footline">Doctronic does not run voice in production yet; this is the gate on its current product.</div>
+
+  <div class="foot-stack">
+    <div class="srcline">Source: Aaron (Doctronic) and Sid Rampally (OpenAI), Agora panel, 9 Dec 2026.</div>
+    <div class="row"><span class="name">Alex Yedi</span><span class="page">3 / 5 →</span></div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 4 / 5 — Counterpoint ============ -->
+<!-- ALT: Table of five forecasts from the panel, each with its speaker and a check-by date in June or December 2027, including commoditized speech-to-speech models, a possible shift away from cascades, cheaper voice inference, and LLM-native devices replacing smart speakers. -->
+<section class="slide s4">
+  <h2>The panel’s forecasts, with check-by dates</h2>
+  <table>
+    <thead><tr><th>Forecast</th><th>Who</th><th class="cb">Check by</th></tr></thead>
+    <tbody>
+      <tr><td class="f">Speech-to-speech models “are gonna become more commoditized”</td>
+          <td class="w"><b>Mahan Salehi</b> (NVIDIA)</td>
+          <td class="c"><span class="d">Dec 2027</span><small>“over the next year or so”</small></td></tr>
+      <tr><td class="f">Cascade for complex agents “might” flip to speech-to-speech</td>
+          <td class="w"><b>Sri Raghu Malireddi</b> (Moss), <b>Mahan Salehi</b> (NVIDIA)</td>
+          <td class="c"><span class="d">Jun 2027</span><small>six months</small></td></tr>
+      <tr><td class="f">“maybe” post-training as a service becomes a commodity</td>
+          <td class="w"><b>Sri Raghu Malireddi</b> (Moss)</td>
+          <td class="c"><span class="d">Jun 2027</span><small>six months</small></td></tr>
+      <tr><td class="f">Voice models get cheaper as inference optimizations reach voice<small>baseline today: GPT-Live $0.05/min plus the backend model</small></td>
+          <td class="w"><b>Sid Rampally</b> (OpenAI)</td>
+          <td class="c"><span class="d">Dec 2027</span><small>“in the next year”</small></td></tr>
+      <tr><td class="f">Echo Dots “will be a thing of the past” (voice plus hardware)</td>
+          <td class="w"><b>Sid Rampally</b> (OpenAI)</td>
+          <td class="c"><span class="d">Dec 2027</span><small>the next year</small></td></tr>
+    </tbody>
+  </table>
+  <p class="tfoot">Hedges as spoken. Revisit at each date.</p>
+  <div class="foot-stack">
+    <div class="srcline">Source: Agora panel, 9 Dec 2026 (quotes M40, M23, R12, R33, S24, S18). GPT-Live price: OpenAI model docs.</div>
+    <div class="row"><span class="name">Alex Yedi</span><span class="page">4 / 5 →</span></div>
+  </div>
+</section>
+
+<!-- ============ SLIDE 5 / 5 — CTA ============ -->
+<!-- ALT: Scorecard of a working thesis about what voice demos skip: latency, context and graceful failure held, transport went untested, and the room added cost per successful call, ending with the question of which vendor can quote that cost. -->
+<section class="slide s5">
+  <h2>Five things the demo skips, scored</h2>
+  <div class="score">
+    <div class="srow"><div class="dim">Latency</div>
+      <div><span class="chip held"><svg width="18" height="18"><circle cx="9" cy="9" r="8" fill="#fff"/></svg>HELD</span></div>
+      <div class="why">700 ms still lost users</div></div>
+    <div class="srow"><div class="dim">Transport</div>
+      <div><span class="chip open"><svg width="18" height="18"><circle cx="9" cy="9" r="7" fill="none" stroke="#7FA3F5" stroke-width="2.5"/></svg>UNTESTED</span></div>
+      <div class="why">barely came up</div></div>
+    <div class="srow"><div class="dim">Context</div>
+      <div><span class="chip held"><svg width="18" height="18"><circle cx="9" cy="9" r="8" fill="#fff"/></svg>HELD</span></div>
+      <div class="why">100k–200k tokens a turn without retrieval</div></div>
+    <div class="srow"><div class="dim">Graceful failure</div>
+      <div><span class="chip held"><svg width="40" height="18"><circle cx="9" cy="9" r="8" fill="#fff"/><circle cx="30" cy="9" r="8" fill="#fff"/></svg>HELD, STRONGEST</span></div>
+      <div class="why">the red-flag gate</div></div>
+    <div class="srow added"><div class="dim">Cost per successful call</div>
+      <div><span class="chip add"><svg width="18" height="18"><path d="M9 1V17M1 9H17" stroke="#F1F3F8" stroke-width="4"/></svg>ADDED BY THE ROOM</span></div>
+      <div class="why">no one had the number</div></div>
+  </div>
+  <p class="close">Who on your vendor list can quote the fifth one?</p>
+  <div class="foot-stack">
+    <div class="srcline">Source: Agora panel, 9 Dec 2026 (A02, R25, A20–A22, M34); scoring is the author’s.</div>
+    <div class="row"><span class="name">Alex Yedi</span><span class="page">5 / 5</span></div>
+  </div>
+</section>
+
+</body>
+</html>
