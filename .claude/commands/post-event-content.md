@@ -52,7 +52,7 @@ debrief is honest about being thin, and it can be upgraded to a full run later.
 ## Required inputs
 
 1. **Event name** — fuzzy-match-friendly. The command resolves it against the Notion Events DB by title similarity, then anchors downstream lookups.
-2. **Transcript** — resolved in Step 2: a **Supercut** recording (default; needs the Supercut MCP or `SUPERCUT_API` in `.env`), else an audio file, else a paste.
+2. **Transcript** — resolved in Step 2: Alex's recording, transcript and photos in **Google Drive** (default since 2026-12-10), else a **Supercut** recording, else an audio file, else a paste.
 
 
 **Step 1.0 — CLAIM THE EVENT before anything else (YED-213, added 2026-09-24).** Git isolation does not isolate
@@ -125,11 +125,18 @@ mkdir -p "$WD"   # .claude/.state/post-event/<slug>/
 Never write a working file under `Event Content/`: the event folder holds Alex's uploads and the rendered finals
 (`post-event/*.html`, `*.pdf`) only. CI fails on any tracked file a `.gitignore` rule matches.
 
-## Step 2 — Get the transcript (Supercut → audio file → manual paste)
+## Step 2 — Get the transcript (Google Drive → Supercut → audio file → manual paste)
 
-Three paths, in order of preference. Every path ends with the transcript saved to `event-transcripts/YYYY-MM-DD_<Event>.md`, and Step 3.5 conditioning then runs on it unchanged. Reference: `.claude/references/supercut.md`.
+Four paths, in order of preference. Every path ends with the transcript saved to `event-transcripts/YYYY-MM-DD_<Event>.md`, and Step 3.5 conditioning then runs on it unchanged. Reference: `.claude/references/supercut.md`.
 
-### 2A — Supercut recording (PREFERRED — Supercut Pro, 2026-09-28)
+### 2-Drive — Google Drive (DEFAULT since 2026-12-10)
+Alex puts every event's recording (`.m4a`), phone-recorder transcript (plain text named after the event) and photos (`PXL_*.jpg`) in Google Drive, the one store his phone, the Mac mini and the laptop all reach.
+1. **Find them** with the Drive MCP, not a filesystem crawl (a `find` over `~/Library/CloudStorage` timed out on 12/10): `search_files` with `createdTime > '<event start, UTC>'` and an audio/text/image `mimeType` clause, or `title contains '<event title words>'`. Photos are named `PXL_<UTC timestamp>`, so match them to the event window in UTC (an evening ET event spans two UTC dates).
+2. **Transcript (text)**: `download_file_content` saves it to disk. Copy it into `$WD`. It is a Pixel Recorder export: pause-based `[Speaker N]` labels, weak proper nouns. Cross-check only.
+3. **Audio**: the Drive connector refuses files over 10 MB, so read it from the local mirror (`~/Library/CloudStorage/GoogleDrive-<account>/My Drive/...`). If a read hangs at 0 bytes (Drive for desktop not hydrating; seen 12/10), stop and ask Alex to put the file on the Desktop or mark it "Available offline". Don't download it through the browser without his OK. Then run **2B** on it. ElevenLabs spends credits, so confirm the run with Alex (12/10: approved for that event).
+4. Persist as in 2A step 3. A panel on one passed mic diarizes into one or two speaker ids: Step 3.5 attributes by content.
+
+### 2A — Supercut recording (fallback since 2026-12-10; was preferred from 2026-09-28)
 1. **Find the recording.** MCP first: run ToolSearch `supercut` and use its `list_recordings` tool (parent thread only; connectors don't work in subagents). If the MCP isn't loaded this session, use REST (curl, since Cloudflare blocks Python's default user agent):
    ```bash
    set -a; source ./.env; set +a
@@ -641,6 +648,7 @@ All drafts in needs_review. Edit in Notion → mark approved when ready to ship.
 
 ## Failure modes
 
+- **Nothing in Drive** — check the event window in UTC and the `(Owned) Professional` folder; then try Supercut (2A).
 - **No Supercut match** — try `list=shared` and a wider date window once; still nothing → offer 2B (audio file) or 2C (paste). Never guess between two plausible recordings; ask Alex.
 - **Supercut transcript `pending`/`processing`** — not final. Tell Alex and stop; do not draft from a partial transcript.
 - **Supercut transcript `failed`/`unavailable`** — final (e.g. no audio). Fall back to 2B/2C.
