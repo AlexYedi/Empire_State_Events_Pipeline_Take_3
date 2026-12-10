@@ -8,6 +8,7 @@ This script closes that gap with code. After the writer returns, the PARENT runs
 every page the manifest says was created or updated over the Notion REST API (no model in the loop) and compares:
 
   * properties: every property the payload set must read back with the same value;
+  * icon: an `icon` image URL (a People page's headshot) must read back as that page's external icon;
   * body: a create's `content` (or an update's replace_content `content`) must match the page word for word;
     each `content_updates[].new_str` must appear on the page as a contiguous word run.
 
@@ -233,8 +234,18 @@ def prop_problems(want: dict, page: dict) -> tuple[list[str], list[str]]:
 # ---------------------------------------------------------------------------------------------
 # one operation
 # ---------------------------------------------------------------------------------------------
+def icon_problems(op: dict, page: dict) -> list[str]:
+    want = op.get("icon")
+    if not isinstance(want, str) or not re.match(r"^https?://", want.strip()):
+        return []   # emoji icons are not compared
+    ic = page.get("icon") or {}
+    got = (ic.get(ic.get("type") or "") or {}).get("url") if isinstance(ic, dict) else None
+    return [] if got == want.strip() else [f"icon: want {want.strip()[:80]} got {str(got)[:80]}"]
+
+
 def check_op(op: dict, page: dict, blocks: list | None) -> dict:
     fails, notes = prop_problems(op.get("properties") or {}, page)
+    fails += icon_problems(op, page)
     body = None
     if blocks is not None:
         got = tokens(page_text(blocks))
@@ -366,6 +377,11 @@ def selftest() -> int:
     ok("properties: a dropped select update is a FAIL (YED-286)", f and "needs_review" in f[0])
     f, _ = prop_problems({"date:Event Date:start": "2026-12-01"}, page)
     ok("properties: stale date is a FAIL (YED-286 Last Researched)", bool(f))
+    hs = "https://images.lumacdn.com/avatars/p.jpg"
+    ok("icon: the headshot reads back as the external icon",
+       icon_problems({"icon": hs}, {"icon": {"type": "external", "external": {"url": hs}}}) == [])
+    ok("icon: a missing headshot icon is a FAIL", bool(icon_problems({"icon": hs}, {"icon": None})))
+    ok("icon: an emoji icon is not compared", icon_problems({"icon": "🎤"}, {}) == [])
     f, _ = prop_problems({"Missing": "x"}, page)
     ok("properties: a property the page lacks is a FAIL", f and "not on the page" in f[0])
     f, n = prop_problems({"Email": "x@y.test"}, page)
