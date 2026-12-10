@@ -149,8 +149,8 @@ def image_problems(tag, o):
             p = url_problem(icon.strip())
             if p:
                 out.append(f"{tag} icon {p}")
-    bodies = [o.get("content")] + [cu.get("new_str") for cu in (o.get("content_updates") or [])
-                                    if isinstance(cu, dict)]
+    cus = o.get("content_updates") if isinstance(o.get("content_updates"), list) else []   # shape: body_problems
+    bodies = [o.get("content")] + [cu.get("new_str") for cu in cus if isinstance(cu, dict)]
     for b in bodies:
         if not isinstance(b, str):
             continue
@@ -550,6 +550,19 @@ def selftest():
     ck("image: a body headshot on an expiring link refused",
        bool(hits(pay([create_op(content="#### Pat Lee\n\n![Pat Lee](https://b.example/p.jpg?Expires=99)\n")]),
                  "image https://b.example")))
+    ck("icon: a Google signed image refused (shared headshots check)",
+       bool(hits(pay([update_op(icon="https://storage.googleapis.com/b/p.jpg?X-Goog-Expires=60&X-Goog-Signature=a")]),
+                 "icon signed")))
+    ck("image: an Azure SAS body image refused",
+       bool(hits(pay([update_op(content_updates=[{"old_str": "⟦research-brief⟧",
+                                                  "new_str": "![P](https://a.blob.core.windows.net/c/p.jpg?se=1&sig=x)"
+                                                             "⟦research-brief⟧"}])]), "Azure SAS")))
+    for bad in (5, {"old_str": "x", "new_str": "y"}, "text"):
+        try:
+            ck(f"body: content_updates={type(bad).__name__} is a field error, not a crash",
+               bool(hits(pay([update_op(content_updates=bad)]), "must be a non-empty list")))
+        except Exception as e:  # noqa: BLE001 (the test is that nothing raises)
+            ck(f"body: content_updates={type(bad).__name__} raised {type(e).__name__}", False)
     ck("frozen_statuses: non-list rejected",
        bool(hits(pay([update_op(frozen_statuses="scheduled")]), "'frozen_statuses' must be a list")))
 
