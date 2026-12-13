@@ -1,6 +1,6 @@
 # ADR-18: Email as a near-real-time channel, slice one: hiring + information (email is a pointer, not a source)
 
-**Status:** **Proposed 2026-12-05.** Alex made every choice below in YED-569 (council 5 Dec; his decisions and thresholds are in that issue's comments). It becomes Accepted when he merges the build (YED-571).
+**Status:** **Accepted 2026-12-05** (Alex merged the build, PR #476, `67e7b09`). Proposed the same day: Alex made every choice below in YED-569 (council 5 Dec; his decisions and thresholds are in that issue's comments).
 **Supersedes [ADR-11](ADR-11-retire-inbox-signal-lane.md) for this lane only:** ADR-11 retired the `/scan-inbox` miner. That retirement stands: nothing archived comes back, and no `gmail.modify` scope returns. This ADR opens a different, read-only lane in its place. It builds on [ADR-16](ADR-16-research-email-claims.md) (`email_signal` stays private) and [ADR-17](ADR-17-inbox-event-day-refresh.md) (the only public route is a web-verified page), and reverses neither.
 **Governs:** how Gmail is read on a schedule, which process may read email bodies, what is written where, and how the lane is measured and revisited.
 **Council:** Claude (Fable), Gemini and Codex, blind then cross-answered: `.claude/.state/alt/council-20261205-044226/transcript.md` (private).
@@ -64,3 +64,10 @@ ADR-7's lane died for three reasons, and the council agreed a cron alone would n
 - **Measurement:** null baseline is 0 email items surfaced per day and 0% recall.
   - The first two live weeks report raw counts: items carded, urgent pings, tags (act / knew it / noise), claims written and cited, auditor misses, and private leaks (must be 0).
 - **Reversing:** stop the two LaunchAgents, delete the token, and revoke the grant in Google Account settings. Write a new ADR to record it.
+
+## Status history
+
+| Date | Status | Note |
+|---|---|---|
+| 2026-12-05 | Proposed | Written with the YED-571 build. |
+| 2026-12-05 | Accepted | Alex merged PR #476 after two live dry runs on the mini (no writes, no Linear). |
