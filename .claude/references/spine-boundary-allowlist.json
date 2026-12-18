@@ -117,18 +117,6 @@
    "reason": "builds or loads the twin over psql; reads prod/gtm-os over REST GET"
   },
   {
-   "path": "supabase/scripts/carry_forward_canonical.py",
-   "target": "prod",
-   "mode": "no_spine_client",
-   "reason": "one-shot carry-forward of topic_intelligence tables (no person or contact columns), raw POST outside spine_client; ARCHIVE PENDING Alex's go (YED-595)"
-  },
-  {
-   "path": "supabase/scripts/carry_forward_topic_intelligence.py",
-   "target": "prod",
-   "mode": "no_spine_client",
-   "reason": "one-shot carry-forward of topic_intelligence tables (no person or contact columns), raw POST outside spine_client; ARCHIVE PENDING Alex's go (YED-595)"
-  },
-  {
    "path": "supabase/scripts/healthcheck_2b.py",
    "target": "prod",
    "mode": "no_spine_client",
