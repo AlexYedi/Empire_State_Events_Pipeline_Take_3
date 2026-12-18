@@ -1,0 +1,6 @@
+.env
+.claude/settings.local.json
+.claude/references/me-model.md
+.claude/references/target-companies.md
+.claude/references/inbox-allowlist.md
+.claude/references/inbox-denylist.md
