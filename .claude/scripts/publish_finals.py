@@ -14,8 +14,12 @@ The finals root is $ESEP_FINALS_ROOT, else the one Google Drive account under
 (exit 2): a final that silently stays on one machine is the failure this exists to prevent.
 
 Usage:
-  publish_finals.py <file-or-dir>... [--event NAME] [--dry-run]   # dirs: final types only, recursive
+  publish_finals.py <file>... [--event NAME] [--dry-run]
   publish_finals.py --selftest
+Files only, never folders (a folder sweep picked up recordings and vendor decks in review): each file
+must be a regular file (no symlinks) with a final type (pdf, html, png, jpg, svg, gif, webp). All files
+in one call belong to one event. Files are staged in `.partial-<stamp>-<host>` and renamed into place
+only after every hash checks, so a failed publish never looks like the newest final.
 Prints a JSON report. render_carousel.py calls publish() after every passing render of a file
 inside an `Event Content/` folder.
 """
@@ -31,9 +35,8 @@ import subprocess
 import sys
 import tempfile
 
-FINAL_SUFFIXES = {".pdf", ".html", ".htm", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".mp4", ".webp"}
+FINAL_SUFFIXES = {".pdf", ".html", ".htm", ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp"}
 FINALS_DIRNAME = "ESEP Finals"
-SKIP_PREFIXES = (".probe-", ".x-export-")  # render_carousel temp files
 
 
 class PublishError(Exception):
@@ -67,22 +70,26 @@ def event_name_for(path):
 
 
 def collect(paths):
-    """(source, relative name) pairs. Files are taken as given; dirs contribute final types only."""
-    out = []
+    """(source, name) pairs: regular files of a final type, unique names. Anything else is an error."""
+    out, seen = [], set()
     for p in map(pathlib.Path, paths):
-        if p.is_file():
-            out.append((p, p.name))
-        elif p.is_dir():
-            for f in sorted(p.rglob("*")):
-                if (f.is_file() and f.suffix.lower() in FINAL_SUFFIXES
-                        and not f.name.startswith(SKIP_PREFIXES)
-                        and not any(part.startswith(".") for part in f.relative_to(p).parts)):
-                    out.append((f, str(f.relative_to(p))))
-        else:
-            raise PublishError(f"not found: {p}")
+        if p.is_symlink() or not p.is_file():
+            raise PublishError(f"not a regular file (folders and symlinks are refused): {p}")
+        if p.suffix.lower() not in FINAL_SUFFIXES:
+            raise PublishError(f"not a final type ({', '.join(sorted(FINAL_SUFFIXES))}): {p}")
+        if p.name in seen:
+            raise PublishError(f"two files named {p.name}: publish them in separate calls")
+        seen.add(p.name)
+        out.append((p, p.name))
     if not out:
         raise PublishError("nothing to publish")
     return out
+
+
+def check_event(event):
+    if not event or event in (".", "..") or "/" in event or "\\" in event or event.startswith("."):
+        raise PublishError(f"bad event name: {event!r}")
+    return event
 
 
 def sha256(path):
@@ -113,9 +120,13 @@ def git_sha(path):
 
 def publish(paths, event=None, dry_run=False, root=None, now=None, host=None):
     items = collect(paths)
-    event = event or event_name_for(items[0][0])
     if not event:
-        raise PublishError("cannot tell the event: pass --event or publish from inside 'Event Content/<event>/'")
+        found = {event_name_for(src) for src, _ in items}
+        if None in found or len(found) != 1:
+            raise PublishError("cannot tell one event from these files: pass --event, or publish files "
+                               f"from a single 'Event Content/<event>/' folder (found {sorted(map(str, found))})")
+        event = found.pop()
+    event = check_event(event)
     root = pathlib.Path(root) if root else finals_root()
     stamp = (now or dt.datetime.now(dt.UTC)).strftime("%Y%m%dT%H%M%SZ")
     host = (host or host_name()).split(".")[0]
@@ -125,17 +136,20 @@ def publish(paths, event=None, dry_run=False, root=None, now=None, host=None):
     if dry_run:
         report["ok"] = True
         return report
-    dest.mkdir(parents=True, exist_ok=False)  # write-once: a reused folder is an error, never a merge
+    if dest.exists():
+        raise FileExistsError(f"write-once: {dest} already exists")
+    staging = dest.with_name(".partial-" + dest.name)
+    staging.mkdir(parents=True, exist_ok=False)
     manifest = {"event": event, "host": host, "published_utc": stamp, "git": git_sha(items[0][0]), "files": []}
     for src, name in items:
-        target = dest / name
-        target.parent.mkdir(parents=True, exist_ok=True)
+        target = staging / name
         shutil.copy2(src, target)
         want = sha256(src)
         if sha256(target) != want:
-            raise PublishError(f"hash mismatch after copy: {target}")
+            raise PublishError(f"hash mismatch after copy, left in {staging}: {name}")
         manifest["files"].append({"name": name, "sha256": want, "bytes": target.stat().st_size, "src": str(src)})
-    (dest / "MANIFEST.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    (staging / "MANIFEST.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    staging.rename(dest)  # the finished folder appears only once every file has checked out
     report["ok"] = True
     report["count"] = len(items)
     return report
@@ -147,79 +161,80 @@ def selftest():
     def ck(name, cond):
         checks.append((name, bool(cond)))
 
+    def raises(fn, exc=PublishError):
+        try:
+            fn()
+        except exc:
+            return True
+        return False
+
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
         ev = t / "repo" / "Event Content" / "12 10 26 Some Event?"
+        other = t / "repo" / "Event Content" / "12 09 26 Other"
         (ev / "post-event").mkdir(parents=True)
+        other.mkdir(parents=True)
         (ev / "carousel.html").write_text("<html></html>")
         (ev / "carousel.pdf").write_bytes(b"%PDF-1.4 x")
-        (ev / "post-event" / "notes.txt").write_text("transcript, not a final")
-        (ev / "post-event" / "slide.png").write_bytes(b"png")
-        (ev / ".probe-abc.html").write_text("temp")
+        (ev / "post-event" / "carousel.pdf").write_bytes(b"%PDF-1.4 y")
+        (ev / "notes.txt").write_text("transcript, not a final")
+        (ev / ".env").write_text("KEY=secret")
+        (other / "o.pdf").write_bytes(b"o")
+        (ev / "link.pdf").symlink_to(ev / "carousel.pdf")
         drive = t / "Drive"
         drive.mkdir()
         now = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.UTC)
+        pub = lambda files, **kw: publish(files, root=drive, now=now, **kw)
 
         ck("event name: read from the Event Content/<event> folder",
            event_name_for(ev / "carousel.pdf") == "12 10 26 Some Event?")
         ck("event name: None outside Event Content", event_name_for(t / "x.pdf") is None)
 
-        names = sorted(n for _, n in collect([ev]))
-        ck("collect: a folder yields final types only, skipping text and render temp files",
-           names == ["carousel.html", "carousel.pdf", "post-event/slide.png"])
-
-        r = publish([ev / "carousel.pdf", ev / "carousel.html"], root=drive, now=now, host="esep-mini.local")
+        r = pub([ev / "carousel.pdf", ev / "carousel.html"], host="esep-mini.local")
         dest = pathlib.Path(r["dest"])
         ck("publish: write-once folder named <event>/<UTC stamp>-<short host>",
            dest == drive / "12 10 26 Some Event?" / "20261218T150000Z-esep-mini")
-        ck("publish: files copied byte for byte",
-           (dest / "carousel.pdf").read_bytes() == b"%PDF-1.4 x")
+        ck("publish: files copied byte for byte", (dest / "carousel.pdf").read_bytes() == b"%PDF-1.4 x")
         m = json.loads((dest / "MANIFEST.json").read_text())
         ck("publish: manifest lists each file with its sha256",
            {f["name"] for f in m["files"]} == {"carousel.pdf", "carousel.html"}
            and all(len(f["sha256"]) == 64 for f in m["files"]))
+        ck("publish: no .partial staging folder is left after success",
+           not any(p.name.startswith(".partial-") for p in dest.parent.iterdir()))
+        ck("publish: the same stamp folder is never reused",
+           raises(lambda: pub([ev / "carousel.pdf"], host="esep-mini"), FileExistsError))
 
-        try:
-            publish([ev / "carousel.pdf"], root=drive, now=now, host="esep-mini")
-            ck("publish: the same stamp folder is never reused", False)
-        except FileExistsError:
-            ck("publish: the same stamp folder is never reused", True)
-
-        d = publish([ev], root=drive, now=now, host="laptop", dry_run=True)
-        ck("dry run: reports the plan and writes nothing",
-           d["ok"] and not (drive / "12 10 26 Some Event?" / "20261218T150000Z-laptop").exists())
-
-        try:
-            publish([t / "loose.pdf"], root=drive)
-            ck("publish: a missing file is an error", False)
-        except PublishError:
-            ck("publish: a missing file is an error", True)
-
+        ck("refused: a folder (no sweeping)", raises(lambda: pub([ev], host="h")))
+        ck("refused: a non-final type (.txt)", raises(lambda: pub([ev / "notes.txt"], host="h")))
+        ck("refused: .env, named explicitly", raises(lambda: pub([ev / ".env"], host="h")))
+        ck("refused: a symlink", raises(lambda: pub([ev / "link.pdf"], host="h")))
+        ck("refused: two files with the same name",
+           raises(lambda: pub([ev / "carousel.pdf", ev / "post-event" / "carousel.pdf"], host="h")))
+        ck("refused: files from two events with no --event",
+           raises(lambda: pub([ev / "carousel.pdf", other / "o.pdf"], host="h")))
+        ck("refused: a missing file", raises(lambda: pub([t / "missing.pdf"], host="h")))
         loose = t / "loose.pdf"
         loose.write_bytes(b"x")
-        try:
-            publish([loose], root=drive)
-            ck("publish: no event outside Event Content without --event is an error", False)
-        except PublishError:
-            ck("publish: no event outside Event Content without --event is an error", True)
+        ck("refused: outside Event Content without --event", raises(lambda: pub([loose], host="h")))
+        ck("refused: an --event that escapes the root",
+           raises(lambda: pub([loose], event="../../etc", host="h"))
+           and raises(lambda: pub([loose], event="..", host="h")))
+        ck("--event: names the folder for a file outside Event Content",
+           pub([loose], event="12 18 26 Debrief", host="h")["ok"])
+
+        d = pub([ev / "carousel.pdf"], host="laptop", dry_run=True)
+        ck("dry run: reports the plan and writes nothing",
+           d["ok"] and not (drive / "12 10 26 Some Event?" / "20261218T150000Z-laptop").exists())
 
         home = t / "home"
         (home / "Library" / "CloudStorage" / "GoogleDrive-a@x" / "My Drive").mkdir(parents=True)
         ck("root: the one Drive account's My Drive/ESEP Finals",
            finals_root(env={}, home=home) == home / "Library/CloudStorage/GoogleDrive-a@x/My Drive/ESEP Finals")
         (home / "Library" / "CloudStorage" / "GoogleDrive-b@x" / "My Drive").mkdir(parents=True)
-        try:
-            finals_root(env={}, home=home)
-            ck("root: two Drive accounts is an error, not a guess", False)
-        except PublishError:
-            ck("root: two Drive accounts is an error, not a guess", True)
+        ck("root: two Drive accounts is an error, not a guess", raises(lambda: finals_root(env={}, home=home)))
         ck("root: ESEP_FINALS_ROOT wins",
            finals_root(env={"ESEP_FINALS_ROOT": str(drive / "F")}, home=home) == drive / "F")
-        try:
-            finals_root(env={}, home=t / "nohome")
-            ck("root: no Drive at all is an error", False)
-        except PublishError:
-            ck("root: no Drive at all is an error", True)
+        ck("root: no Drive at all is an error", raises(lambda: finals_root(env={}, home=t / "nohome")))
 
     fails = [n for n, ok in checks if not ok]
     for n, ok in checks:
@@ -232,12 +247,12 @@ def main():
     if "--selftest" in sys.argv:
         return selftest()
     ap = argparse.ArgumentParser()
-    ap.add_argument("paths", nargs="+")
+    ap.add_argument("files", nargs="+")
     ap.add_argument("--event")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     try:
-        report = publish(a.paths, event=a.event, dry_run=a.dry_run)
+        report = publish(a.files, event=a.event, dry_run=a.dry_run)
     except (PublishError, OSError) as e:
         print(json.dumps({"ok": False, "error": str(e)}, indent=1))
         return 2

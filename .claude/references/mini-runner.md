@@ -61,6 +61,11 @@ when it wakes (missed runs coalesce into one).
   `My Drive/ESEP Finals/<event>/<UTC stamp>-<host>/` (write-once, sha256 manifest), and Drive brings it to the laptop
   and phone. Other finals: `python3 .claude/scripts/publish_finals.py <file-or-dir> [--event NAME]`. Nothing moves
   working files between machines. A launchd process on the mini can write to Drive (probe, 18 Dec).
+- **A fresh clone** (a new `-rc` clone, or any clone the launcher will spawn worktrees from) has no private inputs:
+  `.worktreeinclude` copies them from the clone into each worktree, so seed the clone once from the runner clone:
+  `R=~/Developer/Empire_State_Events_Pipeline_Take_3; C=<new clone>; cp "$R/.env" "$C/.env"; for f in me-model target-companies inbox-allowlist inbox-denylist; do cp "$R/.claude/references/$f.md" "$C/.claude/references/"; done`.
+  Then run `claude` once in it and accept the trust prompt, or Remote Control refuses with "Workspace not trusted".
+  These seeded copies do not refresh themselves; the runner clone gets fresh ones from the laptop sync.
 
 ## Laptop input sync (YED-395)
 

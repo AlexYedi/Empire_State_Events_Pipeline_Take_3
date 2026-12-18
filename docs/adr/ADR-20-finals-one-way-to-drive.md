@@ -24,12 +24,14 @@ A probe on 18 Dec showed a launchd-started process on the mini can write to `~/L
 1. **Every run writes in its own checkout or worktree.** Nothing reads another machine's working folder.
 2. **Finals are copied one way into `My Drive/ESEP Finals/<event folder>/<UTC stamp>-<host>/`**, with a `MANIFEST.json` (sha256, bytes, source path, host, git sha). The folder is created with `exist_ok=False`: a publish never overwrites, merges or deletes. A rerender makes a new folder; the newest stamp is the current final.
 3. **`render_carousel.py` publishes automatically** after every passing render of a file inside `Event Content/<event>/` (the HTML, PDF, preview PNG and X PNGs). A failed publish fails the render (`ok: false`), because a final stuck on one machine is the failure this exists to prevent. `ESEP_PUBLISH=off` opts out explicitly (tests, scratch).
-4. **Other finals** (post-event debrief pages, Stack Cards) are published with `publish_finals.py <file-or-dir>... [--event NAME]`; a folder contributes final file types only, never transcripts or text.
+4. **Other finals** (post-event debrief pages, Stack Cards) are published with `publish_finals.py <file>... [--event NAME]`. It takes named files only: no folders (a sweep would pick up recordings and vendor decks), no symlinks, final types only (pdf, html, png, jpg, svg, gif, webp), unique names, one event per call, and an event name that cannot leave the root. Files are staged in `.partial-<stamp>-<host>` and renamed into place only after every hash checks.
 5. **The finals root** is `$ESEP_FINALS_ROOT`, else the one Google Drive account under `~/Library/CloudStorage`. Zero or several accounts is an error, never a guess.
 6. **Notion stays the system of record for copy** (drafts, variants); GitHub for code; Drive for media in (recordings and photos, since 10 Dec) and finals out.
 
 ## Consequences
 
 - The laptop gets finals through Drive for desktop, the phone through the Drive app. The laptop's Drive client has to be healthy: on 18 Dec it was backing up all of `~/Documents` (every repo, `node_modules`, worktrees) and was too far behind to download the mini's test publish (YED-621 comment).
+- "Published" means "copied into the local Drive mirror", not "uploaded" or "on the laptop". Drive for desktop uploads later, and a stalled client is not visible to this script. The acceptance test is end to end: a phone-started run whose final the laptop can open, checked against the manifest hash.
+- `/post-event-content` Step 5.7 no longer commits finals to a content branch: the PR path existed only to move finals off the mini, and Drive does that now.
 - Drive holds copies of finals only. Private inputs (`.env`, `me-model.md`) are never published: the collector takes final file types only.
 - Disk: each rerender adds one folder (a carousel is ~0.2–1 MB). No pruning in v1.
