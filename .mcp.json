@@ -12,7 +12,7 @@
       "command": "bash",
       "args": [
         "-c",
-        "set -a; source '/Users/sameoldexpressions/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.env'; set +a; exec /opt/homebrew/bin/uvx elevenlabs-mcp"
+        "set -a; source \"$(git rev-parse --show-toplevel)/.env\"; set +a; exec /opt/homebrew/bin/uvx elevenlabs-mcp"
       ]
     }
   }
