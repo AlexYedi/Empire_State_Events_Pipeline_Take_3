@@ -184,7 +184,10 @@ def selftest():
         drive = t / "Drive"
         drive.mkdir()
         now = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.UTC)
-        pub = lambda files, **kw: publish(files, root=drive, now=now, **kw)
+
+        def pub(files, **kw):
+            return publish(files, root=drive, now=now, **kw)
+
 
         ck("event name: read from the Event Content/<event> folder",
            event_name_for(ev / "carousel.pdf") == "12 10 26 Some Event?")
