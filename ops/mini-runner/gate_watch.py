@@ -8,6 +8,10 @@ PR waiting for review. This watcher checks for both signs:
   1. startup_failure: any workflow run on the repo that ended `startup_failure`.
   2. missing verdict: an open, non-draft PR whose head commit has no finished `factory-verdict` check run
      GRACE_MIN minutes after the push (the push time is when GitHub created the commit's first check suite).
+  3. silent override (YED-563 gate ruling, 18 Dec): a PR merged while its head commit's latest `factory-verdict`
+     said BLOCK, with no PR comment starting `override:` (a reason, or the YED issue that follows it up) within
+     OVERRIDE_GRACE_MIN of the merge. The read-out found 3 real bugs merged over blocks with no follow-up for
+     1-3 weeks; the fix is a one-line reason per override, not a stricter gate.
 
 Modes:
   gate_watch.py check  [--state PATH] [--interval MIN] [--dry-run]
@@ -15,6 +19,8 @@ Modes:
       Cloud (no state file): --interval MIN alerts only on findings that first became true in the last MIN
       minutes, so an hourly run reports each one once. Exit 0, or 11 on a new finding with --exit-on-find;
       12 when GitHub can't be read (on the mini that is a job failure, so alert.py opens a Linear issue).
+  gate_watch.py selftest
+      Offline fixtures for check 3.
   gate_watch.py replay --from ISO --to ISO
       Re-runs check 1 over a past window and says, for each startup failure, whether check 2 would also have
       fired on that commit. Read-only; never alerts. This is how the watcher is proved against the 4-5 Dec outage.
@@ -30,6 +36,8 @@ from datetime import datetime, timedelta, timezone
 REPO = os.environ.get("GATE_WATCH_REPO", "AlexYedi/Empire_State_Events_Pipeline_Take_3")
 VERDICT = "factory-verdict"
 GRACE_MIN = 20
+OVERRIDE_GRACE_MIN = 60
+OVERRIDE_WINDOW_MIN = 180   # mini: merges this far back past the grace are re-checked each run (bounded API calls)
 MAX_LINES = 8
 API = "https://api.github.com"
 
@@ -102,6 +110,36 @@ def missing_verdicts(now):
     return out
 
 
+def latest_verdict(sha):
+    runs = gh(f"/repos/{REPO}/commits/{sha}/check-runs?check_name={VERDICT}&per_page=20").get("check_runs", [])
+    done = [r for r in runs if r.get("status") == "completed" and r.get("completed_at")]
+    return max(done, key=lambda r: r["completed_at"]).get("output", {}).get("title") if done else None
+
+
+def has_override(num):
+    comments = gh(f"/repos/{REPO}/issues/{num}/comments?per_page=100")
+    return any((c.get("body") or "").lstrip().lower().startswith("override:") for c in comments)
+
+
+def silent_overrides(now, window, pulls=None, verdict=latest_verdict, override=has_override):
+    """[(pr, branch, merged_at, became_true_at)]: merged over a BLOCK verdict with no `override:` comment.
+    Only merges in [now - grace - window, now - grace] are read, so each run makes a bounded number of calls."""
+    grace = timedelta(minutes=OVERRIDE_GRACE_MIN)
+    lo, hi = now - grace - window, now - grace
+    if pulls is None:
+        pulls = gh(f"/repos/{REPO}/pulls?state=closed&sort=updated&direction=desc&per_page=50")
+    out = []
+    for pr in pulls:
+        if not pr.get("merged_at"):
+            continue
+        merged = ts(pr["merged_at"])
+        if not (lo <= merged <= hi):
+            continue
+        if verdict(pr["head"]["sha"]) == "BLOCK" and not override(pr["number"]):
+            out.append((pr["number"], pr["head"]["ref"], merged, merged + grace))
+    return out
+
+
 def findings(now, lookback):
     """Every current finding as (key, became_true_at, line)."""
     found = []
@@ -114,7 +152,37 @@ def findings(now, lookback):
         found.append((f"mv-{num}-{sha[:12]}", due,
                       f"• PR #{num} (`{ref}`) has no `{VERDICT}` {mins} min after its last push ({sha[:7]}): "
                       f"https://github.com/{REPO}/pull/{num}"))
+    window = timedelta(minutes=OVERRIDE_WINDOW_MIN) if lookback >= timedelta(hours=24) else lookback
+    for num, ref, merged, due in silent_overrides(now, window):
+        found.append((f"ov-{num}", due,
+                      f"• PR #{num} (`{ref}`) was merged at {merged:%m-%d %H:%MZ} over a BLOCK verdict with no "
+                      f"`override:` comment. Add one line: `override: <why the finding is wrong, or YED-n>`: "
+                      f"https://github.com/{REPO}/pull/{num}"))
     return found
+
+
+def selftest(_args=None):
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    def pr(n, merged_min_ago, sha):
+        m = None if merged_min_ago is None else (now - timedelta(minutes=merged_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"number": n, "merged_at": m, "head": {"sha": sha, "ref": f"b{n}"}}
+    pulls = [pr(1, 90, "block"), pr(2, 90, "pass"), pr(3, 90, "block"), pr(4, 30, "block"),
+             pr(5, 600, "block"), pr(6, None, "block"), pr(7, 90, "none")]
+    verdicts = {"block": "BLOCK", "pass": "PASS", "none": None}
+    got = {n for n, *_ in silent_overrides(now, timedelta(minutes=OVERRIDE_WINDOW_MIN), pulls,
+                                           verdict=verdicts.get, override=lambda n: n == 3)}
+    cases = [("merged over BLOCK, no override comment -> finding", 1 in got),
+             ("merged on PASS -> none", 2 not in got),
+             ("override: comment present -> none", 3 not in got),
+             ("inside the grace period -> not yet", 4 not in got),
+             ("older than the window -> not re-read", 5 not in got),
+             ("closed unmerged -> none", 6 not in got),
+             ("no verdict on the commit -> none (check 2's job)", 7 not in got)]
+    for name, ok in cases:
+        print(("  ok   " if ok else "  FAIL ") + name)
+    bad = sum(not ok for _, ok in cases)
+    print(f"selftest: {'PASS' if not bad else 'FAIL'} ({len(cases) - bad}/{len(cases)})")
+    return 1 if bad else 0
 
 
 def slack(text, dry):
@@ -156,7 +224,8 @@ def check(args):
         text = (f"*Factory gate watch* ({REPO.split('/')[1]}): {len(new)} new\n" + "\n".join(f[2] for f in new[:MAX_LINES]) +
                 (f"\n• and {len(new) - MAX_LINES} more (full list in the runner log)" if len(new) > MAX_LINES else "") +
                 "\nRunbook: `.claude/references/factory-merge-tiers.md`. A startup_failure usually means the "
-                "reusable workflow ref or its permissions broke; re-run once, then check alex-factory.")
+                "reusable workflow ref or its permissions broke; re-run once, then check alex-factory. "
+                "A silent override needs one `override:` comment on the PR.")
         print("\n".join(f[2] for f in new))   # the full list stays in the runner log
         print(f"ALERT -> {slack(text, args.dry_run)}")
     if args.state and not args.dry_run:
@@ -191,11 +260,14 @@ def main():
     c.add_argument("--exit-on-find", action="store_true",
                    help="exit 11 on a new finding (cloud: GitHub then emails a failed run). The mini leaves it off: "
                         "Slack is the alert there, and a nonzero exit would also open a Linear issue via alert.py")
+    sub.add_parser("selftest")
     r = sub.add_parser("replay")
     r.add_argument("--from", dest="frm", required=True)
     r.add_argument("--to", required=True)
     args = p.parse_args()
     try:
+        if args.cmd == "selftest":
+            return selftest(args)
         return check(args) if args.cmd == "check" else replay(args)
     except urllib.error.HTTPError as e:
         print(f"FAIL: GitHub API {e.code} on a read ({e.reason}); the watcher could not see the gate")
