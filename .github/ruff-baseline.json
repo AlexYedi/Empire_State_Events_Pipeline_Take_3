@@ -470,12 +470,6 @@
  "supabase/scripts/build_manifests.py": {
   "E401": 1
  },
- "supabase/scripts/carry_forward_canonical.py": {
-  "E401": 1,
-  "E701": 1,
-  "E702": 1,
-  "F841": 1
- },
  "supabase/scripts/cold_export.py": {
   "E401": 1
  },

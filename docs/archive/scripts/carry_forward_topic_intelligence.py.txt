@@ -1,3 +1,8 @@
+# ARCHIVED 2026-12-18 (YED-595, Alex ruling). DO NOT RE-RUN.
+# One-shot carry-forward from gtm-os to prod, already done. It wrote prod over raw REST,
+# outside spine_client.guard(). Stored as .txt so it is not code and the spine boundary
+# does not list it. A future carry-forward goes through spine_client.py.
+
 #!/usr/bin/env python3
 """
 carry_forward_topic_intelligence.py

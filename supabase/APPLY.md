@@ -12,7 +12,7 @@ Artifacts in this bundle:
 | `migrations/0001_topic_intelligence_schema.sql` | schema `topic_intelligence` + carried-forward tables (RLS deny-all) |
 | `migrations/0002_signal_read_views.sql` | schema `signal_read` + anon-safe `security_invoker` views (k≥5) |
 | `migrations/0003_roles_grants_definer.sql` | `pipeline_writer` role, grants, SECURITY DEFINER write path |
-| `scripts/carry_forward_topic_intelligence.py` | idempotent PostgREST copy of the 4 tables |
+| `docs/archive/scripts/carry_forward_topic_intelligence.py.txt` | ARCHIVED 2026-12-18 (YED-595): the one-shot PostgREST copy of the 4 tables, done; do not re-run, a future copy goes through spine_client.py |
 
 ---
 
@@ -91,6 +91,8 @@ Env (loader reads at runtime, nothing hardcoded):
 - from `Empire_State_Events_Pipeline_Take_3/.env`: `SUPABASE_API_KEY`
 - **`SUPABASE_URL`** → set to the **branch** Data API URL for this run (the script defaults to the
   production URL `https://oicikjyzmxqfomrrqkvf.supabase.co` if unset — override it to hit the branch).
+
+> **Historical record.** This step ran once and the script is archived (YED-595). Do not re-run it.
 
 ```bash
 # dry run first — source counts only, no writes:
