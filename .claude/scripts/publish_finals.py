@@ -55,8 +55,11 @@ def finals_root(env=None, home=None):
                 f"expected exactly one Google Drive account under {cloud}, found {len(drives)}; "
                 "set ESEP_FINALS_ROOT to the folder finals should go to")
         root = drives[0] / FINALS_DIRNAME
-    if not root.parent.is_dir():
-        raise PublishError(f"finals root's parent does not exist: {root.parent}")
+    if not root.is_dir():
+        # Never create the root: two machines creating it at once made two same-named Drive folders
+        # (18 Dec), each machine then saw only its own. Create it once, in Drive, and let it sync.
+        raise PublishError(f"finals root does not exist here yet: {root}. Create '{root.name}' once in "
+                           "Drive (or wait for it to sync to this machine); this script never creates it")
     return root
 
 
@@ -231,10 +234,15 @@ def selftest():
 
         home = t / "home"
         (home / "Library" / "CloudStorage" / "GoogleDrive-a@x" / "My Drive").mkdir(parents=True)
+        ck("root: a root not yet synced here is an error, never created",
+           raises(lambda: finals_root(env={}, home=home))
+           and not (home / "Library/CloudStorage/GoogleDrive-a@x/My Drive/ESEP Finals").exists())
+        (home / "Library" / "CloudStorage" / "GoogleDrive-a@x" / "My Drive" / "ESEP Finals").mkdir()
         ck("root: the one Drive account's My Drive/ESEP Finals",
            finals_root(env={}, home=home) == home / "Library/CloudStorage/GoogleDrive-a@x/My Drive/ESEP Finals")
-        (home / "Library" / "CloudStorage" / "GoogleDrive-b@x" / "My Drive").mkdir(parents=True)
+        (home / "Library" / "CloudStorage" / "GoogleDrive-b@x" / "My Drive" / "ESEP Finals").mkdir(parents=True)
         ck("root: two Drive accounts is an error, not a guess", raises(lambda: finals_root(env={}, home=home)))
+        (drive / "F").mkdir()
         ck("root: ESEP_FINALS_ROOT wins",
            finals_root(env={"ESEP_FINALS_ROOT": str(drive / "F")}, home=home) == drive / "F")
         ck("root: no Drive at all is an error", raises(lambda: finals_root(env={}, home=t / "nohome")))
