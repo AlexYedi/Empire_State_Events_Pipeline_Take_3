@@ -413,6 +413,7 @@ DECLARED_IDS = {
     ("doc_claims", "claim_key"): "sha256",
     ("doc_claims", "document_sha256"): "sha256",
     ("documents", "sha256"): "sha256",
+    ("feed_items", "source_key"): "sha256",          # canonical-URL sha256 (YED-628): hex can carry 10+ digit runs
     ("event", "metadata.ats_key"): "ats_key",
     ("*", "id"): "uuid",
     ("*", "*_id"): "uuid",
@@ -1039,6 +1040,10 @@ def selftest() -> bool:
         lambda: guard("feed_items", {"source_key": "ab" * 32, "company": "Veris AI",
                                      "summary": "Questions to press@veris.example", "kind": "market",
                                      "signal_type_guess": "news"}), True)
+    add("feed_items.source_key sha256 with a 10+ digit run → pass (declared id)",
+        lambda: guard("feed_items", {"source_key": "a" + "1234567890" * 6 + "bcd", "company": "Veris AI"}), False)
+    add("feed_items.source_key that is NOT a sha256 but carries a phone → refuse",
+        lambda: guard("feed_items", {"source_key": "call 2125550100 now", "company": "Veris AI"}), True)
     add("feed_items unknown column (contact) → refuse",
         lambda: guard("feed_items", {"source_key": "ab" * 32, "contact": "x"}), True)
     add("documents our-artifact row (no blob) → pass",
