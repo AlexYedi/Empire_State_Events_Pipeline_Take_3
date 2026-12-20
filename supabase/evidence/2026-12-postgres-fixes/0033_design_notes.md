@@ -47,7 +47,7 @@
   0024 function on 22/27, the other 5 proven tie orders); HNSW arm executed on 18/18 unfiltered calls and never on the 9
   filtered; 0 temp blocks; median 12.4 ms vs 534 ms; worst new call 239 ms (q24, NULL candidate_n, exact arm) vs 58 s
   for the old function on the same call.
-- Twin rehearsal (`0033_rehearsal-*.log`): every gate PASS, twin left as found.
+- Twin rehearsal (`0033_rehearsal-*.log`, re-run at ddf95c5 after the CI refactor of the harness; same body md5): every gate PASS, twin left as found.
 
 ## Known limits (logged, not fixed here)
 

@@ -1,4 +1,4 @@
-provenance: commit 7f97d56; 0033 body md5 112f19de35288d173d49bb029c78f630; fixture calls 27
+provenance: commit ddf95c5; 0033 body md5 112f19de35288d173d49bb029c78f630; fixture calls 27
 [static]
   PASS rollback body md5 f119bbaa9c27b8888ed5cd441258a392 (0024 = f119bbaa9c27b8888ed5cd441258a392); rollback file == block: True
   PASS migration body holds the eligibility expression exactly three times (ann, exact, kw)
@@ -96,54 +96,54 @@ twin aws-1-us-east-2.pooler.supabase.com as postgres.ytfzzsxcxxbejnowmkmk
     PASS q23 control: the same call WITHOUT filter_tiers returns 1 email_signal rows (the filter bites); with it, 0
   PASS email_signal: zero in the new output wherever the old had none (q16, q17, q18, q23), and the q23 control proves the gated call would have found some
 [4] plans on the twin: generic-plan prepared statements (how a SQL function is planned), EXPLAIN ANALYZE BUFFERS
-    q01 ann   old     258.8 ms TEMP | new     7.6 ms hnsw rows 80, gin rows 0
-    q02 ann   old     240.3 ms TEMP | new     7.8 ms hnsw rows 80, gin rows 0
-    q03 ann   old     243.0 ms TEMP | new     7.4 ms hnsw rows 80, gin rows 0
-    q04 ann   old     260.9 ms TEMP | new     7.7 ms hnsw rows 80, gin rows 0
+    q01 ann   old     247.3 ms TEMP | new     7.4 ms hnsw rows 80, gin rows 0
+    q02 ann   old     242.0 ms TEMP | new     7.7 ms hnsw rows 80, gin rows 0
+    q03 ann   old     245.1 ms TEMP | new     7.4 ms hnsw rows 80, gin rows 0
+    q04 ann   old     259.3 ms TEMP | new     7.6 ms hnsw rows 80, gin rows 0
     q05 ann   old     246.9 ms TEMP | new     7.5 ms hnsw rows 80, gin rows 0
-    q06 ann   old     241.9 ms TEMP | new     7.6 ms hnsw rows 80, gin rows 0
-    q07 ann   old     250.1 ms TEMP | new     7.3 ms hnsw rows 80, gin rows 0
-    q08 ann   old     244.1 ms TEMP | new     7.6 ms hnsw rows 80, gin rows 0
-    q09 ann   old     230.7 ms TEMP | new     7.6 ms hnsw rows 80, gin rows 0
-    q10 ann   old     229.8 ms TEMP | new     7.4 ms hnsw rows 80, gin rows 0
-    q11 ann   old     243.4 ms TEMP | new     7.1 ms hnsw rows 80, gin rows 0
-    q12 ann   old     143.4 ms TEMP | new     7.2 ms hnsw rows 80, gin rows 0
-    q13 ann   old    3091.1 ms TEMP | new    11.5 ms hnsw rows 80, gin rows 0
-    q14 exact old       6.8 ms | new    15.2 ms hnsw rows -1, gin rows 0
-    q15 exact old       7.4 ms | new    16.7 ms hnsw rows -1, gin rows 0
-    q16 exact old      52.2 ms | new    18.6 ms hnsw rows -1, gin rows 0
-    q17 exact old     230.5 ms TEMP | new    62.0 ms hnsw rows -1, gin rows 88
-    q18 exact old       4.4 ms | new     4.7 ms hnsw rows -1, gin rows 0
-    q19 ann   old     598.6 ms TEMP | new    12.2 ms hnsw rows 400, gin rows 0
-    q20 ann   old    1046.3 ms TEMP | new    17.0 ms hnsw rows 800, gin rows 0
-    q21 ann   old     259.7 ms TEMP | new    12.4 ms hnsw rows 80, gin rows 1158
-    q22 ann   old     125.8 ms TEMP | new     7.8 ms hnsw rows 20, gin rows 325
-    q23 exact old     172.2 ms TEMP | new    61.2 ms hnsw rows -1, gin rows 0
-    q24 exact old   11986.8 ms TEMP | new   108.7 ms hnsw rows -1, gin rows 88
-    q25 ann   old    1100.4 ms TEMP | new    19.2 ms hnsw rows 1000, gin rows 0
-    q26 exact old    1059.6 ms TEMP | new    63.6 ms hnsw rows -1, gin rows 0
-    q27 exact old      93.0 ms TEMP | new    39.1 ms hnsw rows -1, gin rows 0
+    q06 ann   old     241.7 ms TEMP | new     7.3 ms hnsw rows 80, gin rows 0
+    q07 ann   old     250.8 ms TEMP | new     7.2 ms hnsw rows 80, gin rows 0
+    q08 ann   old     259.3 ms TEMP | new     7.8 ms hnsw rows 80, gin rows 0
+    q09 ann   old     230.8 ms TEMP | new     7.5 ms hnsw rows 80, gin rows 0
+    q10 ann   old     228.2 ms TEMP | new     7.4 ms hnsw rows 80, gin rows 0
+    q11 ann   old     237.5 ms TEMP | new     7.1 ms hnsw rows 80, gin rows 0
+    q12 ann   old     145.5 ms TEMP | new     7.1 ms hnsw rows 80, gin rows 0
+    q13 ann   old    3034.4 ms TEMP | new    11.1 ms hnsw rows 80, gin rows 0
+    q14 exact old       6.5 ms | new    16.0 ms hnsw rows -1, gin rows 0
+    q15 exact old       7.3 ms | new    17.5 ms hnsw rows -1, gin rows 0
+    q16 exact old      51.5 ms | new    18.7 ms hnsw rows -1, gin rows 0
+    q17 exact old     212.3 ms TEMP | new    64.8 ms hnsw rows -1, gin rows 88
+    q18 exact old       4.3 ms | new     4.7 ms hnsw rows -1, gin rows 0
+    q19 ann   old     565.1 ms TEMP | new    11.6 ms hnsw rows 400, gin rows 0
+    q20 ann   old     956.7 ms TEMP | new    17.3 ms hnsw rows 800, gin rows 0
+    q21 ann   old     234.8 ms TEMP | new    12.3 ms hnsw rows 80, gin rows 1158
+    q22 ann   old     120.5 ms TEMP | new     8.0 ms hnsw rows 20, gin rows 328
+    q23 exact old     155.0 ms TEMP | new    65.5 ms hnsw rows -1, gin rows 0
+    q24 exact old   12597.5 ms TEMP | new   119.2 ms hnsw rows -1, gin rows 88
+    q25 ann   old    1149.6 ms TEMP | new    20.4 ms hnsw rows 1000, gin rows 0
+    q26 exact old    1164.9 ms TEMP | new    66.6 ms hnsw rows -1, gin rows 0
+    q27 exact old     101.4 ms TEMP | new    41.0 ms hnsw rows -1, gin rows 0
   PASS routing: HNSW executed on all 18 unfiltered calls and never executed on the 9 filtered ones (27/27 as intended); GIN returned rows on 2/2 keyword-heavy calls; calls with temp blocks or a trusted pool order: 0
-  INFO latency (the twin, reported not gated): old sum 22668 ms, median 243.0; new sum 560 ms, median 7.8, max 108.7
+  INFO latency (the twin, reported not gated): old sum 23196 ms, median 241.7; new sum 584 ms, median 8.0, max 119.2
   plan (new, q01, warm):
-      Limit  (cost=40814.32..40814.32 rows=1 width=630) (actual time=7.340..7.362 rows=30 loops=1)
-        Buffers: shared hit=6185
+      Limit  (cost=40926.09..40926.09 rows=1 width=630) (actual time=7.117..7.135 rows=30 loops=1)
+        Buffers: shared hit=6196
         CTE q
-          ->  Result  (cost=0.00..0.26 rows=1 width=32) (actual time=0.047..0.048 rows=1 loops=1)
+          ->  Result  (cost=0.00..0.26 rows=1 width=32) (actual time=0.048..0.049 rows=1 loops=1)
         CTE ann
-          ->  Limit  (cost=1615.09..3088.56 rows=192 width=24) (actual time=5.754..6.537 rows=80 loops=1)
-                Buffers: shared hit=5999
-                ->  Result  (cost=1615.09..16326.82 rows=1917 width=24) (actual time=5.753..6.526 rows=80 loops=1)
+          ->  Limit  (cost=1615.21..3088.44 rows=192 width=24) (actual time=5.546..6.299 rows=80 loops=1)
+                Buffers: shared hit=6009
+                ->  Result  (cost=1615.21..16370.47 rows=1923 width=24) (actual time=5.545..6.288 rows=80 loops=1)
                       One-Time Filter: (($6 IS NULL) AND ($9 IS NULL) AND ($8 IS NULL) AND COALESCE((($4 <= 500) AND ($7 @> '{approved}'::text[])), false))
-                      Buffers: shared hit=5999
-                      ->  Index Scan using claim_embedding_hnsw on claim c_3  (cost=1615.09..16322.03 rows=1917 width=44) (actual time=5.727..6.040 rows=80 loops=1)
+                      Buffers: shared hit=6009
+                      ->  Index Scan using claim_embedding_hnsw on claim c_3  (cost=1615.21..16365.66 rows=1923 width=44) (actual time=5.519..5.828 rows=80 loops=1)
                             Order By: (embedding <=> $1)
                             Filter: ((embedding IS NOT NULL) AND (rank <> 'deprecated'::text) AND ((valid_to IS NULL) OR (valid_to > now())) AND (status = ANY ($7)) AND ((SubPlan 2) IS DISTINCT FROM 'contradicted'::text))
-                            Buffers: shared hit=5759
+                            Buffers: shared hit=5769
                             SubPlan 2
                               ->  Limit  (cost=2.38..2.40 rows=1 width=56) (actual time=0.002..0.002 rows=0 loops=80)
                                     Buffers: shared hit=80
-                                    ->  Incremental Sort  (cost=2.38..2.42 rows=2 width=56) (actual time=0.002..0.002 rows=0 loops=80)
+                                    ->  Incremental Sort  (cost=2.38..2.42 rows=2 width=56) (actual time=0.001..0.001 rows=0 loops=80)
                                           Sort Key: cv_1.checked_at DESC, cv_1.id DESC
                                           Presorted Key: cv_1.checked_at
                                           Full-sort Groups: 80  Sort Method: quicksort  Average Memory: 25kB  Peak Memory: 25kB
@@ -151,42 +151,42 @@ twin aws-1-us-east-2.pooler.supabase.com as postgres.ytfzzsxcxxbejnowmkmk
                                           ->  Index Scan using claim_verification_claim_idx on claim_verification cv_1  (cost=0.15..2.37 rows=1 width=56) (actual time=0.001..0.001 rows=0 loops=80)
                                                 Index Cond: (claim_id = c_3.id)
                                                 Buffers: shared hit=80
-        ->  Sort  (cost=37725.49..37725.50 rows=1 width=630) (actual time=7.338..7.351 rows=30 loops=1)
+        ->  Sort  (cost=37837.39..37837.40 rows=1 width=630) (actual time=7.115..7.128 rows=30 loops=1)
               Sort Key: ((COALESCE((1.0 / (($5 + (row_number() OVER (?))))::numeric), '0'::numeric) + COALESCE((1.0 / (($5 + k.r))::numeric), '0'::numeric))) DESC, c.asserted_at DESC NULLS LAST, c.id
               Sort Method: quicksort  Memory: 59kB
-              Buffers: shared hit=6185
-              ->  Nested Loop Left Join  (cost=37660.27..37725.48 rows=1 width=630) (actual time=6.974..7.300 rows=40 loops=1)
+              Buffers: shared hit=6196
+              ->  Nested Loop Left Join  (cost=37772.17..37837.38 rows=1 width=630) (actual time=6.769..7.079 rows=40 loops=1)
                     Filter: (cv.outcome IS DISTINCT FROM 'contradicted'::text)
-                    Buffers: shared hit=6185
-                    ->  Nested Loop  (cost=37657.89..37708.50 rows=7 width=573) (actual time=6.954..7.158 rows=40 loops=1)
-                          Buffers: shared hit=6145
-                          ->  Hash Full Join  (cost=37657.61..37658.34 rows=20 width=48) (actual time=6.943..6.994 rows=40 loops=1)
+                    Buffers: shared hit=6196
+                    ->  Nested Loop  (cost=37769.79..37820.39 rows=7 width=573) (actual time=6.740..6.934 rows=40 loops=1)
+                          Buffers: shared hit=6156
+                          ->  Hash Full Join  (cost=37769.51..37770.24 rows=20 width=48) (actual time=6.728..6.777 rows=40 loops=1)
                                 Hash Cond: (ann.id = k.id)
-                                Buffers: shared hit=6025
-                                ->  Limit  (cost=37432.67..37433.12 rows=20 width=32) (actual time=6.638..6.667 rows=40 loops=1)
-                                      Buffers: shared hit=5999
-                                      ->  WindowAgg  (cost=37432.67..37437.13 rows=199 width=32) (actual time=6.637..6.662 rows=40 loops=1)
-                                            Buffers: shared hit=5999
-                                            ->  Sort  (cost=37432.65..37433.15 rows=199 width=24) (actual time=6.632..6.641 rows=40 loops=1)
+                                Buffers: shared hit=6036
+                                ->  Limit  (cost=37543.22..37543.66 rows=20 width=32) (actual time=6.400..6.427 rows=40 loops=1)
+                                      Buffers: shared hit=6009
+                                      ->  WindowAgg  (cost=37543.22..37547.67 rows=199 width=32) (actual time=6.399..6.422 rows=40 loops=1)
+                                            Buffers: shared hit=6009
+                                            ->  Sort  (cost=37543.20..37543.69 rows=199 width=24) (actual time=6.395..6.401 rows=40 loops=1)
                                                   Sort Key: ((ann.dist + '0'::double precision)), ann.id
                                                   Sort Method: quicksort  Memory: 28kB
-                                                  Buffers: shared hit=5999
-                                                  ->  Result  (cost=0.00..37425.05 rows=199 width=24) (actual time=5.759..6.615 rows=80 loops=1)
-                                                        Buffers: shared hit=5999
-                                                        ->  Append  (cost=0.00..37422.56 rows=199 width=24) (actual time=5.757..6.597 rows=80 loops=1)
-                                                              Buffers: shared hit=5999
-                                                              ->  CTE Scan on ann  (cost=0.00..3.84 rows=192 width=24) (actual time=5.756..6.572 rows=80 loops=1)
-                                                                    Buffers: shared hit=5999
-                                                              ->  Subquery Scan on exact  (cost=37417.64..37417.73 rows=7 width=24) (actual time=0.010..0.013 rows=0 loops=1)
-                                                                    ->  Limit  (cost=37417.64..37417.66 rows=7 width=32) (actual time=0.010..0.012 rows=0 loops=1)
-                                                                          ->  Sort  (cost=37417.64..37417.82 rows=73 width=32) (actual time=0.009..0.011 rows=0 loops=1)
+                                                  Buffers: shared hit=6009
+                                                  ->  Result  (cost=0.00..37535.60 rows=199 width=24) (actual time=5.552..6.376 rows=80 loops=1)
+                                                        Buffers: shared hit=6009
+                                                        ->  Append  (cost=0.00..37533.11 rows=199 width=24) (actual time=5.550..6.357 rows=80 loops=1)
+                                                              Buffers: shared hit=6009
+                                                              ->  CTE Scan on ann  (cost=0.00..3.84 rows=192 width=24) (actual time=5.549..6.332 rows=80 loops=1)
+                                                                    Buffers: shared hit=6009
+                                                              ->  Subquery Scan on exact  (cost=37528.19..37528.27 rows=7 width=24) (actual time=0.010..0.013 rows=0 loops=1)
+                                                                    ->  Limit  (cost=37528.19..37528.20 rows=7 width=32) (actual time=0.010..0.012 rows=0 loops=1)
+                                                                          ->  Sort  (cost=37528.19..37528.37 rows=73 width=32) (actual time=0.008..0.010 rows=0 loops=1)
                                                                                 Sort Key: (((c_1.embedding <=> $1) + '0'::double precision)), c_1.id
                                                                                 Sort Method: quicksort  Memory: 25kB
-                                                                                ->  Result  (cost=0.01..37415.38 rows=73 width=32) (actual time=0.005..0.007 rows=0 loops=1)
+                                                                                ->  Result  (cost=0.01..37525.93 rows=73 width=32) (actual time=0.005..0.007 rows=0 loops=1)
                                                                                       One-Time Filter: (($6 IS NOT NULL) OR ($9 IS NOT NULL) OR ($8 IS NOT NULL) OR (NOT COALESCE((($4 <= 500) AND ($7 @> '{approved}'::text[])), false)))
-                                                                                      ->  Seq Scan on claim c_1  (cost=0.01..37414.83 rows=73 width=44) (never executed)
+                                                                                      ->  Seq Scan on claim c_1  (cost=0.01..37525.38 rows=73 width=44) (never executed)
                                                                                             Filter: ((embedding IS NOT NULL) AND (rank <> 'deprecated'::text) AND ((valid_to IS NULL) OR (valid_to > now())) AND (status = ANY ($7)) AND (($9 IS NULL) OR (visibility = ANY ($9))) AND (($8 IS NULL) OR (provenance_tier = ANY ($8))) AND ((SubPlan 4) IS DISTINCT FROM 'contradicted'::text) AND (($6 IS NULL) OR (ANY (id = (hashed SubPlan 6).col1)) OR (ANY (event_id = (hashed SubPlan 8).col1))))
-  PASS the installed function, as service_role on 27 calls (18 unfiltered -> HNSW arm): idx_scan claim_embedding_hnsw 198 -> 216 (+18), claim_tsv_gin 281 -> 308 (+27)
+  PASS the installed function, as service_role on 27 calls (18 unfiltered -> HNSW arm): idx_scan claim_embedding_hnsw 274 -> 292 (+18), claim_tsv_gin 397 -> 424 (+27)
 [5] eligibility: agreement on every claim, then planted retired / revived / public_ok claims (rolled back)
   PASS inline predicate vs claim_current.is_retired: 0 claims differ (as found)
   PASS with plants: agreement 0 claims differ; claim_current retired/kept = 4/2 (want 4/2: deprecated, expired, contradicted, confirmed-then-contradicted retired; contradicted-then-confirmed and future valid_to kept)
