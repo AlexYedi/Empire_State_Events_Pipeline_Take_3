@@ -1,0 +1,121 @@
+[static]
+  PASS rollback body md5 f119bbaa9c27b8888ed5cd441258a392 (0024 = f119bbaa9c27b8888ed5cd441258a392); rollback file == block: True
+  PASS migration body holds the eligibility expression exactly twice
+  PASS oracle = 0024 body + 5 YED-432 edits, each applied once
+prod read-only: host=aws-1-us-west-2.pooler.supabase.com as user=postgres.oicikjyzmxqfomrrqkvf (every call: begin read only, asserted, rolled back)
+    fn/shape 0024, body md5 f119bbaa9c27b8888ed5cd441258a392
+    running the 20 calls: installed function, oracle, new body ...
+[3] parity on prod data (read-only): new == oracle (all 19 columns, in order); old vs new after the tie-break
+    PASS q01 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q02 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q03 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q04 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q05 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q06 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q07 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q08 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: 2 positions differ (tie order, oracle differs from old identically)
+    PASS q09 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q10 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q11 rows  30 (kw-hits   0) event-lens, kw12 rung, no filter | old: same ids
+    PASS q12 rows  30 (kw-hits   0) event-lens, dense-only rung (query_text null) | old: same ids
+    PASS q13 rows  30 (kw-hits   0) long seed as query_text (YED-572 shape, ~2.4k chars) | old: same ids
+    PASS q14 rows  30 (kw-hits   0) filter_entity_ids (company + topic) | old: same ids
+    PASS q15 rows  30 (kw-hits   0) filter_entity_ids (two companies) | old: same ids
+    PASS q16 rows  30 (kw-hits   0) filter_tiers ['first_hand'] + filter_statuses ['approved'] | old: same ids
+    PASS q17 rows  30 (kw-hits  27) filter_tiers = every tier except email_signal; 2-word query_te | old: 12 positions differ (tie order, oracle differs from old identically)
+    PASS q18 rows   0 (kw-hits   0) filter_visibility ['public_ok'] | old: same ids
+    PASS q19 rows 200 (kw-hits   0) ask mode, match_count = candidate_n = 200 | old: same ids
+    PASS q20 rows 400 (kw-hits   0) ask mode retry, match_count = candidate_n = 400 | old: same ids
+  PASS parity: 20 calls, 1110 rows, 27 with a keyword rank
+    PASS q16: email_signal rows new 0, old 0
+    PASS q17: email_signal rows new 0, old 0
+    PASS q18: email_signal rows new 0, old 0
+  PASS email_signal: zero in the new output wherever the old had none (q16, q17, q18)
+[4] plans on prod (read-only): generic-plan prepared statements (how a SQL function is planned), EXPLAIN ANALYZE BUFFERS
+    q01 old    2737.6 ms TEMP | new    56.8 ms hnsw gin
+    q02 old    3211.2 ms TEMP | new    13.3 ms hnsw gin
+    q03 old    2374.0 ms TEMP | new    45.3 ms hnsw gin
+    q04 old    4664.6 ms TEMP | new    11.5 ms hnsw gin
+    q05 old    2401.8 ms TEMP | new    12.5 ms hnsw gin
+    q06 old     733.9 ms TEMP | new    12.1 ms hnsw gin
+    q07 old     564.4 ms TEMP | new    11.5 ms hnsw gin
+    q08 old     549.3 ms TEMP | new    12.1 ms hnsw gin
+    q09 old     519.1 ms TEMP | new    11.2 ms hnsw gin
+    q10 old     505.9 ms TEMP | new    11.9 ms hnsw gin
+    q11 old     525.5 ms TEMP | new     9.5 ms hnsw gin
+    q12 old     338.1 ms TEMP | new     9.1 ms hnsw gin
+    q13 old    6330.7 ms TEMP | new    28.2 ms hnsw gin
+    q14 old      67.8 ms | new    25.3 ms hnsw gin
+    q15 old      29.9 ms | new    13.8 ms hnsw gin
+    q16 old      88.9 ms TEMP | new    10.6 ms hnsw gin
+    q17 old     502.5 ms TEMP | new    11.2 ms hnsw gin
+    q18 old       9.4 ms | new    26.4 ms hnsw gin
+    q19 old    1350.0 ms TEMP | new    13.1 ms hnsw gin
+    q20 old    2352.3 ms TEMP | new    15.6 ms hnsw gin
+  PASS new plan: HNSW index scan in 20/20, GIN bitmap scan in 20/20, calls with temp blocks 0
+  INFO latency (prod (read-only), reported not gated): old sum 29857 ms, median 564.4; new sum 361 ms, median 12.5, max 56.8
+  plan (new, q01, warm):
+      Limit  (cost=12035.19..12035.21 rows=7 width=706) (actual time=55.052..55.070 rows=30 loops=1)
+        Buffers: shared hit=8164
+        CTE q
+          ->  Result  (cost=0.00..0.26 rows=1 width=32) (actual time=10.626..10.627 rows=1 loops=1)
+        CTE pool
+          ->  Limit  (cost=2104.99..11139.03 rows=712 width=24) (actual time=34.977..35.614 rows=65 loops=1)
+                Buffers: shared hit=7917
+                ->  Index Scan using claim_embedding_hnsw on claim c_2  (cost=2104.99..92432.77 rows=7119 width=24) (actual time=34.975..35.603 rows=65 loops=1)
+                      Order By: (embedding <=> $1)
+                      Filter: ((embedding IS NOT NULL) AND (rank <> 'deprecated'::text) AND ((valid_to IS NULL) OR (valid_to > now())) AND (status = ANY ($7)) AND (($9 IS NULL) OR (visibility = ANY ($9))) AND (($8 IS NULL) OR (provenance_tier = ANY ($8))) AND ((SubPlan 2) IS DISTINCT FROM 'contradicted'::text) AND (($6 IS NULL) OR (ANY (id = (hashed SubPlan 4).col1)) OR (ANY (event_id = (hashed SubPlan 6).col1))))
+                      Rows Removed by Filter: 1
+                      Buffers: shared hit=7917
+                      SubPlan 2
+                        ->  Limit  (cost=2.38..2.40 rows=1 width=56) (actual time=0.002..0.002 rows=0 loops=65)
+                              Buffers: shared hit=130
+                              ->  Incremental Sort  (cost=2.38..2.42 rows=2 width=56) (actual time=0.002..0.002 rows=0 loops=65)
+                                    Sort Key: cv_1.checked_at DESC, cv_1.id DESC
+                                    Presorted Key: cv_1.checked_at
+                                    Full-sort Groups: 65  Sort Method: quicksort  Average Memory: 25kB  Peak Memory: 25kB
+                                    Buffers: shared hit=130
+                                    ->  Index Scan using claim_verification_claim_idx on claim_verification cv_1  (cost=0.15..2.37 rows=1 width=56) (actual time=0.001..0.001 rows=0 loops=65)
+                                          Index Cond: (claim_id = c_2.id)
+                                          Buffers: shared hit=130
+                      SubPlan 4
+                        ->  Bitmap Heap Scan on claim_entity ce  (cost=134.54..233.51 rows=137 width=16) (never executed)
+                              Recheck Cond: (entity_id = ANY ($6))
+                              ->  Bitmap Index Scan on claim_entity_entity_idx  (cost=0.00..134.51 rows=137 width=0) (never executed)
+                                    Index Cond: (entity_id = ANY ($6))
+                      SubPlan 6
+                        ->  Bitmap Heap Scan on event_entity ee  (cost=20.32..31.90 rows=15 width=16) (never executed)
+                              Recheck Cond: (entity_id = ANY ($6))
+                              ->  Bitmap Index Scan on cv2_event_entity_entity_idx  (cost=0.00..20.32 rows=15 width=0) (never executed)
+                                    Index Cond: (entity_id = ANY ($6))
+        ->  Sort  (cost=895.90..896.08 rows=71 width=706) (actual time=55.049..55.061 rows=30 loops=1)
+              Sort Key: ((COALESCE((1.0 / (($5 + (row_number() OVER (?))))::numeric), '0'::numeric) + COALESCE((1.0 / (($5 + k.r))::numeric), '0'::numeric))) DESC, c.asserted_at DESC NULLS LAST, c.id
+              Sort Method: quicksort  Memory: 58kB
+              Buffers: shared hit=8164
+              ->  Nested Loop Left Join  (cost=538.09..893.72 rows=71 width=706) (actual time=50.160..51.444 rows=40 loops=1)
+                    Buffers: shared hit=8164
+                    ->  Nested Loop  (cost=535.71..718.70 rows=71 width=649) (actual time=50.121..51.268 rows=40 loops=1)
+                          Buffers: shared hit=8084
+                          ->  Hash Full Join  (cost=535.43..541.03 rows=71 width=48) (actual time=49.849..50.301 rows=40 loops=1)
+                                Hash Cond: (p.id = k.id)
+                                Buffers: shared hit=7964
+                                ->  Limit  (cost=0.17..4.75 rows=71 width=32) (actual time=35.963..36.388 rows=40 loops=1)
+                                      Buffers: shared hit=7917
+                                      ->  WindowAgg  (cost=0.17..46.12 rows=712 width=32) (actual time=35.960..36.380 rows=40 loops=1)
+                                            Buffers: shared hit=7917
+                                            ->  Incremental Sort  (cost=0.10..33.66 rows=712 width=24) (actual time=35.955..36.318 rows=40 loops=1)
+                                                  Sort Key: p.dist, p.id
+                                                  Presorted Key: p.dist
+                                                  Full-sort Groups: 2  Sort Method: quicksort  Average Memory: 26kB  Peak Memory: 26kB
+                                                  Buffers: shared hit=7917
+                                                  ->  CTE Scan on pool p  (cost=0.00..14.24 rows=712 width=24) (actual time=34.982..35.646 rows=65 loops=1)
+                                                        Buffers: shared hit=7917
+                                ->  Hash  (cost=535.21..535.21 rows=4 width=24) (actual time=13.171..13.177 rows=0 loops=1)
+                                      Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                                      Buffers: shared hit=47
+                                      ->  Subquery Scan on k  (cost=535.08..535.21 rows=4 width=24) (actual time=13.170..13.176 rows=0 loops=1)
+                                            Buffers: shared hit=47
+[5] eligibility
+  PASS inline predicate vs claim_current.is_retired: 0 claims differ
+
+PROD READ-ONLY 0033: PASS (nothing written; every transaction rolled back)
