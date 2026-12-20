@@ -44,8 +44,11 @@
 --           plus the one new entry (search_path untouched); service_role and pipeline_writer still carry no timeout
 --           setting; and no other pg_db_role_setting row sets the parameter.
 --
--- TAKES EFFECT for NEW sessions only. Sessions open at paste time keep 0 until they reconnect; the dashboard
---   opens a new session per query, MI_DB_DSN scripts open one per psql process. No restart needed.
+-- TAKES EFFECT for backends that START after the paste. Role settings are read once, at backend start. Through the
+--   Supavisor pooler a new client connection can be handed an existing backend, which keeps 0 until the pooler
+--   retires it (twin rehearsal, 2026-12-20: backends started before the apply read 0, later ones 5min). On prod no
+--   postgres backend was open on 2026-12-20 14:4x UTC (pg_stat_activity), so the next ones start with 5min.
+--   No restart needed.
 -- RE-RUNNABLE, lock_timeout 5s (ALTER ROLE locks only the pg_db_role_setting row); re-paste on timeout.
 -- ROLLBACK: the ROLLBACK-BEGIN..ROLLBACK-END block at the end of this file. PART 1 proved the prior value was
 --   ABSENT, so RESET restores exactly the captured prior state (not a blind reset).

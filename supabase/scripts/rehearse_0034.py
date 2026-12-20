@@ -9,7 +9,8 @@ Gates (each prints PASS/FAIL; exit 0 only if every gate passes; the twin ends as
   2  apply         migration file as pasted: NOTICE PRE, then applied; step 1 all t; step 0 differs from Z in
                    postgres's role-wide settings row only, and only by the new entry
   3  idempotent    second paste: NOTICE POST, state identical to gate 2
-  4  enforcement   a NEW postgres session reads 5min; one that idles inside BEGIN for 5 min + 15 s is terminated
+  4  enforcement   backends started after the apply read 5min (older pooled ones keep 0: Supavisor reuses
+                   backends and role settings are read at backend start); one that idles inside BEGIN for 5 min + 15 s is terminated
                    (FATAL idle-in-transaction timeout) while one that idles OUTSIDE a transaction for the same time
                    still answers; a session that runs a statement every 60 s inside one transaction for 6 min
                    survives (the clock is idle time, not transaction age). --skip-wait skips this gate (not evidence)
@@ -46,6 +47,7 @@ ROLLBACK_FILE = os.path.join(SUPA, "staging", "0034_rollback.sql")
 NEW_ENTRY = "idle_in_transaction_session_timeout=5min"
 GATED_STEP1 = {"postgres_idle_in_txn_5min", "postgres_rolconfig_exactly_two_entries"}
 IDLE_WAIT = 315  # 5 min + 15 s
+APPLIED: dict = {}  # gate 2 records the twin clock at apply
 
 
 def run(sql: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -129,6 +131,7 @@ def gate_before() -> bool:
 
 def gate_apply(z: dict) -> tuple[bool, dict]:
     print("[2] apply (the migration file as pasted)")
+    APPLIED["at"] = rows("select now();")[0][0]
     p = apply_file(MIGRATION)
     ok = report(p.returncode == 0 and "PRE" in notices(p) and "0034 applied" in notices(p),
                 f"rc {p.returncode}: {notices(p)[:220] or p.stderr.strip()[-220:]}")
@@ -158,8 +161,15 @@ def _session(script: str, out: dict, key: str) -> None:
 
 def gate_enforcement() -> bool:
     print(f"[4] enforcement (new sessions; waits {IDLE_WAIT} s)")
-    shown = rows("show idle_in_transaction_session_timeout;")[0][0]
-    ok = report(shown == "5min", f"a new postgres session reads idle_in_transaction_session_timeout = {shown}")
+    # Supavisor (session mode) can hand a client a pooled backend that started before the ALTER; role settings are
+    # read at backend start, so the expected value depends on backend_start, not on when the client connected.
+    seen = set()
+    for _ in range(12):
+        val, fresh = rows(f"select current_setting('idle_in_transaction_session_timeout'), "
+                          f"(select backend_start from pg_stat_activity where pid = pg_backend_pid()) > '{APPLIED['at']}';")[0]
+        seen.add((val, fresh))
+    good = all((v == "5min") == (f == "t") for v, f in seen) and ("5min", "t") in seen
+    ok = report(good, f"backends started after the apply read 5min, older pooled backends read 0: {sorted(seen)}")
     busy = "begin;\n" + "".join(f"select {i};\n\\! sleep 60\n" for i in range(6)) + "select 'busy-alive';\ncommit;\n"
     scripts = {"idle_in_txn": f"begin;\nselect 'started';\n\\! sleep {IDLE_WAIT}\nselect 'idle-alive';\ncommit;\n",
                "idle_no_txn": f"select 'started';\n\\! sleep {IDLE_WAIT}\nselect 'plain-alive';\n",
