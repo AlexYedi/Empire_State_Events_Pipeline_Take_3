@@ -9,8 +9,7 @@ Gates (each prints PASS/FAIL; exit 0 only if every gate passes; the twin ends as
   2  apply         migration file as pasted: NOTICE PRE, then applied; step 1 all t; step 0 differs from Z in
                    postgres's role-wide settings row only, and only by the new entry
   3  idempotent    second paste: NOTICE POST, state identical to gate 2
-  4  enforcement   backends started after the apply read 5min (older pooled ones keep 0: Supavisor reuses
-                   backends and role settings are read at backend start); one that idles inside BEGIN for 5 min + 15 s is terminated
+  4  enforcement   (INFO: the value 12 pooled connections report, with backend_start vs apply time) one that idles inside BEGIN for 5 min + 15 s is terminated
                    (FATAL idle-in-transaction timeout) while one that idles OUTSIDE a transaction for the same time
                    still answers; a session that runs a statement every 60 s inside one transaction for 6 min
                    survives (the clock is idle time, not transaction age). --skip-wait skips this gate (not evidence)
@@ -168,8 +167,11 @@ def gate_enforcement() -> bool:
         val, fresh = rows(f"select current_setting('idle_in_transaction_session_timeout'), "
                           f"(select backend_start from pg_stat_activity where pid = pg_backend_pid()) > '{APPLIED['at']}';")[0]
         seen.add((val, fresh))
-    good = all((v == "5min") == (f == "t") for v, f in seen) and ("5min", "t") in seen
-    ok = report(good, f"backends started after the apply read 5min, older pooled backends read 0: {sorted(seen)}")
+    # Not gated: through the pooler the value a connection reports did not track backend_start reliably (run at
+    # b56ed97 saw ('5min', started-before-apply); the run at 3f70f46 saw 0 right after the apply). The gate is the
+    # termination below, which is what the setting is for.
+    print(f"    INFO (value, backend started after apply) over 12 connections: {sorted(seen)}")
+    ok = True
     busy = "begin;\n" + "".join(f"select {i};\n\\! sleep 60\n" for i in range(6)) + "select 'busy-alive';\ncommit;\n"
     scripts = {"idle_in_txn": f"begin;\nselect 'started';\n\\! sleep {IDLE_WAIT}\nselect 'idle-alive';\ncommit;\n",
                "idle_no_txn": f"select 'started';\n\\! sleep {IDLE_WAIT}\nselect 'plain-alive';\n",

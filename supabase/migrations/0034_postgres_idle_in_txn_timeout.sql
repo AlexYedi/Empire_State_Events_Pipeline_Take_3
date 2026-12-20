@@ -46,7 +46,8 @@
 --
 -- TAKES EFFECT for backends that START after the paste. Role settings are read once, at backend start. Through the
 --   Supavisor pooler a new client connection can be handed an existing backend, which keeps 0 until the pooler
---   retires it (twin rehearsal, 2026-12-20: backends started before the apply read 0, later ones 5min). On prod no
+--   retires it (twin rehearsal, 2026-12-20: the value a pooled connection reports did not track backend_start
+--   reliably; the gated proof is that an idle-in-transaction session IS terminated after the apply). On prod no
 --   postgres backend was open on 2026-12-20 14:4x UTC (pg_stat_activity), so the next ones start with 5min.
 --   No restart needed.
 -- RE-RUNNABLE, lock_timeout 5s (ALTER ROLE locks only the pg_db_role_setting row); re-paste on timeout.

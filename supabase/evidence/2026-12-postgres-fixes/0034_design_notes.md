@@ -41,7 +41,10 @@ fits the 7,849 ms max in `pg_stat_statements` and the long-seed timeouts; 0033 b
 Role settings are read once, at backend start. Through Supavisor (session mode) a new client connection can be
 handed an existing backend that started before the ALTER, and that backend reads 0 until the pooler retires it. The
 first full run failed its "new session reads 5min" check for exactly this reason while the termination test passed.
-Gate 4 now checks the value against `backend_start`. On prod there was no open `postgres` backend at the time of
+A second run (b56ed97) then saw a backend that started BEFORE the apply reporting 5min, so the reported value
+does not track `backend_start` reliably through the pooler either. Gate 4 therefore reports the values as INFO and
+gates only on behaviour: the idle-in-transaction session is terminated, the idle-outside and busy sessions survive.
+Both failing logs are kept beside the passing one. On prod there was no open `postgres` backend at the time of
 writing, so the next ones start with 5 min.
 
 ## Rollback
