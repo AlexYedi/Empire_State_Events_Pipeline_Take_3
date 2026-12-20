@@ -26,6 +26,12 @@ else
   inbox="$(ssh -o BatchMode=yes -o ConnectTimeout=5 esep-mini 'find ~/Developer/esep-private/memory-inbox -name "*.md" 2>/dev/null | wc -l' 2>/dev/null | tr -d ' ')"
   [[ -z "$inbox" ]] && inbox="unknown (mini unreachable)"
   [[ "$inbox" == <-> && "$inbox" -gt 0 ]] && note+=("MEMORY INBOX $inbox: run /memory-inbox")
+  # YED-621 (ADR-20): copy finals other machines published to Drive into the main checkout's Event Content/.
+  # Runs here, not in launchd: launchd cannot write under ~/Documents (TCC). Copies only; Drive keeps the record.
+  fsum="$(/usr/bin/python3 "$TOP/.claude/scripts/ingest_finals.py" --checkout "$MAIN" --summary 2>&1 | tail -1)"
+  if [[ "$fsum" != *" new, "* ]]; then note+=("FINALS ${fsum:-failed}: run .claude/scripts/ingest_finals.py")
+  elif [[ "$fsum" != *" 0 conflicts, 0 errors" ]]; then note+=("FINALS $fsum: run .claude/scripts/ingest_finals.py --dry-run")
+  elif [[ "$fsum" != "0 new"* ]]; then note+=("FINALS IN: $fsum"); fi
 fi
 # Any host: a worktree has no private files of its own (git worktree add / Remote Control copy them once, or not at
 # all). Copy the main checkout's current ones in, only where git ignores and does not track the path.

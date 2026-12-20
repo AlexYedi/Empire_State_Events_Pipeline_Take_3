@@ -59,8 +59,12 @@ when it wakes (missed runs coalesce into one).
   (`com.alex.claude-rc` keeps it alive). A plain SSH shell has no keychain, so claude shows logged out and no MCPs load.
 - **Finals:** each run writes in its own worktree; `render_carousel.py` copies every passing render into
   `My Drive/ESEP Finals/<event>/<UTC stamp>-<host>/` (write-once, sha256 manifest), and Drive brings it to the laptop
-  and phone. Other finals: `python3 .claude/scripts/publish_finals.py <file-or-dir> [--event NAME]`. Nothing moves
-  working files between machines. A launchd process on the mini can write to Drive (probe, 18 Dec).
+  and phone. Other finals: `python3 .claude/scripts/publish_finals.py <file>... [--event NAME]`. Nothing moves
+  working files between machines. A launchd process on the mini can write to Drive (probe, 18 Dec). On the laptop,
+  `/freshen` runs `ingest_finals.py`, which copies the mini's complete publishes into `Event Content/<event>/`
+  (never overwriting; a differing same-named file goes to `from-<publish>/`). The Google Drive app must be running
+  on the mini (open at login): with it quit, the mount stays but nothing syncs and new folders fail with EDEADLK, and
+  `publish_finals.py` refuses (20 Dec).
 - **A fresh clone** (a new `-rc` clone, or any clone the launcher will spawn worktrees from) has no private inputs:
   `.worktreeinclude` copies them from the clone into each worktree, so seed the clone once from the runner clone:
   `R=~/Developer/Empire_State_Events_Pipeline_Take_3; C=<new clone>; cp "$R/.env" "$C/.env"; for f in me-model target-companies inbox-allowlist inbox-denylist; do cp "$R/.claude/references/$f.md" "$C/.claude/references/"; done`.
