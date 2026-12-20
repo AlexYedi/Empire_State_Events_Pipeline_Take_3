@@ -44,15 +44,16 @@
 --           plus the one new entry (search_path untouched); service_role and pipeline_writer still carry no timeout
 --           setting; and no other pg_db_role_setting row sets the parameter.
 --
--- TAKES EFFECT for backends that START after the paste. Role settings are read once, at backend start. Through the
---   Supavisor pooler a new client connection can be handed an existing backend, which keeps 0 until the pooler
---   retires it (twin rehearsal, 2026-12-20: the value a pooled connection reports did not track backend_start
---   reliably; the gated proof is that an idle-in-transaction session IS terminated after the apply). On prod no
---   postgres backend was open on 2026-12-20 14:4x UTC (pg_stat_activity), so the next ones start with 5min.
---   No restart needed.
+-- TAKES EFFECT for backends that START after the paste. Role settings bind once, at backend start, to the LOGIN role
+--   (session_user). Through the Supavisor pooler a new client connection can be handed a backend that started
+--   earlier, which keeps the value it started with until the pooler retires it (twin rehearsal, 2026-12-20). The same
+--   lag applies to the rollback. On prod no postgres backend was open at 2026-12-20 14:4x UTC (pg_stat_activity),
+--   so the next ones start with 5min. After the paste, a FRESH dashboard editor tab must show
+--   `show idle_in_transaction_session_timeout` = 5min (verify step 0 also prints session_user). No restart needed.
 -- RE-RUNNABLE, lock_timeout 5s (ALTER ROLE locks only the pg_db_role_setting row); re-paste on timeout.
 -- ROLLBACK: the ROLLBACK-BEGIN..ROLLBACK-END block at the end of this file. PART 1 proved the prior value was
---   ABSENT, so RESET restores exactly the captured prior state (not a blind reset).
+--   ABSENT, so RESET restores the captured prior state, provided nobody set another value in between. Like the
+--   apply, it reaches new backends only.
 -- =============================================================================
 
 begin;

@@ -9,14 +9,16 @@ Gates (each prints PASS/FAIL; exit 0 only if every gate passes; the twin ends as
   2  apply         migration file as pasted: NOTICE PRE, then applied; step 1 all t; step 0 differs from Z in
                    postgres's role-wide settings row only, and only by the new entry
   3  idempotent    second paste: NOTICE POST, state identical to gate 2
-  4  enforcement   (INFO: the value 12 pooled connections report, with backend_start vs apply time) one that idles inside BEGIN for 5 min + 15 s is terminated
+  4  enforcement   the twin's idle pooled postgres backends are ended so every test session starts a fresh
+                   backend, and each one prints its own setting (all must read 5min); one that idles inside BEGIN for 5 min + 15 s is terminated
                    (FATAL idle-in-transaction timeout) while one that idles OUTSIDE a transaction for the same time
                    still answers; a session that runs a statement every 60 s inside one transaction for 6 min
                    survives (the clock is idle time, not transaction age). --skip-wait skips this gate (not evidence)
   5  PostgREST     the twin's REST API (secret key, service_role) reads a table and calls an RPC with the same
                    status before and after apply (no role setting reaches it)
   6  rollback      staging/0034_rollback.sql == the migration's ROLLBACK block; running it restores snapshot Z
-                   exactly; verify step 1 rows 1 and 3 read f again
+                   exactly; verify step 1 rows 1 and 3 read f again; after ending the pooled backends a fresh
+                   one reads 0
 
 Usage:
   python3 supabase/scripts/rehearse_0034.py --execute              # full gate (~7 min: gate 4 waits), twin ends as found
@@ -46,7 +48,6 @@ ROLLBACK_FILE = os.path.join(SUPA, "staging", "0034_rollback.sql")
 NEW_ENTRY = "idle_in_transaction_session_timeout=5min"
 GATED_STEP1 = {"postgres_idle_in_txn_5min", "postgres_rolconfig_exactly_two_entries"}
 IDLE_WAIT = 315  # 5 min + 15 s
-APPLIED: dict = {}  # gate 2 records the twin clock at apply
 
 
 def run(sql: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -130,7 +131,6 @@ def gate_before() -> bool:
 
 def gate_apply(z: dict) -> tuple[bool, dict]:
     print("[2] apply (the migration file as pasted)")
-    APPLIED["at"] = rows("select now();")[0][0]
     p = apply_file(MIGRATION)
     ok = report(p.returncode == 0 and "PRE" in notices(p) and "0034 applied" in notices(p),
                 f"rc {p.returncode}: {notices(p)[:220] or p.stderr.strip()[-220:]}")
@@ -158,35 +158,46 @@ def _session(script: str, out: dict, key: str) -> None:
     out[key] = (p.returncode, p.stdout.strip(), p.stderr.strip())
 
 
+FRESH_SQL = ("select count(pg_terminate_backend(pid)) from pg_stat_activity where usename = 'postgres' "
+             "and backend_type = 'client backend' and application_name = 'Supavisor' and pid <> pg_backend_pid() "
+             "and state = 'idle';")
+READ = "select 'setting=' || current_setting('idle_in_transaction_session_timeout') || ' pid=' || pg_backend_pid();\n"
+
+
+def fresh_backends() -> str:
+    """Twin only: end the pooler's postgres backends, so the next connections start new ones (role settings bind at
+    backend start; Supavisor hands every connection of this client the same pooled backend, which keeps the value it
+    started with). Ends the idle ones, then its own (the connection drops by design). Never touches pg_net."""
+    n = rows(FRESH_SQL)[0][0]
+    r30.psql(["-q", "-tA"], stdin="select pg_terminate_backend(pg_backend_pid());\n", check=False)
+    return f"{n} idle + own"
+
+
+def _setting(out: str) -> str:
+    m = re.search(r"setting=(\S+)", out)
+    return m.group(1) if m else "?"
+
+
 def gate_enforcement() -> bool:
-    print(f"[4] enforcement (new sessions; waits {IDLE_WAIT} s)")
-    # Supavisor (session mode) can hand a client a pooled backend that started before the ALTER; role settings are
-    # read at backend start, so the expected value depends on backend_start, not on when the client connected.
-    seen = set()
-    for _ in range(12):
-        val, fresh = rows(f"select current_setting('idle_in_transaction_session_timeout'), "
-                          f"(select backend_start from pg_stat_activity where pid = pg_backend_pid()) > '{APPLIED['at']}';")[0]
-        seen.add((val, fresh))
-    # Not gated: through the pooler the value a connection reports did not track backend_start reliably (run at
-    # b56ed97 saw ('5min', started-before-apply); the run at 3f70f46 saw 0 right after the apply). The gate is the
-    # termination below, which is what the setting is for.
-    print(f"    INFO (value, backend started after apply) over 12 connections: {sorted(seen)}")
-    ok = True
-    busy = "begin;\n" + "".join(f"select {i};\n\\! sleep 60\n" for i in range(6)) + "select 'busy-alive';\ncommit;\n"
-    scripts = {"idle_in_txn": f"begin;\nselect 'started';\n\\! sleep {IDLE_WAIT}\nselect 'idle-alive';\ncommit;\n",
-               "idle_no_txn": f"select 'started';\n\\! sleep {IDLE_WAIT}\nselect 'plain-alive';\n",
+    print(f"[4] enforcement (fresh backends; waits {IDLE_WAIT} s)")
+    print(f"    fresh backends: ended {fresh_backends()} pooled postgres backend(s) on the twin")
+    busy = "begin;\n" + READ + "".join(f"select {i};\n\\! sleep 60\n" for i in range(6)) + "select 'busy-alive';\ncommit;\n"
+    scripts = {"idle_in_txn": f"begin;\n{READ}\\! sleep {IDLE_WAIT}\nselect 'idle-alive';\ncommit;\n",
+               "idle_no_txn": f"{READ}\\! sleep {IDLE_WAIT}\nselect 'plain-alive';\n",
                "busy_txn": busy}
     out: dict = {}
-    threads = [threading.Thread(target=_session, args=(s, out, k)) for k, s in scripts.items()]
+    threads = [threading.Thread(target=_session, args=(sc, out, k)) for k, sc in scripts.items()]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
     for k, (rc, so, se) in out.items():
-        print(f"    {k}: rc {rc}, stdout {so.splitlines()[-1:] if so else []}, stderr {(se.splitlines() or [''])[-1][:160]!r}")
+        fatal = next((ln for ln in se.splitlines() if "FATAL" in ln or "idle-in-transaction" in ln), "")
+        print(f"    {k}: {_setting(so)}, rc {rc}, last stdout {so.splitlines()[-1:] if so else []}, error {fatal[:150]!r}")
+    ok = report(all(_setting(out[k][1]) == "5min" for k in out), "every test session ran on a backend reading 5min")
     rc, so, se = out["idle_in_txn"]
-    ok &= report(rc != 0 and "idle-alive" not in so and re.search(r"idle.in.transaction", se, re.I) is not None,
-                 f"idle inside BEGIN for {IDLE_WAIT} s: terminated ({(se.splitlines() or [''])[-1][:140]})")
+    ok &= report(rc != 0 and "idle-alive" not in so and re.search(r"idle-in-transaction timeout", se) is not None,
+                 f"idle inside BEGIN for {IDLE_WAIT} s: terminated with the idle-in-transaction FATAL")
     rc, so, _ = out["idle_no_txn"]
     ok &= report(rc == 0 and "plain-alive" in so, f"idle OUTSIDE a transaction for {IDLE_WAIT} s: still answers")
     rc, so, _ = out["busy_txn"]
@@ -219,7 +230,10 @@ def gate_rollback(z: dict) -> bool:
     after = step0()
     ok &= report(structural(after) == structural(z), "step 0 role/dbrole rows equal snapshot Z (as found)")
     s1 = step1()
-    return ok & report(all(s1[k] == "f" for k in GATED_STEP1), "verify step 1 gated rows read f again")
+    ok &= report(all(s1[k] == "f" for k in GATED_STEP1), "verify step 1 gated rows read f again")
+    print(f"    fresh backends: ended {fresh_backends()} pooled postgres backend(s) on the twin")
+    val = rows("show idle_in_transaction_session_timeout;")[0][0]
+    return ok & report(val == "0", f"a fresh backend after the rollback reads {val}")
 
 
 def teardown() -> None:
@@ -229,6 +243,7 @@ def teardown() -> None:
         print(f"teardown: rollback rc {p.returncode}: {notices(p)[:160]}")
         if p.returncode != 0 or NEW_ENTRY in step0().get("role/postgres", ""):
             sys.exit("TEARDOWN FAILED: the twin still carries 0034; run staging/0034_rollback.sql by hand")
+    fresh_backends()
     print("teardown: twin carries no 0034 setting (as found)")
 
 
@@ -254,6 +269,7 @@ def main() -> int:
     if not args.execute:
         ap.print_help()
         return 2
+    sys.stdout.reconfigure(line_buffering=True)
     provenance()
     key = r30.ENV.get("PHANTOM_TEST_CASE_SUPABASE_SECRET_KEY") or sys.exit("PHANTOM_TEST_CASE_SUPABASE_SECRET_KEY not set")
     if r30.TWIN_REF not in r30.ENV.get("PHANTOM_TEST_DB_DSN", ""):

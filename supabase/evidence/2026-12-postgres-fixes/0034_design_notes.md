@@ -36,19 +36,32 @@ fits the 7,849 ms max in `pg_stat_statements` and the long-seed timeouts; 0033 b
 - The timeout ends a session only after it sits IDLE inside an open transaction. A running statement (a long
   dashboard query, a VACUUM) is never idle. Twin gate 4 proves all three cases.
 
-## Pooler finding (rehearsal run at 3f70f46, log kept)
+## Pooler finding, and the rehearsal runs
 
-Role settings are read once, at backend start. Through Supavisor (session mode) a new client connection can be
-handed an existing backend that started before the ALTER, and that backend reads 0 until the pooler retires it. The
-first full run failed its "new session reads 5min" check for exactly this reason while the termination test passed.
-A second run (b56ed97) then saw a backend that started BEFORE the apply reporting 5min, so the reported value
-does not track `backend_start` reliably through the pooler either. Gate 4 therefore reports the values as INFO and
-gates only on behaviour: the idle-in-transaction session is terminated, the idle-outside and busy sessions survive.
-Both failing logs are kept beside the passing one. On prod there was no open `postgres` backend at the time of
-writing, so the next ones start with 5 min.
+Role settings bind once, at backend start, to the login role. Supavisor (session mode) hands every connection from
+this client the same pooled backend, which keeps the value it started with until the pooler retires it. So "a new
+client connection" is not "a new backend", in either direction: after the apply an old backend can still read 0,
+and after a rollback a backend started while 0034 was applied keeps 5min (seen on the twin, 2026-12-20 15:05-15:12).
+
+| Run (log) | Commit | Result | What happened |
+|---|---|---|---|
+| `…T144503Z` | 3f70f46 | FAIL | "new session reads 5min" failed: the reused backend predated the apply. Behaviour checks passed |
+| `…T145153Z` | b56ed97 | FAIL | backend_start check failed: the reused backend started during the PREVIOUS run's applied window (a stale backend from run 1), so it read 5min. Behaviour checks passed |
+| `…T145836Z` | d84c0e4 | FAIL | all three behaviour checks FAIL; that harness printed no per-session detail, so the cause is not recorded |
+| `…T150513Z` | d84c0e4+diag | FAIL | gate 4 all PASS with per-session detail; gate 6 failed because 0034_verify.sql was edited while the run was in progress (a row relabelled). Not a migration defect |
+| final | see the passing log | | gate 4 ends the twin's pooled postgres backends (never pg_net), so every test session starts a fresh backend and prints its own setting (all must read 5min); gate 6 does the same after the rollback and requires a fresh backend to read 0 |
+
+The adversarial review (alex:reviewer, Fable) flagged that gate 4 could not tell the timeout firing from the pooler
+dropping a connection; the per-session readout and the FATAL-text match answer that. The pooler-value probe that
+the earlier runs relied on was removed, not patched again.
+
+On prod: no `postgres` client backend was open at 2026-12-20 14:4x UTC, so the next ones start with 5min. After the
+paste, a fresh dashboard editor tab must show `show idle_in_transaction_session_timeout` = 5min, and verify step 0
+prints `session_user` (the login role the setting binds to).
 
 ## Rollback
 
 PART 1 refuses unless the prior value is absent (or already 5min). So `alter role postgres reset
-idle_in_transaction_session_timeout` restores the captured prior state exactly, not a blind reset. `search_path` is
+idle_in_transaction_session_timeout` restores the captured prior state, provided nobody set another value in
+between. Like the apply, it reaches new backends only. `search_path` is
 untouched (postflight and verify step 1 row 2).

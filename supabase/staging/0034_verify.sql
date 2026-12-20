@@ -11,12 +11,14 @@ select section, obj, val from (
   select 'role' as section, r.rolname::text as obj, coalesce(array_to_string(r.rolconfig, ' | '), '<none>') as val
     from pg_roles r where r.rolname in ('postgres', 'service_role', 'pipeline_writer', 'authenticator', 'anon', 'authenticated')
   union all
-  select 'dbrole', coalesce(s.setrole::regrole::text, '(all roles)') || ' @ ' || coalesce(d.datname, '(all dbs)'),
+  select 'dbrole', case when s.setrole = 0 then '(all roles)' else s.setrole::regrole::text end || ' @ ' || coalesce(d.datname, '(all dbs)'),
          array_to_string(s.setconfig, ' | ')
     from pg_db_role_setting s left join pg_database d on d.oid = s.setdatabase
    where s.setrole in (0, 'postgres'::regrole)
   union all
   select 'session', 'current_user', current_user::text
+  union all
+  select 'session', 'session_user (the login role; role settings bind to it)', session_user::text
   union all
   select 'session', 'idle_in_transaction_session_timeout', current_setting('idle_in_transaction_session_timeout')
   union all
@@ -57,7 +59,8 @@ select check_name, ok from (
                         and not (s.setrole = 'postgres'::regrole and s.setdatabase = 0))
   union all
   select 6, 'service_role_and_pipeline_writer_untouched',
-         not exists (select 1 from pg_roles where rolname in ('service_role', 'pipeline_writer') and rolconfig is not null)
+         (select count(*) from pg_roles where rolname in ('service_role', 'pipeline_writer')) = 2
+         and not exists (select 1 from pg_roles where rolname in ('service_role', 'pipeline_writer') and rolconfig is not null)
   union all
   select 7, 'authenticator_unchanged',
          (select rolconfig from pg_roles where rolname = 'authenticator')
