@@ -26,7 +26,7 @@ The visual brief text (slide jobs, headlines, body, sources, alt text), the even
 ## Handback
 
 - **Files:** HTML, PDF, preview PNG paths.
-- **Render report:** the `checks` block from `render_carousel.py` (all three must be true).
+- **Render report:** the `checks` block from `render_carousel.py` (all must be true), plus the `publish.dest` Drive folder it copied the finals to (ADR-20). A publish error fails the render: report it, never work around it.
 - **Quality gates:** pass/fail per gate with one line each.
 - **Forks:** any slide where the brief and the design rules conflict, with up to 3 options.
 
