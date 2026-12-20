@@ -636,7 +636,7 @@ def main() -> int:
             sys.exit(f"missing {f}")
     import hashlib
     head = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    dirty = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "supabase"], capture_output=True,
+    dirty = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "supabase", ":!supabase/evidence"], capture_output=True,
                            text=True).stdout.strip()
     print(f"provenance: commit {head}{' (UNCOMMITTED changes under supabase/: not evidence)' if dirty else ''}; "
           f"0033 body md5 {hashlib.md5(fn_body(MIGRATION).encode()).hexdigest()}; fixture calls "
