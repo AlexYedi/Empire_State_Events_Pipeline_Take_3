@@ -68,6 +68,9 @@ def stub(prod: dict, seen: list, honour: bool):
         if honour and table == "claim" and FILTER in urllib.parse.unquote(path):
             seen.append((method, path))
             return base_filtered(method, path, body, **kw)
+        if not honour and table == "claim":
+            # A server that IGNORES the filter: strip it, or the stub's own `in.` support would apply the allowlist.
+            path = path.replace("&" + FILTER, "").replace(urllib.parse.quote(FILTER, safe="=&"), "")
         return base(method, path, body, **kw)
     return req
 
@@ -210,8 +213,16 @@ def check_unit() -> bool:
         ok = False
     except public_tiers.PublicTierViolation:
         pass
+    for bad in (None, "", "  ", "unknown_tier", "emailsignal"):         # YED-639: present-but-unprovable fails closed
+        try:
+            public_tiers.assert_public([{"provenance_tier": bad}], "t")
+            ok = False
+        except public_tiers.PublicTierViolation:
+            pass
     return (ok and public_tiers.assert_public([{"provenance_tier": "web_verified"}], "t") == [{"provenance_tier": "web_verified"}]
-            and FILTER == "provenance_tier=not.in.(email_signal)"
+            and all(public_tiers.is_public_tier(x) for x in ("first_hand", "web_verified", "notion_prior", "reference",
+                                                              "model_inferred"))
+            and FILTER == "provenance_tier=in.(first_hand,model_inferred,notion_prior,reference,web_verified)"
             and public_tiers.private_tag("first_hand") == "" and public_tiers.private_tag(None) == "")
 
 
@@ -229,7 +240,7 @@ def main() -> int:
     b = Brief()
     try:
         checks = [
-            ("unit: no tier column and the ledger spelling both fail closed; filter string pinned", check_unit()),
+            ("unit: no tier column, the ledger spelling, and null/empty/unknown tiers fail closed; allowlist filter pinned", check_unit()),
             ("public/server: every market_brief claim GET carries the ADR-16 filter (bar the named count-only reads)", check_server_layer(b)),
             ("public/client: filter ignored -> fetch_relations and fetch_room_graph raise", check_client_layer()),
             ("public/client: filter ignored -> the brief counts no email_signal row", check_client_output(b)),
@@ -244,6 +255,9 @@ def main() -> int:
             ("mutation: tag blanked -> private checks FAIL",
              not mutated("private_tag", lambda t: "", check_private_pack)
              and not mutated("private_tag", lambda t: "", check_private_deep_read)),
+            ("mutation: deny-list is_public_tier (the pre-YED-639 logic) -> unit check FAILS",
+             not mutated("is_public_tier", lambda t: public_tiers.norm_tier(t) not in public_tiers.PUBLIC_EXCLUDED_TIERS,
+                         check_unit)),
             ("restore: every layer back in place, checks pass again",
              check_server_layer(b) and check_client_layer() and check_private_pack()),
         ]
