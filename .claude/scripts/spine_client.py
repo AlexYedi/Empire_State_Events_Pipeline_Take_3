@@ -112,6 +112,11 @@ ALLOW: dict[str, set[str]] = {
     "artifact_outcome": {"document_id", "goal", "target", "outcome", "outcome_value", "outcome_date",
                          "source", "updated_at"},
     "claim_usage": {"id", "claim_id", "document_id", "consumer", "used_at"},
+    # --- lane 2 company_signals + lane 4 feeds (migration 0020, live in prod): raw public-news staging.
+    # No person rows, no entity edges; source_key is the canonical-URL sha256. Free text (title, summary,
+    # metadata) is scanned by the PII guard like every other row. Approved by Alex 2026-12-20 (YED-628 d4).
+    "feed_items": {"source_key", "company", "feed_url", "url", "title", "published", "summary",
+                   "kind", "signal_type_guess", "fetched_at", "metadata", "created_at"},
     # --- migration 0022 (YED-384): identity + discovery-loop ledger. entity_alias.alias_norm is generated
     # (never written). alias and sweep_query.template are the free-text columns; the PII scan covers them.
     "entity_alias": {"id", "entity_type", "entity_id", "alias", "source", "confidence", "created_at"},
@@ -1020,6 +1025,20 @@ def selftest() -> bool:
                                 "source_quote_fetched_at": "2026-11-20T18:45:00+00:00"}, op="update"), False)
     add("claim_relation clean row → pass",
         lambda: guard("claim_relation", {"from_claim_id": "a", "to_claim_id": "b", "relation": "contradicts"}), False)
+    add("feed_items clean staged row → pass",
+        lambda: guard("feed_items", {"source_key": "ab" * 32, "company": "Veris AI",
+                                     "feed_url": "https://veris.example/feed",
+                                     "url": "https://veris.example/blog/p1",
+                                     "title": "Introducing Atlas 2.0", "published": "2026-11-01T00:00:00Z",
+                                     "summary": "GA release notes.", "kind": "launch",
+                                     "signal_type_guess": None, "fetched_at": "2026-11-04T00:00:00Z",
+                                     "metadata": {"canonical_url": "https://veris.example/blog/p1"}}), False)
+    add("feed_items.summary carrying a press email → refuse",
+        lambda: guard("feed_items", {"source_key": "ab" * 32, "company": "Veris AI",
+                                     "summary": "Questions to press@veris.example", "kind": "market",
+                                     "signal_type_guess": "news"}), True)
+    add("feed_items unknown column (contact) → refuse",
+        lambda: guard("feed_items", {"source_key": "ab" * 32, "contact": "x"}), True)
     add("documents our-artifact row (no blob) → pass",
         lambda: guard("documents", {"title": "Brief", "source_type": "research_brief", "sha256": "h",
                                     "external_ref": "notion:3ded3699", "version": 1, "is_current": True}), False)
