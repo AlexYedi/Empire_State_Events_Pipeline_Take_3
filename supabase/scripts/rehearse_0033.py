@@ -285,6 +285,8 @@ def run_variant(db, calls: list[dict], variant: str, prelude: str = "", suffix: 
         if len(r) == 2 and r[0] == "#CALL":
             cur = r[1]
             out[cur] = []
+        elif r and r[0].startswith("#"):          # a probe marker after the last call closes it
+            cur = None
         elif cur is not None and len(r) == len(COLS):
             out[cur].append(r)
         elif cur is not None:
