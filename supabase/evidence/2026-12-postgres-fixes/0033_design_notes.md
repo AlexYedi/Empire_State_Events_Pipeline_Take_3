@@ -34,6 +34,13 @@
    overlap >= 0.95) is the bar for the **ongoing recall monitor**, which Alex signs off separately; it is not a
    relaxation of this rehearsal.
 
+7. Second review round on design A (alex:reviewer on Fable, and Codex via `review.py pr`) found, independently, the
+   same three-valued-logic hole: with no filter and candidate_n NULL, `candidate_n <= 500` is NULL, so BOTH arms' WHERE
+   clauses were NULL and the dense leg came back empty (0024: `limit NULL` = unlimited). No caller sends NULL today
+   (retrieve.py:308, :598). Fixed by wrapping the route in coalesce(..., false); a status set without 'approved' now
+   also routes exact (Fable #3). These are predicate bugs inside design A, applied without re-dispatching the stop-rule
+   question; disclosed here and in the PR. Fixture q24-q27 test every side of the route.
+
 ## Design A results
 
 - Prod read-only (23 calls): exact parity 23/23; median 11.4 ms vs 548 ms; tier-filtered calls on the exact arm ~130 ms;
@@ -41,6 +48,13 @@
 - Twin rehearsal: `0033_rehearsal-*.log`, every gate PASS, twin left as found.
 
 ## Known limits (logged, not fixed here)
+
+- Entity-filtered calls take the exact arm and are slower than 0024 on prod: q14 20.8 -> ~33 ms, q15 25.0 -> ~34 ms
+  (null-baseline rule: reported, not hidden). No current caller sets filter_entity_ids.
+- filter_visibility parity is vacuous on real data (no public_ok claims on prod or the twin); only the twin's planted
+  rows in gate 5 exercise it.
+- A distance tie wider than the 2 x candidate_n pool on the HNSW arm could lose its lowest ids (Codex X2). Prod's
+  largest group of identical embeddings is 2 (2026-12-20), so it needs > 20 identical distances to bite.
 
 - The HNSW arm is approximate by design. Today it is exact on every fixture call; the recall monitor watches drift.
 - Iterative scans stop at hnsw.max_scan_tuples (20,000 default) / scan_mem_multiplier x work_mem. The HNSW arm only

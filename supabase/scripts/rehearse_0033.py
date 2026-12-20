@@ -265,7 +265,7 @@ def arglist(v: dict) -> list[str]:
         elif a == "query_text":
             out.append("null::text" if x is None else lit(x))
         else:
-            out.append(str(x))
+            out.append("null::integer" if x is None else str(int(x)))
     return out
 
 
@@ -341,15 +341,18 @@ def tie_proof(db, call: dict, old_rows: list, orc_rows: list) -> tuple[bool, str
     def by_rank(rows, col, which):
         return {int(r[col]): vals[r[I_ID]][which] for r in rows if r[col]}
 
-    bad = []
+    bad = [] if len(old_rows) == len(orc_rows) and old_rows else [f"row counts differ ({len(old_rows)} vs {len(orc_rows)})"]
+    compared = 0
     for col, which, name, sign in ((I_DR, 0, "dense", 1), (I_KR, 1, "keyword", -1)):
         a, b = by_rank(old_rows, col, which), by_rank(orc_rows, col, which)
-        bad += [f"{name} rank {r}: {a[r]} vs {b[r]}" for r in sorted(set(a) & set(b)) if a[r] != b[r]]
+        shared = sorted(set(a) & set(b))
+        compared += len(shared)
+        bad += [f"{name} rank {r}: {a[r]} vs {b[r]}" for r in shared if a[r] != b[r]]
         for m in (a, b):
             seq = [float(m[r]) * sign for r in sorted(m)]
             bad += [f"{name} ranks not monotone in value"] if seq != sorted(seq) else []
-    n_ranks = len(by_rank(old_rows, I_DR, 0)) + len(by_rank(old_rows, I_KR, 1))
-    return not bad, (f"same value at every shared rank ({n_ranks} ranks checked): tie order only"
+    bad += [] if compared else ["no shared rank to compare"]
+    return not bad, (f"same value at every shared rank ({compared} ranks compared): tie order only"
                      if not bad else "NOT a tie order: " + "; ".join(bad[:3]))
 
 
@@ -399,7 +402,10 @@ def gate_parity(db, calls, old: dict, orc: dict, new: dict, gated: list[str], la
     for i in gated:
         en = sum(1 for r in new.get(i, []) if r[I_TIER] == "email_signal")
         eo = sum(1 for r in (old.get(i) if old.get(i) is not None else orc.get(i, [])) if r[I_TIER] == "email_signal")
-        good = not (eo == 0 and en > 0)
+        v = next(c["vals"] for c in calls if c["id"] == i)
+        excluded = ((v["filter_tiers"] is not None and "email_signal" not in v["filter_tiers"])
+                    or v["filter_visibility"] == ["public_ok"])
+        good = en == 0 if excluded else not (eo == 0 and en > 0)
         print(f"    {'PASS' if good else 'FAIL'} {i}: email_signal rows new {en}, old {eo}")
         eok &= good
     probe = next((c for c in calls if c["vals"]["query_embedding"] and c["id"] == "q23"), None)
@@ -448,7 +454,7 @@ def gate_plans(db, calls, label: str) -> bool:
         n1, n2 = ("\n".join(p) for p in plans[(c["id"], "new33")])
         h = executed(n2, "Index Scan using claim_embedding_hnsw")
         hn += (h > 0) if c in routed else (h == -1 and "claim_embedding_hnsw" in n2)   # filtered: present, never executed
-        tmp += "Presorted Key: p.dist" in n2
+        tmp += bool(re.search(r"Presorted Key: [^\n]*\bdist\b", n2))   # a trusted ann order, whatever the alias
         if c in kw_calls:
             gin += executed(n2, "Bitmap Index Scan on claim_tsv_gin") > 0
         tmp += bool(re.search(r"temp (read|written)=", n1 + n2))
@@ -469,9 +475,13 @@ def gate_plans(db, calls, label: str) -> bool:
 
 
 def exact_route(c: dict) -> bool:
+    """Mirror of the migration's route: ann only when no entity / visibility / tier filter, statuses include
+    'approved', and candidate_n <= 500 (NULL anywhere -> exact)."""
     v = c["vals"]
-    return (v["filter_entity_ids"] is not None or v["filter_visibility"] is not None or v["filter_tiers"] is not None
-            or v["candidate_n"] is None or v["candidate_n"] > 500)
+    ann = (v["filter_entity_ids"] is None and v["filter_visibility"] is None and v["filter_tiers"] is None
+           and v["candidate_n"] is not None and v["candidate_n"] <= 500
+           and v["filter_statuses"] is not None and "approved" in v["filter_statuses"])
+    return not ann
 
 
 def agreement(db) -> int:
@@ -520,7 +530,7 @@ def prod_readonly() -> int:
     if s0.get("fn\tshape") != "0024":
         print("  prod is not at the 0024 shape: the read-only parity run compares against the installed function only before the paste")
     pre = generic([("new33", fn_body(MIGRATION)), ("orc", oracle_body())])
-    print("    running the fixture calls: installed function, oracle, new body ...")
+    print(f"    running the {len(calls)} fixture calls: installed function, oracle, new body ...")
     old = run_variant(db, calls, "fn")
     orc = run_variant(db, calls, "orc", prelude=pre)
     new = run_variant(db, calls, "new33", prelude=pre)
@@ -624,6 +634,13 @@ def main() -> int:
     for f in (MIGRATION, VERIFY, ROLLBACK, FIXTURE, r24.MIGRATION):
         if not os.path.exists(f):
             sys.exit(f"missing {f}")
+    import hashlib
+    head = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "supabase"], capture_output=True,
+                           text=True).stdout.strip()
+    print(f"provenance: commit {head}{' (UNCOMMITTED changes under supabase/: not evidence)' if dirty else ''}; "
+          f"0033 body md5 {hashlib.md5(fn_body(MIGRATION).encode()).hexdigest()}; fixture calls "
+          f"{len(json.load(open(FIXTURE, encoding='utf-8'))['calls'])}")
     print("[static]")
     if not static_checks():
         return 1
@@ -643,8 +660,14 @@ def main() -> int:
 
     def teardown() -> bool:
         st = fn_state()
+        if st not in ("0033", "0024", "absent"):
+            print(f"  REFUSED teardown: match_claims_hybrid is in an unrecognised state ({st}); changing nothing. Inspect by hand.")
+            return False
         if st == "0033":
-            r30.run_sql(ROLLBACK, "0033 rollback (staging file)", tag="0033")
+            good, _ = r30.run_sql(ROLLBACK, "0033 rollback (staging file)", tag="0033")
+            if not good or fn_state() != "0024":
+                print("  REFUSED teardown: the 0033 rollback did not restore the 0024 body; not running the 0024 rollback")
+                return False
         if db.csv("select exists (select 1 from pg_attribute where attrelid = 'public.claim_current'::regclass "
                   "and attname = 'is_retired');")[0][0] == "t":
             cols = [r[0] for r in db.csv("select attname from pg_attribute where attrelid = 'public.claim_current'"

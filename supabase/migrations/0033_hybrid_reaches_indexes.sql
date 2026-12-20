@@ -19,13 +19,18 @@
 --   restated). retrieve.py needs no change. Design A of the second-fix-stop-rule review (2026-12-20; evidence file):
 --     * q (materialized): websearch_to_tsquery parsed ONCE per call (0024 re-parsed it per candidate row: YED-572).
 --     * The dense leg has two arms; parameter-only predicates route each call to exactly one (Postgres plans them as
---       One-Time Filters, so the other arm never executes, even under the generic plan a SQL function gets):
---         ann   (unfiltered calls: no entity / visibility / tier filter, candidate_n <= 500): reads public.claim,
+--       One-Time Filters, so the other arm never executes, even under the generic plan a SQL function gets). The
+--       route is wrapped in coalesce(..., false) so the two predicates are exact complements for every argument, NULL
+--       included: candidate_n NULL (0024: `limit NULL` = unlimited) or filter_statuses NULL goes to the exact arm,
+--       never to neither. A status set without 'approved' (a rare status: selective) also goes exact.
+--         ann   (unfiltered calls: no entity / visibility / tier filter, statuses include 'approved' (74% of claims),
+--               candidate_n <= 500): reads public.claim,
 --               ORDER BY embedding <=> q LIMIT 2 * candidate_n, so claim_embedding_hnsw serves it.
 --               hnsw.iterative_scan = relaxed_order keeps walking the graph until enough rows pass the status /
 --               retirement filter; hnsw.ef_search = 1000 (pgvector's maximum; default 40): on prod data ef 40 missed
 --               true neighbours on 11 of 20 calls, 100 on 4, 200 on 2, 400 and 1000 on none.
---         exact (any filter, or candidate_n null or > 500): ORDER BY (embedding <=> q) + 0, id: deliberately not
+--         exact (any filter, a status set without 'approved', or candidate_n null or > 500):
+--               ORDER BY (embedding <=> q) + 0, id: deliberately not
 --               the index. Post-filtering an approximate scan fails on selective filters (an entity, public_ok, a
 --               rare tier), and those candidate sets are small enough to scan exactly.
 --       dense then sorts the arm's rows by (dist + 0, id) and keeps candidate_n. The `+ 0` matters on PG 17: without
@@ -39,7 +44,9 @@
 --       `and not b.is_retired`, so any future drift between the copies drops rows instead of leaking retired claims.
 --     * legs carry ids only; claim_current is joined ONCE, for the <= 2 x candidate_n fused ids.
 --     * YED-432: id is the last sort key in both row_number() windows and the final ORDER BY, so ties are
---       reproducible. This is the only intended change in output, and only among exact ties.
+--       reproducible. This is the only intended change in output, and only among exact ties. One stated limit: on the
+--       HNSW arm, a distance tie wider than the 2 x candidate_n pool could lose its lowest ids before the (dist, id)
+--       sort. Prod's largest group of identical embeddings is 2 (2026-12-20); the recall monitor watches it.
 --
 -- NOT HERE: YED-573 (keyword leg ANDs every term): a recall change, its own PR after this one, so this
 -- migration keeps an exact-parity gate. retrieve.py's YED-572 retry ladder stays until prod shows a clean week.
@@ -48,7 +55,8 @@
 -- CREATE OR REPLACE is a no-op in effect). lock_timeout 5s; re-paste on timeout.
 --
 -- APPLY (Alex, prod dashboard, "Run without RLS"): supabase/staging/0033_verify.sql step 0, this file, then
--- step 1 (every row ok = t). Outside 07:00-09:00 UTC.
+-- step 1 (every row ok = t). Outside 07:00-09:00 UTC. The dashboard does not show NOTICEs, so a successful paste of
+-- this file reads "Success. No rows returned"; step 1 is the visible proof (the postflight would have raised).
 -- ROLLBACK: the ROLLBACK-BEGIN..ROLLBACK-END block at the end of this file (the 0024 body, byte for byte).
 -- =============================================================================
 
@@ -119,7 +127,7 @@ as $function$
   ann as materialized (
     select c.id, c.embedding <=> query_embedding as dist
     from public.claim c
-    where filter_entity_ids is null and filter_visibility is null and filter_tiers is null and candidate_n <= 500
+    where filter_entity_ids is null and filter_visibility is null and filter_tiers is null and coalesce(candidate_n <= 500 and filter_statuses @> array['approved'], false)
       and c.embedding is not null
       and c.status = any(filter_statuses)
       and not (c.rank = 'deprecated' or (c.valid_to is not null and c.valid_to <= now()) or (select cv.outcome from public.claim_verification cv where cv.claim_id = c.id order by cv.checked_at desc, cv.id desc limit 1) is not distinct from 'contradicted')
@@ -129,7 +137,7 @@ as $function$
   exact as (
     select c.id, c.embedding <=> query_embedding as dist
     from public.claim c
-    where not (filter_entity_ids is null and filter_visibility is null and filter_tiers is null and candidate_n <= 500)
+    where not (filter_entity_ids is null and filter_visibility is null and filter_tiers is null and coalesce(candidate_n <= 500 and filter_statuses @> array['approved'], false))
       and c.embedding is not null
       and c.status = any(filter_statuses)
       and not (c.rank = 'deprecated' or (c.valid_to is not null and c.valid_to <= now()) or (select cv.outcome from public.claim_verification cv where cv.claim_id = c.id order by cv.checked_at desc, cv.id desc limit 1) is not distinct from 'contradicted')

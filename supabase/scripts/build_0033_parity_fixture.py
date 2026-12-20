@@ -122,8 +122,17 @@ def main() -> int:
                  "synthetic (embedding resolved on the target)", ASK_1, None, filter_tiers=NON_EMAIL_TIERS)
     probe["embedding"] = "target:email_signal_claim"
     calls.append(probe)
+    # Routing boundaries (second review, Codex X1/X3 + Fable #3): every side of the ann / exact route.
+    calls.append(call("q24", "route: unfiltered, candidate_n NULL (0024: limit NULL = unlimited) -> exact arm", "synthetic",
+                      ASK_2, "coding agents", candidate_n=None))
+    calls.append(call("q25", "route: unfiltered, candidate_n 500 -> HNSW arm (boundary)", "synthetic", ASK_1, None,
+                      candidate_n=500, match_count=50))
+    calls.append(call("q26", "route: unfiltered, candidate_n 501 -> exact arm (boundary)", "synthetic", ASK_1, None,
+                      candidate_n=501, match_count=50))
+    calls.append(call("q27", "route: filter_statuses ['candidate'] (no 'approved': selective) -> exact arm", "synthetic",
+                      ASK_2, None, filter_statuses=["candidate"]))
     doc = {
-        "purpose": "0033 parity set (YED-452): 23 match_claims_hybrid calls replayed against the 0024 function and "
+        "purpose": "0033 parity set (YED-452): 27 match_claims_hybrid calls replayed against the 0024 function and "
                    "0033 on the twin. Public content only: event-lens query words, synthetic text, embeddings, public "
                    "entity names. See supabase/scripts/build_0033_parity_fixture.py.",
         "embedding_model": "bge-small (dockb_common.embed_query, normalized, 384 dims)",

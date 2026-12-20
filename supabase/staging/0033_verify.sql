@@ -56,8 +56,9 @@ order by section, obj;
 
 -- 1. AFTER the paste: every row must read ok = t. (Before the paste, the rehearsal expects the gated rows to read f.)
 --    smoke_* call the function as the dashboard role (postgres) with the embedding of the lowest-id approved,
---    non-retired claim: it must come back as one of the 20 rows, with dense_rank 1 unless another claim has the
---    exact same embedding (the tie then goes to the lower id, YED-432).
+--    non-retired claim. The row with dense_rank 1 must be the exact nearest eligible claim, computed independently
+--    here over both default statuses as (distance + 0, id): the probe itself, or a lower-id claim with an identical
+--    embedding (YED-432 tie order). NOTE: this smoke call moves idx_scan; take the index-use snapshot AFTER step 1.
 with f as (
   select p.* from pg_proc p
    where p.oid = to_regprocedure('public.match_claims_hybrid(vector,text,integer,integer,integer,uuid[],text[],text[],text[])')
@@ -69,6 +70,11 @@ probe as (
   select c.id, c.embedding from public.claim_current c
    where c.status = 'approved' and not c.is_retired and c.embedding is not null
    order by c.id limit 1
+),
+nearest as (
+  select c.id from public.claim_current c, probe
+   where c.status in ('approved', 'candidate') and not c.is_retired and c.embedding is not null
+   order by (c.embedding <=> probe.embedding) + 0, c.id limit 1
 ),
 smoke as (
   select r.id, r.dense_rank from probe, public.match_claims_hybrid(probe.embedding, null, 20) r
@@ -113,6 +119,7 @@ select check_name, ok from (
   union all
   select 10, 'smoke_returns_20_rows', (select count(*) = 20 from smoke)
   union all
-  select 11, 'smoke_self_hit', (select exists (select 1 from smoke s, probe p where s.id = p.id))
+  select 11, 'smoke_dense_rank_1_is_exact_nearest',
+         (select count(*) = 1 from smoke s, nearest n where s.dense_rank = 1 and s.id = n.id)
 ) x
 order by n;

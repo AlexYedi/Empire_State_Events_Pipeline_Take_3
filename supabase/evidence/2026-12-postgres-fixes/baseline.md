@@ -94,7 +94,8 @@ The 0033 prod read-only parity runs (`rehearse_0033.py --prod-readonly`, 9 runs 
 | **match_claims_hybrid, the 3 `service_role` queryids** | **201 calls / 365,226.9 ms** | **201 / 365,226.9 ms** | **unchanged: the latency baseline holds** |
 
 Consequences for the after-measure (reviewer finding 6):
-- "`idx_scan` on claim_embedding_hnsw > 0 after the paste" proves nothing now. The index-use proof is the delta from
-  `0033_verify.sql` step 0 taken **immediately before** the paste to step 0 after a real `retrieve.py` run.
+- "`idx_scan` on claim_embedding_hnsw > 0 after the paste" proves nothing now. Verify step 1's smoke call itself moves
+  the counters (one HNSW scan, one GIN scan; reviewers' finding X5 / #7), so the index-use "before" is `0033_verify.sql`
+  step 0 run **after** step 1, and the "after" is step 0 again after the next real `retrieve.py` run.
 - The latency after-measure stays restricted to `service_role` calls (PostgREST, warm), as a delta from 201 / 365,226.9 ms:
   `(total_after − 365,226.9) / (calls_after − 201)`. Calls made as `postgres` (the dashboard, these harness runs) are excluded.
