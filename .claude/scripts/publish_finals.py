@@ -43,7 +43,16 @@ class PublishError(Exception):
     pass
 
 
-def finals_root(env=None, home=None):
+def drive_app_running():
+    """Is the Google Drive app up? Its CloudStorage folder stays mounted after the app quits, but
+    nothing in it syncs, and new folders fail with EDEADLK (esep-mini, 20 Dec)."""
+    try:
+        return subprocess.run(["pgrep", "-x", "Google Drive"], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+def finals_root(env=None, home=None, running=drive_app_running):
     env = os.environ if env is None else env
     if env.get("ESEP_FINALS_ROOT"):
         root = pathlib.Path(env["ESEP_FINALS_ROOT"]).expanduser()
@@ -54,6 +63,9 @@ def finals_root(env=None, home=None):
             raise PublishError(
                 f"expected exactly one Google Drive account under {cloud}, found {len(drives)}; "
                 "set ESEP_FINALS_ROOT to the folder finals should go to")
+        if not running():
+            raise PublishError("the Google Drive app is not running on this machine: open it (and set it to "
+                               "open at login); finals written now would not sync")
         root = drives[0] / FINALS_DIRNAME
     if not root.is_dir():
         # Never create the root: two machines creating it at once made two same-named Drive folders
@@ -235,16 +247,19 @@ def selftest():
         home = t / "home"
         (home / "Library" / "CloudStorage" / "GoogleDrive-a@x" / "My Drive").mkdir(parents=True)
         ck("root: a root not yet synced here is an error, never created",
-           raises(lambda: finals_root(env={}, home=home))
+           raises(lambda: finals_root(env={}, home=home, running=lambda: True))
            and not (home / "Library/CloudStorage/GoogleDrive-a@x/My Drive/ESEP Finals").exists())
         (home / "Library" / "CloudStorage" / "GoogleDrive-a@x" / "My Drive" / "ESEP Finals").mkdir()
         ck("root: the one Drive account's My Drive/ESEP Finals",
-           finals_root(env={}, home=home) == home / "Library/CloudStorage/GoogleDrive-a@x/My Drive/ESEP Finals")
+           finals_root(env={}, home=home, running=lambda: True) == home / "Library/CloudStorage/GoogleDrive-a@x/My Drive/ESEP Finals")
         (home / "Library" / "CloudStorage" / "GoogleDrive-b@x" / "My Drive" / "ESEP Finals").mkdir(parents=True)
-        ck("root: two Drive accounts is an error, not a guess", raises(lambda: finals_root(env={}, home=home)))
+        ck("root: two Drive accounts is an error, not a guess", raises(lambda: finals_root(env={}, home=home, running=lambda: True)))
         (drive / "F").mkdir()
         ck("root: ESEP_FINALS_ROOT wins",
            finals_root(env={"ESEP_FINALS_ROOT": str(drive / "F")}, home=home) == drive / "F")
+        (t / "home2/Library/CloudStorage/GoogleDrive-a@x/My Drive/ESEP Finals").mkdir(parents=True)
+        ck("root: Drive app not running is an error, even with the folder present",
+           raises(lambda: finals_root(env={}, home=t / "home2", running=lambda: False)))
         ck("root: no Drive at all is an error", raises(lambda: finals_root(env={}, home=t / "nohome")))
 
     fails = [n for n, ok in checks if not ok]
