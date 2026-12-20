@@ -111,7 +111,9 @@ ALLOW: dict[str, set[str]] = {
     "document_entity": {"document_id", "entity_type", "entity_id", "role", "created_at"},
     "artifact_outcome": {"document_id", "goal", "target", "outcome", "outcome_value", "outcome_date",
                          "source", "updated_at"},
-    "claim_usage": {"id", "claim_id", "document_id", "consumer", "used_at"},
+    # 0036 (YED-628): usage receipts. destination is free text (`<system>:<id>`): scanned in full, never in
+    # DECLARED_IDS; the DB backs it with a no_contact_pii_v2 CHECK. stage / role are CHECK-enumerated in the DB.
+    "claim_usage": {"id", "claim_id", "document_id", "consumer", "used_at", "stage", "destination", "role"},
     # --- lane 2 company_signals + lane 4 feeds (migration 0020, live in prod): raw public-news staging.
     # No person rows, no entity edges; source_key is the canonical-URL sha256. Free text (title, summary,
     # metadata) is scanned by the PII guard like every other row. Approved by Alex 2026-12-20 (YED-628 d4).
@@ -1077,6 +1079,16 @@ def selftest() -> bool:
     for col in ("email", "e_mail", "phone", "phone_number", "mobile", "telephone"):   # literal: not FORBIDDEN_COLUMNS
         add(f"person.{col} → refuse by the forbidden-column layer itself (YED-299)",
             _by(PII_COL_L, lambda col=col: guard("person", {"name": "A", col: "x"})), True)
+    # 0036 (YED-628): the receipt columns open; a destination is scanned like prose.
+    cu = {"claim_id": "c1", "document_id": "d1", "consumer": "content"}
+    add("claim_usage receipt row (stage, notion destination, role) → pass",
+        lambda: guard("claim_usage", {**cu, "stage": "created", "destination": "notion:432d3699c2db81d38827da3632f03288",
+                                      "role": "supports"}), False)
+    add("claim_usage.destination carrying an email → refuse (email scan)",
+        _by(EMAIL_L, lambda: guard("claim_usage", {**cu, "stage": "used_in_conversation",
+                                                   "destination": "conversation:jane.doe@example.com"})), True)
+    add("claim_usage.destination carrying a phone → refuse (phone scan)",
+        _by(PHONE_L, lambda: guard("claim_usage", {**cu, "destination": "conversation:call 555-123-0100"})), True)
     add("sweep_query clean row → pass",
         lambda: guard("sweep_query", {"kind": "room_topic", "theme_id": "t1", "template": "agent evals 28d news",
                                       "seed_event_id": "e1", "iso_week": "2026-W46", "items_returned": 12,

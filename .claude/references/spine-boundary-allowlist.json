@@ -225,6 +225,12 @@
    "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2); --prod-readonly reads prod only inside the YED-312 read-only guard (begin read only, asserted, rolled back) and never writes"
   },
   {
+   "path": "supabase/scripts/rehearse_0036.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
    "path": "supabase/scripts/rehearse_s04_d1.py",
    "target": "twin",
    "mode": "no_spine_client",
