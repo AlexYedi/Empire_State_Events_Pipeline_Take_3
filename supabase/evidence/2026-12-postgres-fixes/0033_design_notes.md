@@ -41,11 +41,13 @@
    also routes exact (Fable #3). These are predicate bugs inside design A, applied without re-dispatching the stop-rule
    question; disclosed here and in the PR. Fixture q24-q27 test every side of the route.
 
-## Design A results
+## Final results (commit 7f97d56, body md5 112f19de35288d173d49bb029c78f630, 27 fixture calls)
 
-- Prod read-only (23 calls): exact parity 23/23; median 11.4 ms vs 548 ms; tier-filtered calls on the exact arm ~130 ms;
-  HNSW arm executed on 17/17 unfiltered calls and never on the 6 filtered; 0 temp blocks; 0 zero-norm embeddings.
-- Twin rehearsal: `0033_rehearsal-*.log`, every gate PASS, twin left as found.
+- Prod read-only (`0033_prod_readonly_parity-*.log`): exact parity 27/27 (1,340 rows; literal id parity with the installed
+  0024 function on 22/27, the other 5 proven tie orders); HNSW arm executed on 18/18 unfiltered calls and never on the 9
+  filtered; 0 temp blocks; median 12.4 ms vs 534 ms; worst new call 239 ms (q24, NULL candidate_n, exact arm) vs 58 s
+  for the old function on the same call.
+- Twin rehearsal (`0033_rehearsal-*.log`): every gate PASS, twin left as found.
 
 ## Known limits (logged, not fixed here)
 
