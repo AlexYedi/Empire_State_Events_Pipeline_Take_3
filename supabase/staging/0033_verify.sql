@@ -6,7 +6,7 @@
 -- 0. BEFORE and AFTER the paste. Expected change, and nothing else among the `fn` rows:
 --      fn / body_md5   f119bbaa9c27b8888ed5cd441258a392 (0024) -> the 0033 body md5
 --      fn / shape      0024 -> 0033
---      fn / config     {search_path=public} -> {search_path=public,hnsw.iterative_scan=strict_order,hnsw.ef_search=1000}
+--      fn / config     {search_path=public} -> {search_path=public,hnsw.iterative_scan=relaxed_order,hnsw.ef_search=1000}
 --    fn / oid, signature, result columns and ACL are identical before and after (CREATE OR REPLACE), and all fn rows
 --    are identical to the before-values again after the rollback.
 --    `counter` rows are cumulative statistics, printed for the null-baseline delta (after minus before), never
@@ -81,13 +81,15 @@ select check_name, ok from (
   select 2, 'body_is_0033', coalesce((select prosrc like '%-- 0033: legs on public.claim%' from f), false)
   union all
   select 3, 'legs_read_claim_not_claim_current',
-         coalesce((select prosrc ~ 'from public\.claim c\M' and prosrc !~ 'claim_current c\M' and prosrc !~ '\mis_retired\M' from f), false)
+         coalesce((select prosrc ~ 'from public\.claim c\M' and prosrc !~ 'claim_current c\M'
+                          and prosrc like '%join public.claim_current b on b.id = f.id and not b.is_retired%'
+                          and (length(prosrc) - length(replace(prosrc, 'is_retired', ''))) / 10 = 1 from f), false)
   union all
-  select 4, 'eligibility_inline_twice',
-         coalesce((select (length(prosrc) - length(replace(prosrc, e.txt, ''))) / length(e.txt) = 2 from f, e), false)
+  select 4, 'eligibility_inline_three_legs',
+         coalesce((select (length(prosrc) - length(replace(prosrc, e.txt, ''))) / length(e.txt) = 3 from f, e), false)
   union all
   select 5, 'config_iterative_scan',
-         coalesce((select proconfig = array['search_path=public', 'hnsw.iterative_scan=strict_order', 'hnsw.ef_search=1000'] from f), false)
+         coalesce((select proconfig = array['search_path=public', 'hnsw.iterative_scan=relaxed_order', 'hnsw.ef_search=1000'] from f), false)
   union all
   select 6, 'result_columns_unchanged',
          coalesce((select array_to_string(proargnames, ',') = 'query_embedding,query_text,match_count,candidate_n,rrf_k,'
@@ -106,8 +108,11 @@ select check_name, ok from (
            where (not (c.rank = 'deprecated' or (c.valid_to is not null and c.valid_to <= now()) or (select cv.outcome from public.claim_verification cv where cv.claim_id = c.id order by cv.checked_at desc, cv.id desc limit 1) is not distinct from 'contradicted'))
                  is distinct from (not cc.is_retired))
   union all
-  select 9, 'smoke_returns_20_rows', (select count(*) = 20 from smoke)
+  select 9, 'no_zero_norm_embeddings',
+         not exists (select 1 from public.claim where embedding is not null and vector_norm(embedding) = 0)
   union all
-  select 10, 'smoke_self_hit', (select exists (select 1 from smoke s, probe p where s.id = p.id))
+  select 10, 'smoke_returns_20_rows', (select count(*) = 20 from smoke)
+  union all
+  select 11, 'smoke_self_hit', (select exists (select 1 from smoke s, probe p where s.id = p.id))
 ) x
 order by n;

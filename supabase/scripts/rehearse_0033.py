@@ -11,7 +11,7 @@ begin read only -> show -> server-side assert -> query -> rollback) from topic_i
 THE ORACLE. 0033 is a pure performance rewrite plus YED-432's tie-breaks, so the reference is the 0024 body itself
 with exactly YED-432's edits (id appended to the dense and keyword windows, their LIMIT orderings and the final ORDER
 BY; each asserted to apply once): an exact scan over claim_current, no index reachable. Gate 3 requires the new function's
-output to EQUAL the oracle's, row for row, all 19 columns, in order, on all 20 fixture calls. The installed 0024
+output to EQUAL the oracle's, row for row, all 19 columns, in order, on all fixture calls. The installed 0024
 function is compared too (the plan's literal gate: same top-match_count ids after applying the (score, asserted_at, id)
 tie-break to both); any difference there must also be a difference between 0024 and the oracle, i.e. a tie order
 that 0024 never fixed. A recall miss raises hnsw.ef_search in the function's SET clause; the gate is never loosened.
@@ -21,15 +21,15 @@ Gates, --execute (twin; the twin ends as found):
                    migration's ROLLBACK block; PART 1 refuses the as-found twin (0010 function, no is_retired)
   P  parity setup  0024 verbatim except the one claim_current substitution (rehearse_0032.twin_0024)
   1  snapshot A    step 0 + catalog; step 1 negative control (the 4 gated rows read f, the rest t); the old function's
-                   and the oracle's results on the 20 calls; anon / authenticated denied EXECUTE
+                   and the oracle's results on the fixture calls; anon / authenticated denied EXECUTE
   2  apply         the migration verbatim ('postflight OK'); re-apply is a no-op ('already applied', fn rows equal);
                    step 1 every row t; step 0 differs from A in exactly fn/body_md5, fn/shape, fn/config
   3  parity        new == oracle on all 20 calls (all columns, in order); old vs new after the tie-break; zero
                    email_signal rows in the new output wherever the old had none (q16, q17, q18 gated)
   4  plans         EXPLAIN (ANALYZE, BUFFERS) of the new body as a generic-plan prepared statement (how a SQL function
-                   is planned): Index Scan using claim_embedding_hnsw and a Bitmap Index Scan on claim_tsv_gin in the
-                   plan, no temp blocks on any call; the 0024 body for comparison. And the installed function, called
-                   as service_role on all 20 calls, moves idx_scan on claim_embedding_hnsw by >= 20. Latency reported,
+                   is planned): the HNSW arm executes on every unfiltered call and never on a filtered one; GIN returns
+                   rows on the keyword-heavy calls; no temp blocks; no trusted pool order. And the installed function,
+                   called as service_role, moves idx_scan on claim_embedding_hnsw by >= the unfiltered call count. Latency reported,
                    not gated (twin size differs; real numbers come from prod pg_stat_statements deltas)
   5  eligibility   the inline predicate agrees with claim_current.is_retired on every claim; then, inside a rolled-back
                    transaction, planted retired / revived / public_ok claims (deprecated, expired, contradicted,
@@ -76,7 +76,7 @@ ARGS = ["query_embedding", "query_text", "match_count", "candidate_n", "rrf_k", 
         "filter_tiers", "filter_visibility"]
 PTYPES = "vector, text, integer, integer, integer, uuid[], text[], text[], text[]"
 OLD_MD5 = "f119bbaa9c27b8888ed5cd441258a392"
-GATED_STEP1 = ["body_is_0033", "legs_read_claim_not_claim_current", "eligibility_inline_twice", "config_iterative_scan"]
+GATED_STEP1 = ["body_is_0033", "legs_read_claim_not_claim_current", "eligibility_inline_three_legs", "config_iterative_scan"]
 STEP0_CHANGES = {"fn\tbody_md5", "fn\tshape", "fn\tconfig"}
 ELIGIBILITY = ("not (c.rank = 'deprecated' or (c.valid_to is not null and c.valid_to <= now()) or (select cv.outcome "
                "from public.claim_verification cv where cv.claim_id = c.id order by cv.checked_at desc, cv.id desc "
@@ -222,7 +222,17 @@ def load_calls(db) -> list[dict]:
     calls = []
     for c in doc["calls"]:
         a = dict(c["args"])
+        kw_min = a.pop("kw_min_hits", None)
         ents = a.pop("filter_entity_names", None)
+        emb = c["embedding"]
+        if emb == "target:email_signal_claim":       # resolved here, never written to the fixture or printed
+            got = db.csv("select embedding::text from public.claim_current where provenance_tier = 'email_signal' and "
+                         "not is_retired and status in ('approved','candidate') and embedding is not null order by id limit 1;")
+            if not got:
+                sys.exit(f"{c['id']}: no eligible email_signal claim on {db.name}; the probe would be vacuous")
+            emb_lit = got[0][0]
+        else:
+            emb_lit = "[" + ",".join(repr(x) for x in emb) + "]"
         ids = None
         if ents:
             ids = [found[tuple(e)] for e in ents if tuple(e) in found]
@@ -233,12 +243,12 @@ def load_calls(db) -> list[dict]:
                 ids = [r[0] for r in db.csv("select entity_id::text from public.claim_entity group by 1 "
                                              "order by count(*) desc, 1 limit 2;")]
                 print(f"    INFO {c['id']}: using the 2 most claim-linked entities instead")
-        vals = {"query_embedding": "[" + ",".join(repr(x) for x in c["embedding"]) + "]", "query_text": c["query_text"],
+        vals = {"query_embedding": emb_lit, "query_text": c["query_text"],
                 "match_count": a.get("match_count", 20), "candidate_n": a.get("candidate_n", 40),
                 "rrf_k": a.get("rrf_k", 60), "filter_entity_ids": ids,
                 "filter_statuses": a.get("filter_statuses", ["approved", "candidate"]),
                 "filter_tiers": a.get("filter_tiers"), "filter_visibility": a.get("filter_visibility")}
-        calls.append({"id": c["id"], "shape": c["shape"], "vals": vals})
+        calls.append({"id": c["id"], "shape": c["shape"], "vals": vals, "kw_min_hits": kw_min})
     return calls, doc.get("email_signal_gated", [])
 
 
@@ -277,6 +287,8 @@ def run_variant(db, calls: list[dict], variant: str, prelude: str = "", suffix: 
             out[cur] = []
         elif cur is not None and len(r) == len(COLS):
             out[cur].append(r)
+        elif cur is not None:
+            sys.exit(f"{variant} {cur}: unexpected row with {len(r)} columns (want {len(COLS)}); refusing to compare")
     return out
 
 
@@ -310,36 +322,77 @@ def canon(rows: list[list[str]]) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ gates
-def gate_parity(calls, old: dict, orc: dict, new: dict, gated: list[str], label: str) -> bool:
+def tie_proof(db, call: dict, old_rows: list, orc_rows: list) -> tuple[bool, str]:
+    """Prove that the installed 0024 output and the oracle differ only in WHICH of several equal-valued claims took a
+    slot: at every dense rank both outputs show, the claim there has the same exact distance; at every keyword rank, the
+    same ts_rank_cd; and within each output, ranks are monotone in those values. Then the only freedom left is the tie
+    order 0024 never fixed (YED-432), not what is retrieved."""
+    v = call["vals"]
+    qt = "null::text" if v["query_text"] is None else lit(v["query_text"])
+    ids = {r[I_ID] for r in old_rows} | {r[I_ID] for r in orc_rows}
+    idl = ",".join(f"'{i}'" for i in sorted(ids))
+    vals = {i: (d, k) for i, d, k in db.csv(
+        f"select id::text, (embedding <=> '{v['query_embedding']}'::vector)::text, "
+        f"coalesce(case when tsv @@ websearch_to_tsquery('english', {qt}) then "
+        f"ts_rank_cd(tsv, websearch_to_tsquery('english', {qt}))::text end, '') from public.claim where id in ({idl});")}
+
+    def by_rank(rows, col, which):
+        return {int(r[col]): vals[r[I_ID]][which] for r in rows if r[col]}
+
+    bad = []
+    for col, which, name, sign in ((I_DR, 0, "dense", 1), (I_KR, 1, "keyword", -1)):
+        a, b = by_rank(old_rows, col, which), by_rank(orc_rows, col, which)
+        bad += [f"{name} rank {r}: {a[r]} vs {b[r]}" for r in sorted(set(a) & set(b)) if a[r] != b[r]]
+        for m in (a, b):
+            seq = [float(m[r]) * sign for r in sorted(m)]
+            bad += [f"{name} ranks not monotone in value"] if seq != sorted(seq) else []
+    n_ranks = len(by_rank(old_rows, I_DR, 0)) + len(by_rank(old_rows, I_KR, 1))
+    return not bad, (f"same value at every shared rank ({n_ranks} ranks checked): tie order only"
+                     if not bad else "NOT a tie order: " + "; ".join(bad[:3]))
+
+
+def gate_parity(db, calls, old: dict, orc: dict, new: dict, gated: list[str], label: str, runner=None) -> bool:
     ok = True
     print(f"[3] parity on {label}: new == oracle (all 19 columns, in order); old vs new after the tie-break")
-    tot_rows = tot_kw = 0
+    n_pub = int(db.csv("select count(*) from public.claim_current where visibility = 'public_ok' and not is_retired;")[0][0])
+    tot_rows = tot_kw = literal = 0
     for c in calls:
         i = c["id"]
         n, o, x = new.get(i, []), orc.get(i, []), old.get(i)
-        same = n == o
+        may_be_empty = c["vals"]["filter_visibility"] == ["public_ok"] and n_pub == 0
+        same = n == o and (bool(n) or may_be_empty)
         kw = sum(1 for r in n if r[I_KR])
         tot_rows += len(n)
         tot_kw += kw
-        line = f"    {'PASS' if same else 'FAIL'} {i} rows {len(n):>3} (kw-hits {kw:>3}) {c['shape'][:62]}"
+        line = f"{i} rows {len(n):>3} (kw-hits {kw:>3}) {c['shape'][:62]}"
+        if not n and not may_be_empty:
+            line += " | EMPTY output (non-empty required)"
+        if c.get("kw_min_hits"):
+            qt = lit(c["vals"]["query_text"])
+            hits = int(db.csv(f"select count(*) from public.claim_current c where c.tsv @@ websearch_to_tsquery('english', {qt}) "
+                              f"and c.status = any({arglist(c['vals'])[6]}) and not c.is_retired;")[0][0])
+            good = hits >= c["kw_min_hits"]
+            line += f" | keyword matches on target {hits} (need >= {c['kw_min_hits']}: LIMIT cut exercised) {'ok' if good else 'TOO FEW'}"
+            same &= good
         if x is not None:
             ids_old, ids_new = canon(x), [r[I_ID] for r in n]
             if ids_old == ids_new:
+                literal += 1
                 line += " | old: same ids"
             else:
-                o_ids = [r[I_ID] for r in o]
-                both = ids_old != o_ids   # old differs from the oracle too: 0024's own unfixed tie order
-                line += f" | old: {sum(a != b for a, b in zip(ids_old, ids_new)) + abs(len(ids_old) - len(ids_new))} positions differ ({'tie order, oracle differs from old identically' if both else 'NOT explained by ties'})"
-                same &= both
-        print(line)
-        if not same:
+                good, why = tie_proof(db, c, x, o)
+                line += f" | old: {why}"
+                same &= good
+        print(f"    {'PASS' if same else 'FAIL'} {line}")
+        if n != o:
             for k, (a, b) in enumerate(zip(n, o)):
                 if a != b:
                     print(f"      first diff at row {k + 1}: new id {a[I_ID][:8]} dr {a[I_DR]} kr {a[I_KR]} score {a[I_SCORE]}"
                           f" | oracle id {b[I_ID][:8]} dr {b[I_DR]} kr {b[I_KR]} score {b[I_SCORE]}")
                     break
         ok &= same
-    print(f"  {'PASS' if ok else 'FAIL'} parity: {len(calls)} calls, {tot_rows} rows, {tot_kw} with a keyword rank")
+    print(f"  {'PASS' if ok else 'FAIL'} parity: {len(calls)} calls, {tot_rows} rows, {tot_kw} with a keyword rank; "
+          f"literal id parity with the installed 0024 function on {literal}/{len(calls)}, every other call a proven tie order")
     eok = True
     for i in gated:
         en = sum(1 for r in new.get(i, []) if r[I_TIER] == "email_signal")
@@ -347,7 +400,17 @@ def gate_parity(calls, old: dict, orc: dict, new: dict, gated: list[str], label:
         good = not (eo == 0 and en > 0)
         print(f"    {'PASS' if good else 'FAIL'} {i}: email_signal rows new {en}, old {eo}")
         eok &= good
-    print(f"  {'PASS' if eok else 'FAIL'} email_signal: zero in the new output wherever the old had none ({', '.join(gated)})")
+    probe = next((c for c in calls if c["vals"]["query_embedding"] and c["id"] == "q23"), None)
+    if probe is not None and runner is not None:
+        ctl = {**probe, "vals": {**probe["vals"], "filter_tiers": None}}
+        got = runner([ctl])[probe["id"]]
+        n_es = sum(1 for r in got if r[I_TIER] == "email_signal")
+        good = n_es >= 1 and not any(r[I_TIER] == "email_signal" for r in new.get("q23", []))
+        print(f"    {'PASS' if good else 'FAIL'} q23 control: the same call WITHOUT filter_tiers returns {n_es} email_signal rows "
+              f"(the filter bites); with it, {sum(1 for r in new.get('q23', []) if r[I_TIER] == 'email_signal')}")
+        eok &= good
+    print(f"  {'PASS' if eok else 'FAIL'} email_signal: zero in the new output wherever the old had none ({', '.join(gated)}), "
+          f"and the q23 control proves the gated call would have found some")
     return ok and eok
 
 
@@ -369,26 +432,44 @@ def gate_plans(db, calls, label: str) -> bool:
             plans[cur][-1].append(line)
     ok = True
     hn = gin = tmp = 0
+    kw_calls = [c for c in calls if c.get("kw_min_hits")]
     t_old, t_new = [], []
+
+    def executed(plan: str, node: str) -> int:
+        """Rows the node actually returned (-1 if absent or never executed): a plan-string match is not evidence."""
+        m = re.search(re.escape(node) + r"[^\n]*?\(actual time=[\d.]+\.\.[\d.]+ rows=(\d+)", plan)
+        return int(m.group(1)) if m else -1
+
+    routed = [c for c in calls if not exact_route(c)]
     for c in calls:
         o = "\n".join(plans[(c["id"], "old24")][0])
         n1, n2 = ("\n".join(p) for p in plans[(c["id"], "new33")])
-        hn += "Index Scan using claim_embedding_hnsw" in n2
-        gin += "Bitmap Index Scan on claim_tsv_gin" in n2
+        h = executed(n2, "Index Scan using claim_embedding_hnsw")
+        hn += (h > 0) if c in routed else (h == -1 and "claim_embedding_hnsw" in n2)   # filtered: present, never executed
+        tmp += "Presorted Key: p.dist" in n2
+        if c in kw_calls:
+            gin += executed(n2, "Bitmap Index Scan on claim_tsv_gin") > 0
         tmp += bool(re.search(r"temp (read|written)=", n1 + n2))
         t_old.append(float(re.search(r"Execution Time: ([\d.]+)", o).group(1)))
         t_new.append(float(re.search(r"Execution Time: ([\d.]+)", n2).group(1)))
-        print(f"    {c['id']} old {t_old[-1]:>9.1f} ms{' TEMP' if re.search(r'temp (read|written)=', o) else ''} | new {t_new[-1]:>7.1f} ms"
-              f"{' hnsw' if 'claim_embedding_hnsw' in n2 else ' NO-HNSW'}{' gin' if 'claim_tsv_gin' in n2 else ''}")
-    good = hn == len(calls) and gin == len(calls) and tmp == 0
-    print(f"  {'PASS' if good else 'FAIL'} new plan: HNSW index scan in {hn}/{len(calls)}, GIN bitmap scan in "
-          f"{gin}/{len(calls)}, calls with temp blocks {tmp}")
+        print(f"    {c['id']} {'exact' if exact_route(c) else 'ann  '} old {t_old[-1]:>9.1f} ms{' TEMP' if re.search(r'temp (read|written)=', o) else ''} | new {t_new[-1]:>7.1f} ms"
+              f" hnsw rows {executed(n2, 'Index Scan using claim_embedding_hnsw')}, gin rows {executed(n2, 'Bitmap Index Scan on claim_tsv_gin')}")
+    good = hn == len(calls) and gin == len(kw_calls) and bool(kw_calls) and tmp == 0
+    print(f"  {'PASS' if good else 'FAIL'} routing: HNSW executed on all {len(routed)} unfiltered calls and never executed on "
+          f"the {len(calls) - len(routed)} filtered ones ({hn}/{len(calls)} as intended); GIN returned rows on "
+          f"{gin}/{len(kw_calls)} keyword-heavy calls; calls with temp blocks or a trusted pool order: {tmp}")
     srt = sorted(t_new)
     print(f"  INFO latency ({label}, reported not gated): old sum {sum(t_old):.0f} ms, median {sorted(t_old)[len(t_old)//2]:.1f};"
           f" new sum {sum(t_new):.0f} ms, median {srt[len(srt)//2]:.1f}, max {srt[-1]:.1f}")
     sample = "\n".join(plans[(calls[0]["id"], "new33")][1])
     print("  plan (new, " + calls[0]["id"] + ", warm):\n      " + "\n      ".join(sample.splitlines()[:60]))
     return ok and good
+
+
+def exact_route(c: dict) -> bool:
+    v = c["vals"]
+    return (v["filter_entity_ids"] is not None or v["filter_visibility"] is not None or v["filter_tiers"] is not None
+            or v["candidate_n"] is None or v["candidate_n"] > 500)
 
 
 def agreement(db) -> int:
@@ -409,8 +490,8 @@ def static_checks() -> bool:
           f"{rollback_file() == rollback_from_migration()}")
     ok &= md5 == OLD_MD5
     nb = fn_body(MIGRATION)
-    good = nb.count(ELIGIBILITY) == 2
-    print(f"  {'PASS' if good else 'FAIL'} migration body holds the eligibility expression exactly twice")
+    good = nb.count(ELIGIBILITY) == 3
+    print(f"  {'PASS' if good else 'FAIL'} migration body holds the eligibility expression exactly three times (ann, exact, kw)")
     ok &= good
     oracle_body()
     print(f"  PASS oracle = 0024 body + {len(ORACLE_EDITS)} YED-432 edits, each applied once")
@@ -437,15 +518,18 @@ def prod_readonly() -> int:
     if s0.get("fn\tshape") != "0024":
         print("  prod is not at the 0024 shape: the read-only parity run compares against the installed function only before the paste")
     pre = generic([("new33", fn_body(MIGRATION)), ("orc", oracle_body())])
-    print("    running the 20 calls: installed function, oracle, new body ...")
+    print("    running the fixture calls: installed function, oracle, new body ...")
     old = run_variant(db, calls, "fn")
     orc = run_variant(db, calls, "orc", prelude=pre)
     new = run_variant(db, calls, "new33", prelude=pre)
-    ok = gate_parity(calls, old, orc, new, gated, "prod data (read-only)")
+    ok = gate_parity(db, calls, old, orc, new, gated, "prod data (read-only)",
+                     runner=lambda cs: run_variant(db, cs, "new33", prelude=pre))
     ok &= gate_plans(db, calls, "prod (read-only)")
     n = agreement(db)
     print(f"[5] eligibility\n  {'PASS' if n == 0 else 'FAIL'} inline predicate vs claim_current.is_retired: {n} claims differ")
-    ok &= n == 0
+    z = int(db.csv("select count(*) from public.claim where embedding is not null and vector_norm(embedding) = 0;")[0][0])
+    print(f"  {'PASS' if z == 0 else 'FAIL'} zero-norm embeddings (invisible to a cosine HNSW index): {z}")
+    ok &= n == 0 and z == 0
     print(f"\nPROD READ-ONLY 0033: {'PASS' if ok else 'FAIL'} (nothing written; every transaction rolled back)")
     return 0 if ok else 1
 
@@ -636,7 +720,7 @@ def main() -> int:
             return 1
 
         new_b = run_variant(db, calls, "fn")
-        ok &= gate_parity(calls, old_a, orc_a, new_b, gated, "the twin")
+        ok &= gate_parity(db, calls, old_a, orc_a, new_b, gated, "the twin", runner=lambda cs: run_variant(db, cs, "fn"))
         ok &= gate_plans(db, calls, "the twin")
         h0, g0 = hnsw_scans(db)
         body = ["begin;", "set local role service_role;"]
@@ -647,8 +731,10 @@ def main() -> int:
         db.csv("\n".join(body))
         time.sleep(2)
         h1, g1 = hnsw_scans(db)
-        g = h1 - h0 >= len(calls)
-        print(f"  {'PASS' if g else 'FAIL'} the installed function, as service_role on {len(calls)} calls: idx_scan "
+        n_ann = sum(1 for c in calls if not exact_route(c))
+        g = h1 - h0 >= n_ann
+        print(f"  {'PASS' if g else 'FAIL'} the installed function, as service_role on {len(calls)} calls ({n_ann} unfiltered "
+              f"-> HNSW arm): idx_scan "
               f"claim_embedding_hnsw {h0} -> {h1} (+{h1 - h0}), claim_tsv_gin {g0} -> {g1} (+{g1 - g0})")
         ok &= g
         ok &= gate_behaviour(db, calls, orc_a)

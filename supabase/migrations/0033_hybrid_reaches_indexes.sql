@@ -16,24 +16,27 @@
 -- WHAT (one transaction, one statement that matters):
 --   CREATE OR REPLACE of the same 9-argument function: same argument names, types and defaults, same 19 output
 --   columns, same RRF formula, same EXECUTE grants (CREATE OR REPLACE keeps the ACL; the grant lines are
---   restated). retrieve.py needs no change.
+--   restated). retrieve.py needs no change. Design A of the second-fix-stop-rule review (2026-12-20; evidence file):
 --     * q (materialized): websearch_to_tsquery parsed ONCE per call (0024 re-parsed it per candidate row: YED-572).
---     * pool (materialized): the dense leg reads public.claim directly, ORDER BY embedding <=> q LIMIT
---       4 * candidate_n, so the planner can use claim_embedding_hnsw. hnsw.iterative_scan (pgvector 0.8) keeps
---       walking the graph until enough rows pass the filters, instead of filtering a fixed ef_search list down to
---       too few. It is strict_order, not relaxed_order: PG 17 carries the CTE's ORDER BY forward as a known sort
---       order, so dense's (dist, id) sort becomes an Incremental Sort that TRUSTS the pool to arrive in distance
---       order and stops reading once it has candidate_n rows. relaxed_order does not guarantee that order, so a
---       nearer neighbour arriving late would be dropped silently (seen in the read-only plan, 2026-12-20: the scan
---       stopped at 65 of 160 rows). strict_order makes the planner's assumption true. hnsw.ef_search = 1000 (pgvector's maximum; default 40) because the
---       graph's recall is what the parity gate measured: on prod data (read-only run, 2026-12-20) ef_search 40 missed
---       true neighbours on 11 of the 20 fixture calls, 100 on 4, 200 on 2, 400 on 0, 1000 on 0. 1000 keeps margin
---       while dead tuples accumulate in the graph (until 0035's VACUUM FULL rebuilds it), at ~11 ms median per call.
+--     * The dense leg has two arms; parameter-only predicates route each call to exactly one (Postgres plans them as
+--       One-Time Filters, so the other arm never executes, even under the generic plan a SQL function gets):
+--         ann   (unfiltered calls: no entity / visibility / tier filter, candidate_n <= 500): reads public.claim,
+--               ORDER BY embedding <=> q LIMIT 2 * candidate_n, so claim_embedding_hnsw serves it.
+--               hnsw.iterative_scan = relaxed_order keeps walking the graph until enough rows pass the status /
+--               retirement filter; hnsw.ef_search = 1000 (pgvector's maximum; default 40): on prod data ef 40 missed
+--               true neighbours on 11 of 20 calls, 100 on 4, 200 on 2, 400 and 1000 on none.
+--         exact (any filter, or candidate_n null or > 500): ORDER BY (embedding <=> q) + 0, id: deliberately not
+--               the index. Post-filtering an approximate scan fails on selective filters (an entity, public_ok, a
+--               rare tier), and those candidate sets are small enough to scan exactly.
+--       dense then sorts the arm's rows by (dist + 0, id) and keeps candidate_n. The `+ 0` matters on PG 17: without
+--       it the planner reuses the arm's ORDER BY as a known order and stops reading early, which relaxed_order does
+--       not guarantee (pgvector README's PG 17+ note; seen in the read-only plan, 2026-12-20).
 --     * kw: the keyword leg reads public.claim directly, tsv @@ (the parsed tsquery), so claim_tsv_gin applies.
 --     * the eligibility filters are 0024's base filters verbatim, with ONE rewrite: `not c.is_retired` (a view
---       column) becomes the view's own is_retired expression inline, on claim columns. ELIGIBILITY below is that
---       text; the postflight checks the function holds it exactly twice and that it agrees with
---       claim_current.is_retired on every claim (zero rows differ).
+--       column) becomes the view's own is_retired expression inline, on claim columns, in each of the three legs
+--       (ann, exact, kw). The postflight checks the function holds that text exactly three times and that it agrees
+--       with claim_current.is_retired on every claim. The final join to claim_current also keeps
+--       `and not b.is_retired`, so any future drift between the copies drops rows instead of leaking retired claims.
 --     * legs carry ids only; claim_current is joined ONCE, for the <= 2 x candidate_n fused ids.
 --     * YED-432: id is the last sort key in both row_number() windows and the final ORDER BY, so ties are
 --       reproducible. This is the only intended change in output, and only among exact ties.
@@ -106,17 +109,28 @@ returns table(id uuid, claim_text text, claim_type text, quote text, locator jso
 language sql
 stable
 set search_path to 'public'
-set hnsw.iterative_scan to 'strict_order'
+set hnsw.iterative_scan to 'relaxed_order'
 set hnsw.ef_search to '1000'
 as $function$
   -- 0033: legs on public.claim (HNSW + GIN reachable), ids only; claim_current joined once (YED-452, YED-432)
   with q as materialized (
     select websearch_to_tsquery('english', query_text) as tq
   ),
-  pool as materialized (
+  ann as materialized (
     select c.id, c.embedding <=> query_embedding as dist
     from public.claim c
-    where c.embedding is not null
+    where filter_entity_ids is null and filter_visibility is null and filter_tiers is null and candidate_n <= 500
+      and c.embedding is not null
+      and c.status = any(filter_statuses)
+      and not (c.rank = 'deprecated' or (c.valid_to is not null and c.valid_to <= now()) or (select cv.outcome from public.claim_verification cv where cv.claim_id = c.id order by cv.checked_at desc, cv.id desc limit 1) is not distinct from 'contradicted')
+    order by c.embedding <=> query_embedding
+    limit 2 * candidate_n
+  ),
+  exact as (
+    select c.id, c.embedding <=> query_embedding as dist
+    from public.claim c
+    where not (filter_entity_ids is null and filter_visibility is null and filter_tiers is null and candidate_n <= 500)
+      and c.embedding is not null
       and c.status = any(filter_statuses)
       and not (c.rank = 'deprecated' or (c.valid_to is not null and c.valid_to <= now()) or (select cv.outcome from public.claim_verification cv where cv.claim_id = c.id order by cv.checked_at desc, cv.id desc limit 1) is not distinct from 'contradicted')
       and (filter_visibility is null or c.visibility = any(filter_visibility))
@@ -126,13 +140,13 @@ as $function$
                       where ce.claim_id = c.id and ce.entity_id = any(filter_entity_ids))
            or exists (select 1 from public.event_entity ee
                       where ee.event_id = c.event_id and ee.entity_id = any(filter_entity_ids)))
-    order by c.embedding <=> query_embedding
-    limit 4 * candidate_n
+    order by (c.embedding <=> query_embedding) + 0, c.id
+    limit candidate_n
   ),
   dense as (
-    select p.id, row_number() over (order by p.dist, p.id) as r
-    from pool p
-    order by p.dist, p.id
+    select p.id, row_number() over (order by p.dist + 0, p.id) as r
+    from (select id, dist from ann union all select id, dist from exact) p
+    order by p.dist + 0, p.id
     limit candidate_n
   ),
   kw as (
@@ -160,7 +174,7 @@ as $function$
          b.status, b.metadata, b.document_id, b.event_id, b.asserted_at,
          f.dr::integer, f.kr::integer, f.score::float,
          b.review_flag, b.last_check_outcome, b.is_overdue, b.visibility
-  from fused f join public.claim_current b on b.id = f.id
+  from fused f join public.claim_current b on b.id = f.id and not b.is_retired
   order by f.score desc, b.asserted_at desc nulls last, b.id
   limit match_count;
 $function$;
@@ -180,13 +194,14 @@ begin
   if src is null or src not like '%-- 0033: legs on public.claim%' then
     raise exception '0033 postflight FAILED: 0033 body not installed';
   end if;
-  if (length(src) - length(replace(src, eligibility, ''))) / length(eligibility) <> 2 then
-    raise exception '0033 postflight FAILED: the inline eligibility expression must appear exactly twice (pool, kw)';
+  if (length(src) - length(replace(src, eligibility, ''))) / length(eligibility) <> 3 then
+    raise exception '0033 postflight FAILED: the inline eligibility expression must appear exactly three times (ann, exact, kw)';
   end if;
-  if src ~ 'claim_current c\M' or src ~ '\mis_retired\M' then
-    raise exception '0033 postflight FAILED: the legs must read public.claim, not claim_current / is_retired';
+  if src ~ 'claim_current c\M' or (length(src) - length(replace(src, 'is_retired', ''))) / 10 <> 1
+     or src not like '%join public.claim_current b on b.id = f.id and not b.is_retired%' then
+    raise exception '0033 postflight FAILED: the legs must read public.claim; is_retired only on the final join';
   end if;
-  if cfg is distinct from array['search_path=public', 'hnsw.iterative_scan=strict_order', 'hnsw.ef_search=1000'] then
+  if cfg is distinct from array['search_path=public', 'hnsw.iterative_scan=relaxed_order', 'hnsw.ef_search=1000'] then
     raise exception '0033 postflight FAILED: proconfig is %', cfg;
   end if;
   if (select prosecdef or provolatile <> 's' or prorettype <> 'record'::regtype from pg_proc where oid = f) then
@@ -200,6 +215,9 @@ begin
                  'where (%s) is distinct from (not cc.is_retired)', eligibility) into n_diff;
   if n_diff <> 0 then
     raise exception '0033 postflight FAILED: inline eligibility disagrees with claim_current.is_retired on % claims', n_diff;
+  end if;
+  if exists (select 1 from public.claim where embedding is not null and vector_norm(embedding) = 0) then
+    raise exception '0033 postflight FAILED: zero-norm embeddings exist (a cosine HNSW index cannot return them)';
   end if;
   if (select count(*) from public.claim) <> (select count(*) from public.claim_current) then
     raise exception '0033 postflight FAILED: claim and claim_current row counts differ';

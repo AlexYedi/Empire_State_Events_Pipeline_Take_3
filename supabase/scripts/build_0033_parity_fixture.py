@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +30,11 @@ from retrieve import KW_WORDS, keyword_text  # noqa: E402
 
 OUT = os.path.join(REPO, "supabase", "fixtures", "0033_parity_queries.json")
 EVENT_N = 30          # retrieve.py event lens: semantic_claims(text, ids, 30), candidate_n left at its default (40)
+# Privacy guard (#519 review amendment 1; reviewer finding 7): seed.json carries no lens field (the lens is a CLI flag),
+# so the guard is the PATH. Only the two event-lens seed folders are allowed, the seed must be bound to an event, and
+# any path naming a private lens is refused outright.
+EVENT_SEED_DIRS = (r"/\.claude/\.state/batch-[^/]+/packs/[^/]+\.seed\.json$", r"/\.claude/\.state/graph-pilot/live/[^/]+/[^/]+\.seed\.json$")
+PRIVATE_HINTS = ("interview", "company", "role", "job", "target", "me-model", "pursuit", "dossier")
 NON_EMAIL_TIERS = ["first_hand", "web_verified", "reference", "notion_prior", "model_inferred"]
 
 # Synthetic text, written for this fixture (no seed, no private context).
@@ -69,9 +75,12 @@ def main() -> int:
     a = ap.parse_args()
     seeds = []
     for p in a.seeds:
+        ap_ = os.path.abspath(p)
+        if not any(re.search(rx, ap_) for rx in EVENT_SEED_DIRS) or any(h in ap_.lower() for h in PRIVATE_HINTS):
+            sys.exit(f"REFUSED {p}: only event-lens seed folders are allowed (see EVENT_SEED_DIRS / PRIVATE_HINTS)")
         d = json.load(open(p, encoding="utf-8"))
-        if d.get("lens") not in (None, "event") or not d.get("text"):
-            sys.exit(f"REFUSED {p}: not an event-lens seed with invite text")
+        if d.get("lens") not in (None, "event") or not d.get("text") or not (d.get("event") or d.get("event_title")):
+            sys.exit(f"REFUSED {p}: not an event-bound event-lens seed with invite text")
         slug = d.get("event") or os.path.basename(p).removesuffix(".seed.json")
         seeds.append((slug, d["text"]))
     if len(seeds) < 11:
@@ -100,12 +109,25 @@ def main() -> int:
                       match_count=200, candidate_n=200))
     calls.append(call("q20", "ask mode retry, match_count = candidate_n = 400", "synthetic", ASK_2, ASK_2,
                       match_count=400, candidate_n=400))
+    # Reviewer finding 4: one-word keyword strings whose hit count exceeds candidate_n, so the keyword leg's LIMIT cut
+    # and its id tie-break run (the harness asserts hits > candidate_n on the target).
+    calls.append(call("q21", "keyword-leg heavy: 1 common word, hits > candidate_n (LIMIT cut + id tie-break)", "synthetic",
+                      ASK_2, "agents", kw_min_hits=41))
+    calls.append(call("q22", "keyword-leg heavy: 1 common word, candidate_n 10 (LIMIT cut + ties)", "synthetic", ASK_1,
+                      "data", candidate_n=10, match_count=10, kw_min_hits=11))
+    # Reviewer finding 8: aimed AT an email_signal claim. The embedding is picked on the target DB at run time (the
+    # lowest-id eligible email_signal claim), so no private text or vector enters this file. The control runs the same
+    # call without filter_tiers and must return email_signal rows; the gated call must return none.
+    probe = call("q23", "email_signal probe: embedding of an email_signal claim; filter_tiers omits email_signal",
+                 "synthetic (embedding resolved on the target)", ASK_1, None, filter_tiers=NON_EMAIL_TIERS)
+    probe["embedding"] = "target:email_signal_claim"
+    calls.append(probe)
     doc = {
-        "purpose": "0033 parity set (YED-452): 20 match_claims_hybrid calls replayed against the 0024 function and "
+        "purpose": "0033 parity set (YED-452): 23 match_claims_hybrid calls replayed against the 0024 function and "
                    "0033 on the twin. Public content only: event-lens query words, synthetic text, embeddings, public "
                    "entity names. See supabase/scripts/build_0033_parity_fixture.py.",
         "embedding_model": "bge-small (dockb_common.embed_query, normalized, 384 dims)",
-        "email_signal_gated": ["q16", "q17", "q18"],
+        "email_signal_gated": ["q16", "q17", "q18", "q23"],
         "calls": calls,
     }
     with open(a.out, "w", encoding="utf-8") as f:
