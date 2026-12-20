@@ -527,13 +527,23 @@
  ],
  "claim_usage": [
   {
-   "claim_id": "00000001-aaaa-4aaa-8aaa-000000000001"
+   "claim_id": "00000001-aaaa-4aaa-8aaa-000000000001",
+   "consumer": "event",
+   "stage": "proposed",
+   "destination": null
   },
   {
-   "claim_id": "00000001-aaaa-4aaa-8aaa-000000000001"
+   "claim_id": "00000001-aaaa-4aaa-8aaa-000000000001",
+   "consumer": "brief",
+   "stage": "proposed",
+   "destination": null
   },
   {
-   "claim_id": "00000002-aaaa-4aaa-8aaa-000000000002"
+   "claim_id": "00000002-aaaa-4aaa-8aaa-000000000002",
+   "consumer": "content",
+   "stage": "created",
+   "destination": null
   }
- ]
+ ],
+ "artifact_outcome": []
 }
