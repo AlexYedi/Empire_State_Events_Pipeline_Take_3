@@ -79,3 +79,22 @@ statements in `pg_stat_statements`.
 ## Connection churn (R5 baseline)
 
 `pg_stat_database.sessions` = 295,169 (audit 11/19: 231,287 → 63,882 sessions in 31 days, ~2,060/day).
+
+## Amendment, 2026-12-20 11:43 UTC: what this session's own read-only runs moved
+
+The 0033 prod read-only parity runs (`rehearse_0033.py --prod-readonly`, 9 runs between 09:58 and 11:35 UTC, each one
+`begin read only` transaction, rolled back) executed the new body as a prepared statement and the installed function as
+`postgres`. Nothing was written, but cumulative counters moved:
+
+| counter | 09:41 snapshot | 11:43 | moved by |
+|---|---|---|---|
+| idx_scan claim_embedding_hnsw | 3 | 557 | this session's runs |
+| idx_scan claim_tsv_gin | 2 | 626 | this session's runs |
+| match_claims_hybrid calls as `postgres` | 0 | 211 | this session's runs |
+| **match_claims_hybrid, the 3 `service_role` queryids** | **201 calls / 365,226.9 ms** | **201 / 365,226.9 ms** | **unchanged: the latency baseline holds** |
+
+Consequences for the after-measure (reviewer finding 6):
+- "`idx_scan` on claim_embedding_hnsw > 0 after the paste" proves nothing now. The index-use proof is the delta from
+  `0033_verify.sql` step 0 taken **immediately before** the paste to step 0 after a real `retrieve.py` run.
+- The latency after-measure stays restricted to `service_role` calls (PostgREST, warm), as a delta from 201 / 365,226.9 ms:
+  `(total_after − 365,226.9) / (calls_after − 201)`. Calls made as `postgres` (the dashboard, these harness runs) are excluded.
