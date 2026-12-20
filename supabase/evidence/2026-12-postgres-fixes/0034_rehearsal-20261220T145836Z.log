@@ -1,0 +1,43 @@
+provenance: commit d84c0e4; 0034 file md5 f302f340e4a6d97a2d8201fe214ff9af; 2026-12-20T14:58:36Z
+[0] as found
+  PASS twin reachable as postgres, server 170006
+  PASS PRE state: role/postgres = search_path="\$user", public, extensions
+    dbrole/- @ postgres = app.settings.jwt_exp=3600
+    dbrole/postgres @ (all dbs) = search_path="\$user", public, extensions
+    role/anon = statement_timeout=3s
+    role/authenticated = statement_timeout=8s
+    role/authenticator = session_preload_libraries=supautils, safeupdate | statement_timeout=8s | lock_timeout=8s | pgrst.db_schemas=public, signal_read
+    role/pipeline_writer = <none>
+    role/postgres = search_path="\$user", public, extensions
+    role/service_role = <none>
+[1] before: negative control + PART 1 alone
+    f postgres_idle_in_txn_5min
+    t postgres_search_path_unchanged
+    f postgres_rolconfig_exactly_two_entries
+    t postgres_no_transaction_timeout
+    t no_other_row_sets_idle_timeout_for_postgres
+    t service_role_and_pipeline_writer_untouched
+    t authenticator_unchanged
+  PASS negative control: the 2 gated rows read f, the other 5 read t
+  PASS PART 1 on the twin: 0034 preflight: PRE (postgres has no idle_in_transaction_session_timeout); rolconfig = {"search_path=\"\\$user\", public, extensions"}
+[2] apply (the migration file as pasted)
+  PASS rc 0: 0034 preflight: PRE (postgres has no idle_in_transaction_session_timeout); rolconfig = {"search_path=\"\\$user\", public, extensions"} / 0034 applied: postgres idle_in_transaction_session_timeout = 5min (new sessions)
+  PASS verify step 1: 7/7 rows t
+  PASS step 0 differs from Z only in postgres's role-wide row: search_path="\$user", public, extensions | idle_in_transaction_session_timeout=5min
+[3] idempotent re-paste
+  PASS second paste: 0034 preflight: POST (already applied); the ALTER below changes nothing / 0034 applied: postgres idle_in_transaction_session_timeout = 5min (new sessions)
+  PASS state identical to gate 2
+[4] enforcement (new sessions; waits 315 s)
+    INFO (value, backend started after apply) over 12 connections: [('5min', 'f')]
+  FAIL idle inside BEGIN for 315 s: terminated (connection to server was lost)
+  FAIL idle OUTSIDE a transaction for 315 s: still answers
+  FAIL a statement every 60 s inside one 6-min transaction: survives
+[5] PostgREST
+  PASS same status before and after apply: {'GET claim': '200', 'RPC entity_neighborhood': '200'}
+[6] rollback
+  PASS staging/0034_rollback.sql == the migration's ROLLBACK block
+  PASS rollback ran: 0034 rolled back: postgres idle_in_transaction_session_timeout removed (new sessions get 0)
+  PASS step 0 role/dbrole rows equal snapshot Z (as found)
+  PASS verify step 1 gated rows read f again
+teardown: twin carries no 0034 setting (as found)
+RESULT: FAIL

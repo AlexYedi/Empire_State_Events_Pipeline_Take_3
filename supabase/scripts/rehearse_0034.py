@@ -182,6 +182,8 @@ def gate_enforcement() -> bool:
         t.start()
     for t in threads:
         t.join()
+    for k, (rc, so, se) in out.items():
+        print(f"    {k}: rc {rc}, stdout {so.splitlines()[-1:] if so else []}, stderr {(se.splitlines() or [''])[-1][:160]!r}")
     rc, so, se = out["idle_in_txn"]
     ok &= report(rc != 0 and "idle-alive" not in so and re.search(r"idle.in.transaction", se, re.I) is not None,
                  f"idle inside BEGIN for {IDLE_WAIT} s: terminated ({(se.splitlines() or [''])[-1][:140]})")
