@@ -40,6 +40,7 @@
       ".claude/scripts/inbox_refresh.py",
       ".claude/scripts/email_channel.py",
       ".claude/scripts/sweep_*.py",
+      ".claude/scripts/ingest_finals.py",
       "supabase/**",
       "**/*.sql",
       ".claude/scripts/test_*.py",
