@@ -131,7 +131,7 @@ def publish(paths, event=None, dry_run=False, root=None, now=None, host=None):
         event = found.pop()
     event = check_event(event)
     root = pathlib.Path(root) if root else finals_root()
-    stamp = (now or dt.datetime.now(dt.UTC)).strftime("%Y%m%dT%H%M%SZ")
+    stamp = (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
     host = (host or host_name()).split(".")[0]
     dest = root / event / f"{stamp}-{host}"
     report = {"ok": False, "event": event, "dest": str(dest), "dry_run": dry_run,
@@ -186,7 +186,7 @@ def selftest():
         (ev / "link.pdf").symlink_to(ev / "carousel.pdf")
         drive = t / "Drive"
         drive.mkdir()
-        now = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.UTC)
+        now = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.timezone.utc)
 
         def pub(files, **kw):
             return publish(files, root=drive, now=now, **kw)
