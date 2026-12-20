@@ -20,6 +20,9 @@ Plan of record: the Notion roadmap (https://app.notion.com/p/3e9d3699c2db8163919
   in `.claude/settings.json`. Writes go through REST + `.claude/scripts/spine_client.py` (the ADR-9
   guard); DDL goes through the dashboard SQL Editor from a repo migration, after a twin rehearsal.
   In-session reads of the `mi` semantic layer (ADR-13) use this SELECT path or `public.mi_slice`.
+- **Only SQL inside a DB transaction (audit R4/R5, YED-454).** Never an LLM, Notion, HTTP or embedding call while a
+  transaction is open; a `postgres` session idle inside one for 5 min is terminated (migration 0034). Perf claims
+  cite `EXPLAIN (ANALYZE, BUFFERS)` or `pg_stat_statements` deltas, never latency timed through the MCP.
 - **DDL (table creation) is one-time, by Alex in the dashboard.** PostgREST can't run DDL. Apply
   `.claude/references/market-intel-schema.sql` once via the `empire state ai` SQL Editor (or, if Alex
   provides a connection string, via `psql`). All *ongoing* entity/Event writes are REST `INSERT`/upsert.
