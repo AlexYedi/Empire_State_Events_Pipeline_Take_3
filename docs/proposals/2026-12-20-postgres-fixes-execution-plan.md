@@ -5,6 +5,54 @@
 **Target:** prod `oicikjyzmxqfomrrqkvf`. Rehearsal twin: Phantom-Test-Case (`PHANTOM_TEST_DB_DSN`), same harness as `rehearse_0024/0030/0032.py`.
 **Rules that shape this plan:** invariant 2 (DDL = Alex pastes a repo migration in the dashboard after a twin rehearsal; the MCP stays read-only), branch → PR for every migration, the null-baseline rule (every "after" number is compared with a fresh "before" number), `docs/migration-playbook.md` moves 1 and 6 (measure first; prove the rollback before prod).
 
+## v2 (2026-12-20, after the three-model review): read this first; it supersedes v1 below where they conflict
+
+Claude (Fable), Gemini and Codex reviewed v1 blind, then answered each other for two rounds (transcript on esep-mini: `.claude/.state/alt/council-20261220-042903/transcript.md`, verified with `council.py verify`). v1 is kept below as written.
+
+### What all three agree changed
+
+1. **v1's step 1 was unsound.** It switched the dense leg to HNSW (approximate) *and* gated it on exact parity with 0024 (exact). An approximate index cannot pass an exact gate by construction, and `relaxed_order` makes it worse. Split it:
+   - **Exact rewrite first (no ANN change).** Fix only the query *shape*: ids-only legs, dense leg ordered by `(c.embedding <=> query_embedding) + 0, c.id` before the `LIMIT` (the `+ 0` keeps it exact and off the HNSW index on purpose), keyword leg takes the top `candidate_n` then ranks, tsquery parsed once (scalar InitPlan), one final join to `claim_current`, `id` as the last tie-break everywhere (YED-432). `LANGUAGE sql`.
+   - **Legs read `claim_current` by default** (narrow), so there is one `is_retired` definition. Direct-`claim` legs with the predicate expanded only if step 0 shows they are materially faster; then keep `and not b.is_retired` on the final join as defense in depth.
+   - **Parity gate:** exact ordered parity (ids, ranks, scores) against an *independently written deterministic 0024 reference query* (0024 plus in-leg `id` tie-breaks), at a fixed evaluation time, on the 20 fixture queries plus seeded lifecycle rows on the twin (`deprecated`, `valid_to` past/future, `contradicted`, contradicted→confirmed, tied `checked_at`). Assert results are non-empty. Record separately where deterministic tie-breaks change historical 0024 output.
+   - **Plan gate:** `PREPARE` + `plan_cache_mode = force_generic_plan` + `EXPLAIN (ANALYZE, BUFFERS)`: no temp spill, bounded loops on the final join, GIN used on selective lexical queries (not gated on every query: stop-word or very common terms may rightly skip it).
+   - **Prod check:** replay the fixture through PostgREST after the paste (the function gets ~0.5 calls/day, so waiting for organic traffic is too slow). Repeat calls enough to state a p95; record DB time and HTTP time separately.
+2. **Then decide whether HNSW stays at all** (Decision A, Alex), from the exact rewrite's prod latency. If exact retrieval is fast enough, the 19 MB HNSW index that has never been scanned can simply be dropped, which removes the expensive part of every non-HOT write without any table rewrite. Before dropping: check `pg_stat_statements_info.dealloc` (the 0-scan evidence is only as good as the stats history), grep every repo consumer of `<=>`, check `idx_scan` since 11/19, and rehearse re-creating the index (rollback is a rebuild, not instant).
+3. **Only if exact retrieval misses the bar:** a later migration adds an HNSW leg with `hnsw.iterative_scan = strict_order`, an explicit `ef_search` from a measured sweep, an exact path for selective `filter_entity_ids`, and a recall/overlap threshold on the real prod graph that Alex signs off as a retrieval-quality change, with separate tuning and acceptance queries.
+4. **Timeouts: `transaction_timeout` must be greater than `statement_timeout` (120 s).** On PG 17, an equal value means a slow statement ends in a session kill (FATAL) instead of a cancel (ERROR). Use **180 s**. `pipeline_writer`: idle-in-transaction 30 s, transaction 180 s. `service_role`: the same, **only if** the twin proves, via a diagnostic RPC over real PostgREST after `NOTIFY pgrst, 'reload config'`, that the setting is actually in effect for PostgREST sessions; otherwise ship without it. Rollback restores the captured prior values, not a blind `RESET`.
+5. **`VACUUM FULL` is not a default step any more.** It takes an exclusive lock for its whole run, and `lock_timeout` only bounds the *wait*. A `pg_stat_activity` check beforehand is not a guard (a transaction can start in between). If a rewrite ever runs: from a session with `SET lock_timeout = '5s'`, a stated abort-if-longer-than bound, twin-measured duration, then a plain `VACUUM (ANALYZE)` so stats and the visibility map are fresh.
+6. **Step 4 is not a two-week HOT % gate.** Fillfactor only affects pages written after it is set; on the un-rewritten heap the two-week HOT % cannot say whether the fillfactor works. Judge R3 on **claim write latency** (`pg_stat_statements` deltas), with HOT % reported against the share of updates that could be HOT at all (updates that change no indexed column). A HOT ratio under 50% alone no longer triggers R3.
+7. **Step 0 additions:** `BEGIN READ ONLY` per diagnostic transaction (safe under transaction pooling); `pg_stat_statements_info` (reset, dealloc) and a fresh snapshot before *every* prod change; true heap vs TOAST placement of the embedding (count TOAST values with total chunk length 1,544 bytes; `pg_column_size` cannot tell inline from external); zero-vector count; `pg_get_indexdef` for every index on `claim` and `claim_verification`; `work_mem`, `maintenance_work_mem`; which columns the update paths in `substrate.py` actually change; who reads `claim_status_idx` (especially `status = 'candidate'`); `pg_roles` (`rolcanlogin`, `rolconfig`); any non-repo sessions as `postgres`; a grep for direct-connection scripts. **Privacy read of the 20-query fixture before it enters this public repo** (query text can carry brief or job-search content).
+8. **Migration numbers follow deployment order.** Whichever change reaches prod first takes 0033; do not create a later-applied file with an earlier number.
+
+### Where they still disagree (side by side; Alex decides)
+
+| Question | Claude (Fable) | Gemini | Codex |
+|---|---|---|---|
+| **Order of timeouts vs exact rewrite** | In parallel; timeouts land when proven, before any exclusive lock | Timeouts first (guardrails before touching the read path); don't block on `service_role` | Timeouts first *if* the rehearsal proves workloads tolerate them; never a prerequisite for the rewrite |
+| **Role-level timeout on `postgres`** | Yes: idle-in-transaction 5–10 min, no transaction cap, plus the harness setting | Yes: 5 min idle-in-transaction, no transaction cap, after a `pg_stat_activity` check | Prefers connection-setup only; accepts 5 min after inventorying direct sessions and confirming Supabase and dashboard workflows tolerate it |
+| **If exact is fast: what 0035 does** | Drop HNSW + `claim_status_idx`, set fillfactor from measured widths, no rewrite; leave a row-count/latency trigger for re-adding HNSW | Same; verify by claim UPDATE latency, skip the HOT % gate | Drop HNSW only after the dealloc / consumers / twin write-benefit checks; the rewrite is a separate decision |
+| **Is the heap rewrite tied to retrieval speed?** | Exact slow → rewrite, then the HNSW leg | Exact slow → rewrite first (rebuild HNSW before anything reads it), then the HNSW leg | **Independent decisions** (Decision B): rewrite only if twin batch replay shows a material write improvement, whatever retrieval speed is. Four outcomes: fast/small → drop HNSW, no rewrite; fast/large → drop, then rewrite; slow/small → keep HNSW, no rewrite; slow/large → keep, rewrite, then ANN |
+| **Twin write experiments** | At most one replay at two fillfactors, after the HNSW decision | Proportional: twin timing, `maintenance_work_mem`, a `substrate.py` column audit | A matrix: HNSW present/absent × status index present/absent × repacked at tested fillfactors; elapsed, buffers, WAL, HOT, sizes |
+| **Latency bar for staying exact** | p95 < 100 ms | ~100 ms warm p95 | Ordinary warm p95 < 100 ms **and** long-seed / restrictive-filter p95 < 250 ms |
+| **If exact is ever too slow: how to branch** | plpgsql only if an HNSW leg is built | plpgsql or `UNION ALL` branching, only for the HNSW leg | Escalate step by step and stop at the first that works: SQL → plpgsql with one `force_custom_plan` query → explicit selective-filter branches → dynamic SQL |
+
+### Decisions for Alex
+
+1. **The latency bar that decides whether HNSW stays.** Recommendation: Codex's two-part bar (warm p95 < 100 ms; long-seed and restrictive-filter p95 < 250 ms). It covers the long-seed timeouts behind YED-572, which a single number would hide. Needed only after the exact rewrite is on prod.
+2. **A 5-minute idle-in-transaction timeout on the `postgres` role.** Recommendation: yes, after step 0's session inventory comes back clean. It guards the failure the audit names (an agent-written script that forgets to set it), and it cannot kill an active statement such as a `VACUUM FULL`.
+3. **If a `VACUUM FULL` is ever needed: allow it from `psql` with a session `lock_timeout`.** The dashboard cannot bound the lock wait. That is an exception to invariant 2's paste-only rule. Recommendation: decide only if Decision B says a rewrite is worth it; Codex's case that it may never be needed is strong.
+
+### What the next session builds, in order
+
+1. Step 0, with the v2 additions (read-only).
+2. The timeouts migration (v2 item 4; `postgres` only per decision 2) and the exact-rewrite migration (v2 item 1) on separate branches, each with its twin rehearsal and PR. Number them in the order they will be pasted.
+3. Stop before any prod paste. Decisions A and B come after the exact rewrite's prod numbers.
+
+---
+
+## v1 (as written before the review)
+
 ## Order, and why this order
 
 | Step | What | Issue | Risk | Why here |
