@@ -20,8 +20,13 @@ Pure: no network, no writes. Changing the set is an ADR change (ADR-16), not an 
 from __future__ import annotations
 
 PUBLIC_EXCLUDED_TIERS = frozenset({"email_signal"})
-# PostgREST: provenance_tier is NOT NULL (migration 0009), so not.in drops nothing but the excluded tiers.
-PUBLIC_TIER_FILTER = "provenance_tier=not.in.(" + ",".join(sorted(PUBLIC_EXCLUDED_TIERS)) + ")"
+# Every tier the spine knows: mirrors claim_provenance_tier_check on prod (read 2026-12-20) and substrate.TIERS.
+KNOWN_TIERS = frozenset({"first_hand", "web_verified", "email_signal", "notion_prior", "reference", "model_inferred"})
+# Fail closed (YED-639): public means a KNOWN tier that is not excluded. A missing, empty, null or unknown tier is not
+# public, so a new tier added to the CHECK stays private until it is named here.
+PUBLIC_TIERS = KNOWN_TIERS - PUBLIC_EXCLUDED_TIERS
+# PostgREST allowlist, not a deny-list: a tier this module has never heard of never leaves the database.
+PUBLIC_TIER_FILTER = "provenance_tier=in.(" + ",".join(sorted(PUBLIC_TIERS)) + ")"
 ADR16_REASON = "ADR-16: email_signal never public"
 
 
@@ -36,19 +41,22 @@ def norm_tier(tier) -> str:
 
 
 def is_public_tier(tier) -> bool:
-    return norm_tier(tier) not in PUBLIC_EXCLUDED_TIERS
+    """True only for a known, non-excluded tier. None, '', whitespace and unknown spellings are NOT public."""
+    return norm_tier(tier) in PUBLIC_TIERS
 
 
 def assert_public(rows, where: str) -> list:
     """Client-side layer. Returns rows unchanged, or raises PublicTierViolation. A row without provenance_tier fails
-    too: a reader that forgot to select the column cannot prove the row is public."""
+    too: a reader that forgot to select the column cannot prove the row is public. So does a row whose tier is
+    present but null, empty or unknown (YED-639; before, those passed because the check was a deny-list)."""
     rows = list(rows or [])
     for r in rows:
         if not isinstance(r, dict) or "provenance_tier" not in r:
             raise PublicTierViolation(f"{where}: claim row without provenance_tier; cannot prove it public ({ADR16_REASON})")
         if not is_public_tier(r["provenance_tier"]):
-            raise PublicTierViolation(f"{where}: a {norm_tier(r['provenance_tier'])} claim reached a public reader "
-                                      f"({ADR16_REASON})")
+            t = norm_tier(r["provenance_tier"])
+            what = f"a {t} claim" if t in KNOWN_TIERS else f"a claim with tier {t or '<empty>'!r} (not a known public tier)"
+            raise PublicTierViolation(f"{where}: {what} reached a public reader ({ADR16_REASON})")
     return rows
 
 
