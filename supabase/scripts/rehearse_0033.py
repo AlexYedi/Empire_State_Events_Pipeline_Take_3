@@ -124,11 +124,11 @@ def rollback_from_migration() -> str:
     m = re.search(r"^-- ROLLBACK-BEGIN\n(.*?)^-- ROLLBACK-END$", src, re.S | re.M)
     if not m:
         sys.exit("no ROLLBACK-BEGIN..ROLLBACK-END block in the migration")
-    return "\n".join(l[3:] if l.startswith("-- ") else l[2:] for l in m.group(1).splitlines()) + "\n"
+    return "\n".join(ln[3:] if ln.startswith("-- ") else ln[2:] for ln in m.group(1).splitlines()) + "\n"
 
 
 def rollback_file() -> str:
-    return "".join(l for l in open(ROLLBACK, encoding="utf-8").readlines() if not l.startswith("-- "))
+    return "".join(ln for ln in open(ROLLBACK, encoding="utf-8").readlines() if not ln.startswith("-- "))
 
 
 def parametrize(body: str) -> str:
@@ -142,7 +142,7 @@ def prepare(name: str, body: str) -> str:
 
 
 def verify_statements() -> list[str]:
-    text = "\n".join(l for l in open(VERIFY, encoding="utf-8").read().splitlines() if not l.lstrip().startswith("--"))
+    text = "\n".join(ln for ln in open(VERIFY, encoding="utf-8").read().splitlines() if not ln.lstrip().startswith("--"))
     return [s.strip() for s in re.split(r";\s*\n", text) if s.strip()]
 
 
@@ -604,7 +604,7 @@ def gate_behaviour(db, calls, orc_a: dict) -> bool:
 
 
 def denials(db) -> bool:
-    call = f"select count(*) from public.match_claims_hybrid((select embedding from public.claim where embedding is not null order by id limit 1), null, 5)"
+    call = "select count(*) from public.match_claims_hybrid((select embedding from public.claim where embedding is not null order by id limit 1), null, 5)"
     got = {r: r30.as_role(r, call) for r in ("anon", "authenticated", "service_role")}
     for k, v in got.items():
         print(f"    {k:<14} {v}")
@@ -619,7 +619,140 @@ def hnsw_scans(db) -> tuple[int, int]:
     return int(r[0]), int(r[1])
 
 
-def main() -> int:
+def fn_state(db) -> str:
+    return db.csv(f"select coalesce((select case when md5(prosrc) = '{OLD_MD5}' then '0024' when prosrc like "
+                  f"'%-- 0033: legs on public.claim%' then '0033' else 'other' end from pg_proc where oid = "
+                  f"to_regprocedure('{SIG}')), 'absent');")[0][0]
+
+
+def teardown(db, rb24: str) -> bool:
+    """0033 rollback, then the 0024 rollback (twin substitution); refuses any state it does not recognise."""
+    st = fn_state(db)
+    if st not in ("0033", "0024", "absent"):
+        print(f"  REFUSED teardown: match_claims_hybrid is in an unrecognised state ({st}); changing nothing. Inspect by hand.")
+        return False
+    if st == "0033":
+        good, _ = r30.run_sql(ROLLBACK, "0033 rollback (staging file)", tag="0033")
+        if not good or fn_state(db) != "0024":
+            print("  REFUSED teardown: the 0033 rollback did not restore the 0024 body; not running the 0024 rollback")
+            return False
+    if db.csv("select exists (select 1 from pg_attribute where attrelid = 'public.claim_current'::regclass "
+              "and attname = 'is_retired');")[0][0] == "t":
+        cols = [r[0] for r in db.csv("select attname from pg_attribute where attrelid = 'public.claim_current'"
+                                     "::regclass and attnum > 0 and not attisdropped order by attnum;")][:-5]
+        good, _ = r30.run_sql(r32.twin_0024(rb24, cols, "0024 ROLLBACK"), "0024 rollback (twin substitution)",
+                              is_file=False, tag="0024")
+        return good
+    return True
+
+
+def provenance() -> None:
+    import hashlib
+    head = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "supabase", ":!supabase/evidence"],
+                           capture_output=True, text=True).stdout.strip()
+    print(f"provenance: commit {head}{' (UNCOMMITTED changes under supabase/: not evidence)' if dirty else ''}; "
+          f"0033 body md5 {hashlib.md5(fn_body(MIGRATION).encode()).hexdigest()}; fixture calls "
+          f"{len(json.load(open(FIXTURE, encoding='utf-8'))['calls'])}")
+
+
+def gate_snapshot_a(db, pre_block: str):
+    """Gate 1: snapshot A, negative control, the old function's and the oracle's results. -> (ok, calls, gated, A0, old_a, orc_a)"""
+    print("[1] snapshot A, negative control, old + oracle results")
+    calls, gated = load_calls(db)
+    A0, A1 = step0(db), step1(db)
+    for k, v in A1.items():
+        print(f"    {v} {k}")
+    ok = all(A1.get(k) == "f" for k in GATED_STEP1) and all(v == "t" for k, v in A1.items() if k not in GATED_STEP1)
+    print(f"  {'PASS' if ok else 'FAIL'} negative control: the {len(GATED_STEP1)} gated step-1 rows read f, the other "
+          f"{len(A1) - len(GATED_STEP1)} read t")
+    ok &= r30.guard_probe(None, pre_block, "PART 1 passes on the 0024-parity twin", "preflight OK: PRE state", True)
+    es = db.csv("select count(*) from public.claim_current where provenance_tier = 'email_signal' and not is_retired "
+                "and status in ('approved','candidate');")[0][0]
+    print(f"    eligible email_signal claims on the twin: {es} (natural data, nothing seeded)")
+    old_a = run_variant(db, calls, "fn")
+    orc_a = run_variant(db, calls, "orc", prelude=generic([("orc", oracle_body())]))
+    ok &= denials(db)
+    return ok, calls, gated, A0, old_a, orc_a
+
+
+def gate_apply(db, A0: dict) -> tuple[bool, bool]:
+    """Gate 2: apply, idempotent re-apply, verify step 1 and step 0. -> (ok, installed_and_verified)"""
+    print("[2] apply 0033, re-apply, verify")
+    good, n = r30.run_sql(MIGRATION, "apply", tag="0033")
+    good &= any("postflight OK" in x for x in n)
+    B0 = step0(db)
+    good2, n2 = r30.run_sql(MIGRATION, "re-apply", tag="0033")
+    noop = good2 and any("already applied" in x for x in n2) and step0(db) == B0
+    print(f"  {'PASS' if good else 'FAIL'} apply ('postflight OK'); {'PASS' if noop else 'FAIL'} re-apply is a no-op "
+          f"('already applied', fn rows identical)")
+    S1 = step1(db)
+    for k, v in S1.items():
+        print(f"    {'ok ' if v == 't' else 'BAD'} {k}")
+    g = bool(S1) and all(v == "t" for v in S1.values())
+    print(f"  {'PASS' if g else 'FAIL'} step 1: {sum(v == 't' for v in S1.values())}/{len(S1)} ok")
+    d = r30.diff(A0, B0)
+    g2 = set(d) == STEP0_CHANGES
+    print(f"  {'PASS' if g2 else 'FAIL'} step 0 changed in exactly {sorted(STEP0_CHANGES)}: {sorted(d)}")
+    r30.print_diff(d)
+    return good and noop and g and g2, good and g
+
+
+def gate_idx_delta(db, calls) -> bool:
+    """Gate 4b: the INSTALLED function, called as service_role, moves idx_scan on the HNSW index."""
+    h0, g0 = hnsw_scans(db)
+    body = ["begin;", "set local role service_role;"]
+    for c in calls:
+        named = ", ".join(f"{x} => {v}" for x, v in zip(ARGS, arglist(c["vals"])))
+        body.append(f"select count(*) from public.match_claims_hybrid({named});")
+    body += ["rollback;", "select pg_stat_force_next_flush();"]
+    db.csv("\n".join(body))
+    time.sleep(2)
+    h1, g1 = hnsw_scans(db)
+    n_ann = sum(1 for c in calls if not exact_route(c))
+    g = h1 - h0 >= n_ann
+    print(f"  {'PASS' if g else 'FAIL'} the installed function, as service_role on {len(calls)} calls ({n_ann} unfiltered "
+          f"-> HNSW arm): idx_scan claim_embedding_hnsw {h0} -> {h1} (+{h1 - h0}), claim_tsv_gin {g0} -> {g1} (+{g1 - g0})")
+    return g
+
+
+def gate_rollback(db, calls, A0: dict, old_a: dict) -> bool:
+    """Gate 7: the staging rollback restores the 0024 fn rows and the old results."""
+    print("[7] rollback (staging/0033_rollback.sql)")
+    good, _ = r30.run_sql(ROLLBACK, "rollback", tag="0033")
+    C0 = step0(db)
+    d = r30.diff(A0, C0)
+    print(f"  {'PASS' if good and not d else 'FAIL'} step 0 fn rows equal snapshot A (shape {C0.get('fn' + chr(9) + 'shape')})")
+    r30.print_diff(d)
+    old_c = run_variant(db, calls, "fn")
+    same = all(canon(old_c[c["id"]]) == canon(old_a[c["id"]]) and sorted(old_c[c["id"]]) == sorted(old_a[c["id"]])
+               for c in calls)
+    print(f"  {'PASS' if same else 'FAIL'} old function results reproduced on all {len(calls)} calls "
+          f"(same rows, same canonical order)")
+    return good and not d and same
+
+
+def twin_gates(db, pre_block: str) -> bool:
+    """Gates 1-7 on the twin at the 0024 shape. The caller tears down whatever this leaves."""
+    ok, calls, gated, A0, old_a, orc_a = gate_snapshot_a(db, pre_block)
+    if not ok:
+        return False
+    good, installed = gate_apply(db, A0)
+    ok &= good
+    if not installed:
+        return False
+    new_b = run_variant(db, calls, "fn")
+    ok &= gate_parity(db, calls, old_a, orc_a, new_b, gated, "the twin", runner=lambda cs: run_variant(db, cs, "fn"))
+    ok &= gate_plans(db, calls, "the twin")
+    ok &= gate_idx_delta(db, calls)
+    ok &= gate_behaviour(db, calls, orc_a)
+    print("[6] grants")
+    ok &= denials(db)
+    ok &= gate_rollback(db, calls, A0, old_a)
+    return ok
+
+
+def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--execute", action="store_true")
     ap.add_argument("--prod-readonly", action="store_true")
@@ -634,13 +767,12 @@ def main() -> int:
     for f in (MIGRATION, VERIFY, ROLLBACK, FIXTURE, r24.MIGRATION):
         if not os.path.exists(f):
             sys.exit(f"missing {f}")
-    import hashlib
-    head = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    dirty = subprocess.run(["git", "-C", REPO, "status", "--porcelain", "--", "supabase", ":!supabase/evidence"], capture_output=True,
-                           text=True).stdout.strip()
-    print(f"provenance: commit {head}{' (UNCOMMITTED changes under supabase/: not evidence)' if dirty else ''}; "
-          f"0033 body md5 {hashlib.md5(fn_body(MIGRATION).encode()).hexdigest()}; fixture calls "
-          f"{len(json.load(open(FIXTURE, encoding='utf-8'))['calls'])}")
+    return a
+
+
+def main() -> int:
+    a = parse_args()
+    provenance()
     print("[static]")
     if not static_checks():
         return 1
@@ -652,43 +784,17 @@ def main() -> int:
     src24 = r24.read_migration()
     rb24 = r24.commented_block(src24, "ROLLBACK")
     pre_block = r30.block(MIGRATION, "PART 1", "pre")
-
-    def fn_state() -> str:
-        return db.csv(f"select coalesce((select case when md5(prosrc) = '{OLD_MD5}' then '0024' when prosrc like "
-                      f"'%-- 0033: legs on public.claim%' then '0033' else 'other' end from pg_proc where oid = "
-                      f"to_regprocedure('{SIG}')), 'absent');")[0][0]
-
-    def teardown() -> bool:
-        st = fn_state()
-        if st not in ("0033", "0024", "absent"):
-            print(f"  REFUSED teardown: match_claims_hybrid is in an unrecognised state ({st}); changing nothing. Inspect by hand.")
-            return False
-        if st == "0033":
-            good, _ = r30.run_sql(ROLLBACK, "0033 rollback (staging file)", tag="0033")
-            if not good or fn_state() != "0024":
-                print("  REFUSED teardown: the 0033 rollback did not restore the 0024 body; not running the 0024 rollback")
-                return False
-        if db.csv("select exists (select 1 from pg_attribute where attrelid = 'public.claim_current'::regclass "
-                  "and attname = 'is_retired');")[0][0] == "t":
-            cols = [r[0] for r in db.csv("select attname from pg_attribute where attrelid = 'public.claim_current'"
-                                         "::regclass and attnum > 0 and not attisdropped order by attnum;")][:-5]
-            good, _ = r30.run_sql(r32.twin_0024(rb24, cols, "0024 ROLLBACK"), "0024 rollback (twin substitution)",
-                                  is_file=False, tag="0024")
-            return good
-        return True
-
     print(f"twin {r30.TWIN_HOST} as {r30.TWIN_USER}")
     if a.teardown_only:
-        return 0 if teardown() else 1
+        return 0 if teardown(db, rb24) else 1
     if not a.execute:
         print("dry run: no connection. Use --prod-readonly or --execute.")
         return 0
 
-    ok = True
     print("[0] as found: snapshot Z")
     Z, Zacl = r24.snapshot(), r30.snapshot()
-    print(f"    rehearse_0024 fingerprint keys {len(Z)} | ACL keys {len(Zacl)} | match_claims_hybrid: {fn_state()}")
-    ok &= r30.guard_probe(None, pre_block, "PART 1 refuses the as-found twin", "0033 preflight", False)
+    print(f"    rehearse_0024 fingerprint keys {len(Z)} | ACL keys {len(Zacl)} | match_claims_hybrid: {fn_state(db)}")
+    ok = r30.guard_probe(None, pre_block, "PART 1 refuses the as-found twin", "0033 preflight", False)
     cols = r32.claim_current_cols()
     print(f"    claim_current as found: {len(cols)} claim columns + the 0023 tail")
     if not ok:
@@ -696,92 +802,17 @@ def main() -> int:
 
     print("[P] parity setup (twin-only): 0024 verbatim except `select c.*,` -> the as-found claim_current columns")
     good, _ = r30.run_sql(r32.twin_0024(src24, cols, "0024"), "apply 0024 (twin substitution)", is_file=False, tag="0024")
-    good &= fn_state() == "0024"
+    good &= fn_state(db) == "0024"
     print(f"  {'PASS' if good else 'FAIL'} twin at the 0024 shape (match_claims_hybrid body md5 = {OLD_MD5})")
     if not good:
         print("  run --teardown-only")
         return 1
 
     try:
-        print("[1] snapshot A, negative control, old + oracle results")
-        calls, gated = load_calls(db)
-        A0, A1 = step0(db), step1(db)
-        for k, v in A1.items():
-            print(f"    {v} {k}")
-        nc = all(A1.get(k) == "f" for k in GATED_STEP1) and all(v == "t" for k, v in A1.items() if k not in GATED_STEP1)
-        print(f"  {'PASS' if nc else 'FAIL'} negative control: the {len(GATED_STEP1)} gated step-1 rows read f, the other "
-              f"{len(A1) - len(GATED_STEP1)} read t")
-        ok &= nc
-        ok &= r30.guard_probe(None, pre_block, "PART 1 passes on the 0024-parity twin", "preflight OK: PRE state", True)
-        es = db.csv("select count(*) from public.claim_current where provenance_tier = 'email_signal' and not is_retired "
-                    "and status in ('approved','candidate');")[0][0]
-        print(f"    eligible email_signal claims on the twin: {es} (natural data, nothing seeded)")
-        old_a = run_variant(db, calls, "fn")
-        orc_a = run_variant(db, calls, "orc", prelude=generic([("orc", oracle_body())]))
-        ok &= denials(db)
-        if not ok:
-            return 1
-
-        print("[2] apply 0033, re-apply, verify")
-        good, n = r30.run_sql(MIGRATION, "apply", tag="0033")
-        good &= any("postflight OK" in x for x in n)
-        B0 = step0(db)
-        good2, n2 = r30.run_sql(MIGRATION, "re-apply", tag="0033")
-        noop = good2 and any("already applied" in x for x in n2) and step0(db) == B0
-        print(f"  {'PASS' if good else 'FAIL'} apply ('postflight OK'); {'PASS' if noop else 'FAIL'} re-apply is a no-op "
-              f"('already applied', fn rows identical)")
-        ok &= good and noop
-        S1 = step1(db)
-        for k, v in S1.items():
-            print(f"    {'ok ' if v == 't' else 'BAD'} {k}")
-        g = bool(S1) and all(v == "t" for v in S1.values())
-        print(f"  {'PASS' if g else 'FAIL'} step 1: {sum(v == 't' for v in S1.values())}/{len(S1)} ok")
-        d = r30.diff(A0, B0)
-        g2 = set(d) == STEP0_CHANGES
-        print(f"  {'PASS' if g2 else 'FAIL'} step 0 changed in exactly {sorted(STEP0_CHANGES)}: {sorted(d)}")
-        r30.print_diff(d)
-        ok &= g and g2
-        if not (good and g):
-            return 1
-
-        new_b = run_variant(db, calls, "fn")
-        ok &= gate_parity(db, calls, old_a, orc_a, new_b, gated, "the twin", runner=lambda cs: run_variant(db, cs, "fn"))
-        ok &= gate_plans(db, calls, "the twin")
-        h0, g0 = hnsw_scans(db)
-        body = ["begin;", "set local role service_role;"]
-        for c in calls:
-            named = ", ".join(f"{x} => {v}" for x, v in zip(ARGS, arglist(c["vals"])))
-            body.append(f"select count(*) from public.match_claims_hybrid({named});")
-        body += ["rollback;", "select pg_stat_force_next_flush();"]
-        db.csv("\n".join(body))
-        time.sleep(2)
-        h1, g1 = hnsw_scans(db)
-        n_ann = sum(1 for c in calls if not exact_route(c))
-        g = h1 - h0 >= n_ann
-        print(f"  {'PASS' if g else 'FAIL'} the installed function, as service_role on {len(calls)} calls ({n_ann} unfiltered "
-              f"-> HNSW arm): idx_scan "
-              f"claim_embedding_hnsw {h0} -> {h1} (+{h1 - h0}), claim_tsv_gin {g0} -> {g1} (+{g1 - g0})")
-        ok &= g
-        ok &= gate_behaviour(db, calls, orc_a)
-        print("[6] grants")
-        ok &= denials(db)
-
-        print("[7] rollback (staging/0033_rollback.sql)")
-        good, _ = r30.run_sql(ROLLBACK, "rollback", tag="0033")
-        C0 = step0(db)
-        d = r30.diff(A0, C0)
-        print(f"  {'PASS' if good and not d else 'FAIL'} step 0 fn rows equal snapshot A (shape {C0.get('fn' + chr(9) + 'shape')})")
-        r30.print_diff(d)
-        ok &= good and not d
-        old_c = run_variant(db, calls, "fn")
-        same = all(canon(old_c[c["id"]]) == canon(old_a[c["id"]]) and sorted(old_c[c["id"]]) == sorted(old_a[c["id"]])
-                   for c in calls)
-        print(f"  {'PASS' if same else 'FAIL'} old function results reproduced on all {len(calls)} calls "
-              f"(same rows, same canonical order)")
-        ok &= same
+        ok &= twin_gates(db, pre_block)
     finally:
         print("[8] teardown: 0024 rollback (twin substitution) -> twin as found")
-        torn = teardown()
+        torn = teardown(db, rb24)
     if not torn:
         print("  FAIL teardown errored: twin NOT as found (run --teardown-only, then inspect)")
         return 1
