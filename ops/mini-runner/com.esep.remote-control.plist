@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- YED-347: keeps `claude remote-control` running on esep-mini so scheduled routines on the
-     bridge environment can fire. Installed by Alex (not by Claude): see .claude/references/mini-runner.md -->
+     bridge environment can fire. Installed by Alex (not by Claude): see .claude/references/mini-runner.md
+     YED-621: runs from the -rc clone under ~/Developer; launchd cannot read ~/Documents (TCC, EINTR). -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.esep.remote-control</string>
@@ -11,7 +12,7 @@
     <string>remote-control</string>
     <string>--spawn</string><string>worktree</string>
   </array>
-  <key>WorkingDirectory</key><string>/Users/sameoldexpressions/Documents/GitHub/Empire_State_Events_Pipeline_Take_3</string>
+  <key>WorkingDirectory</key><string>/Users/sameoldexpressions/Developer/Empire_State_Events_Pipeline_Take_3-rc</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>/Users/sameoldexpressions/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
