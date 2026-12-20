@@ -33,7 +33,7 @@ Rules for agents opening PRs:
 
 ## When gate watch DMs you
 
-`ops/mini-runner/gate_watch.py` (mini every 15 min, `gate-watch.yml` hourly) DMs Slack on two signs that the gate went quiet:
+`ops/mini-runner/gate_watch.py` (mini every 15 min, `gate-watch.yml` hourly) DMs Slack on two signs that the gate went quiet, plus silent overrides. It watches every repo in `GATE_WATCH_REPOS` (default ESEP and `alex-factory`, YED-644), and each line names its repo:
 
 - **startup_failure:** a gate run never started. Usually the `alex-factory` pin in `factory-gate.yml` / `factory-tests.yml` or the gate's permissions broke. Re-run once (`gh run rerun <id>`); if it fails again, check the pinned SHA still exists in `AlexYedi/alex-factory` and what the last change to those two files was.
 - **no `factory-verdict` 20 min after a push:** the gate started but never finished. Open the PR's `factory-gate` run. A missing secret shows up as a token error in `review` or `decide`; those secrets live in the `factory-review` and `factory-decide` environments, not at repo level (the caller passes none, YED-561 D2).
