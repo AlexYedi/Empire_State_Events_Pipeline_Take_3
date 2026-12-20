@@ -14,9 +14,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   factory-gate:
-    uses: AlexYedi/alex-factory/.github/workflows/gate.yml@a86f07d2fa45580896fbb10ef131ca5a4268d55a
+    uses: AlexYedi/alex-factory/.github/workflows/gate.yml@a846def31a64d4228ffefa03827a01cc81d6a0b7
     with:
-      core_sha: a86f07d2fa45580896fbb10ef131ca5a4268d55a
+      core_sha: a846def31a64d4228ffefa03827a01cc81d6a0b7
       app_slug: alexyedi-factory
     # Required. Without it the reusable gate's `decide` job gets no App token and posts no verdict, even
     # though the secrets live in the factory-review / factory-decide environments its jobs name

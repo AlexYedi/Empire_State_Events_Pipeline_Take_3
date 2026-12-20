@@ -10,6 +10,6 @@ permissions:
   contents: read
 jobs:
   factory-tests:
-    uses: AlexYedi/alex-factory/.github/workflows/tests.yml@a86f07d2fa45580896fbb10ef131ca5a4268d55a
+    uses: AlexYedi/alex-factory/.github/workflows/tests.yml@a846def31a64d4228ffefa03827a01cc81d6a0b7
     with:
-      core_sha: a86f07d2fa45580896fbb10ef131ca5a4268d55a
+      core_sha: a846def31a64d4228ffefa03827a01cc81d6a0b7
