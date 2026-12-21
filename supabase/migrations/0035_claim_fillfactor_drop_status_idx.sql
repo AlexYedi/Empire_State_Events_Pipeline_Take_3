@@ -6,10 +6,17 @@
 --   python3 supabase/scripts/rehearse_0035.py --execute
 -- Before AND after the paste, run staging/0035_verify.sql step 0 on prod (read-only) and keep both outputs.
 -- After the paste, step 1 must show every row ok = t.
--- WHEN: outside 07:00-09:00 UTC (the 0024 window rule) and with no pipeline run in progress. The rewrite holds an
---   ACCESS EXCLUSIVE lock on claim for its whole length (twin: ~5 s for 5,731 rows; prod has ~11,900, so expect
---   ~10 s). Any read or write of claim waits for it; a REST call that waits past authenticator's 8 s
---   statement_timeout fails with 57014 and is retried by the caller.
+-- WHEN: outside 07:00-09:00 UTC (the 0024 window rule) and with NO pipeline run in progress: check before pasting
+--   that `.claude/hooks/event-claim.py` holds no claim and the mini's launchd jobs are idle. The transaction holds an
+--   ACCESS EXCLUSIVE lock on claim from its first statement to commit (twin: 5-7 s for 5,731 rows; prod has ~11,900,
+--   so expect ~10-15 s). Every read and write of claim waits for it. A REST call that waits past authenticator's 8 s
+--   statement_timeout fails with 57014 and is NOT retried (spine_client.py retries socket errors only), and the anon
+--   stats view (3 s) fails for the whole window. Nothing enforces the no-run rule but the check above.
+-- BOUNDS: lock_timeout 5s bounds the WAIT for the lock (busy table: the paste fails fast and changes nothing);
+--   statement_timeout 45s bounds the HOLD (a rewrite slower than that aborts and rolls everything back).
+-- AFTER: a second, separate paste `vacuum (analyze) public.claim;` sets the visibility map the rewrite leaves unset
+--   (plain VACUUM takes SHARE UPDATE EXCLUSIVE: it blocks no read or write; it cannot run in a transaction block, so
+--   it is its own paste).
 --
 -- WHY (prod, 2026-12-21 04:12 UTC, pg_stat_user_tables + pg_stat_statements; evidence 0035_design_notes.md):
 --   Only 19% of claim updates are HOT (5,038 of 25,979); 18,094 moved the row to a new page. Two causes:
@@ -17,9 +24,10 @@
 --      status (substrate.py approve / reject / demote: ~2,060 calls). Every one writes a new entry into all 11
 --      indexes, HNSW included. Its readers do not need it: every app-side status filter also filters source_key or
 --      id (their own indexes); match_claims_hybrid (0033) filters status after the HNSW/GIN legs; entity_neighborhood
---      starts from claim_entity; v_public_spine_stats counts approved claims (74% of rows) with an index scan that
---      read ~3,100 buffers on prod (EXPLAIN ANALYZE), where a seq scan reads ~1,800. idx_scan is 1,188 since the
---      stats began, ~12,000 tuples read per scan: it is never selective.
+--      starts from claim_entity; v_public_spine_stats counts approved claims (74% of rows) in two subqueries that
+--      read ~3,100 buffers through the index on prod (EXPLAIN ANALYZE); as two seq scans of the rewritten heap they
+--      read ~3,400-4,100: flat to slightly worse, milliseconds either way. idx_scan is 1,188 since the stats began,
+--      ~12,000 tuples read per scan: it is never selective.
 --   2. No free space. Fillfactor is 100, so a page has no room for the new version and HOT falls back to a new page.
 --      A heap row is ~1 KB (the 384-dim embedding, ~1.5 KB, lives in TOAST); fillfactor 85 keeps ~1.2 KB free per
 --      8 KB page, room for one new version beside the old one (page pruning reclaims the chain).
@@ -29,8 +37,10 @@
 --   dashboard runs a multi-statement paste as one, so it would need its own paste with no lock_timeout in front of
 --   it, and an ACCESS EXCLUSIVE request with no timeout queues behind any long reader and blocks every later one.
 --   CLUSTER <table> USING <index> runs inside a transaction (here, inside a DO block): the same rewrite (new heap at
---   the new fillfactor, dead tuples dropped, every index rebuilt), under lock_timeout 5s, and atomic with the
---   ALTER and the DROP. Ordering by claim_pkey (random uuids) is irrelevant; SET WITHOUT CLUSTER clears the mark.
+--   the new fillfactor, dead tuples dropped, every index rebuilt), under the bounds above, and atomic with the
+--   ALTER and the DROP. The order matters: CLUSTER on (source_key, claim_key) keeps each source's claims together,
+--   as they are when first inserted, and the approve path PATCHes them a source at a time. Clustering on the
+--   random-uuid primary key would scatter them one per page. SET WITHOUT CLUSTER clears the clustered mark.
 --   No table is created (the dashboard appends ENABLE ROW LEVEL SECURITY after any CREATE TABLE; see
 --   0034_prod_paste_verify.md); state passes between parts in transaction-local custom settings (yed0035.*).
 --
@@ -40,7 +50,9 @@
 --             PRE   fillfactor unset, claim_status_idx present with its 0009 definition
 --             POST  fillfactor = 85, claim_status_idx absent: NOTICE, nothing below changes anything
 --           Records relfilenode, row count, status counts and the other 10 index definitions.
---   PART 2  (PRE only) fillfactor 85; drop claim_status_idx; CLUSTER claim USING claim_pkey; SET WITHOUT CLUSTER.
+--   PART 0  LOCK claim ACCESS EXCLUSIVE first: one bounded wait, no lock upgrade later, counts taken under the lock.
+--   PART 2  (PRE only) fillfactor 85; drop claim_status_idx; CLUSTER claim USING claim_source_key_claim_key_key;
+--           SET WITHOUT CLUSTER.
 --           Then ANALYZE (planner statistics for the rewritten table; also in POST, harmless).
 --   PART 3  postflight. Raises (rolling everything back) unless reloptions = {fillfactor=85}; claim_status_idx is
 --           gone; the other 10 index definitions are unchanged and all valid; no index is marked clustered; in PRE
@@ -54,7 +66,11 @@
 
 begin;
 set local lock_timeout = '5s';
+set local statement_timeout = '45s';        -- bounds the lock HOLD (the rewrite); lock_timeout bounds the wait
 set local maintenance_work_mem = '128MB';   -- the HNSW rebuild inside CLUSTER builds in memory
+
+-- PART 0 ----------------------------------------------------------------------
+lock table public.claim in access exclusive mode;
 
 -- PART 1 ----------------------------------------------------------------------
 do $$
@@ -105,7 +121,7 @@ begin
   if current_setting('yed0035.state') = 'PRE' then
     alter table public.claim set (fillfactor = 85);
     drop index public.claim_status_idx;
-    execute 'cluster public.claim using claim_pkey';
+    execute 'cluster public.claim using claim_source_key_claim_key_key';
     alter table public.claim set without cluster;
   end if;
 end $$;

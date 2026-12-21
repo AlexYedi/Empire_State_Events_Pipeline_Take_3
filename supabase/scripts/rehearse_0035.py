@@ -23,14 +23,17 @@ Gates (each prints PASS/FAIL; exit 0 only if every gate passes):
                    service_role still moves idx_scan on the HNSW index
   4  plans         no plan names claim_status_idx; v_public_spine_stats buffers before vs after (reported); the
                    approve path's read (source_key + status) uses a source_key index
-  5  HOT           the same experiment after apply: HOT share >= 50% (the plan's R3 bar) and above gate 1's; every
+  5  HOT           the same experiment after apply: HOT share >= 50% (the plan's R3 bar) and above prod's 19% baseline;
+                   gate 1 also runs it with the index dropped and no rewrite (drop-only arm), so the rewrite's share of
+                   the gain is measured. An upper bound for real traffic (one source at a time), not a forecast. Every
                    flipped status restored (claim id/status md5 == Z)
   6  rollback      staging/0035_rollback.sql == the migration's ROLLBACK block; after it, step 0 shape rows equal
                    A's, step 1 negative control holds again, the function's results equal R_a
   T  teardown      0035 rollback if still applied, 0033 + 0024 teardown; fingerprint, ACLs, status md5 equal Z.
                    One scoped exception: res.mch.* (the twin's pre-0024 function) may move when the row count is equal,
-                   every other key is equal, and a probe finds exact score ties in its legs; the rewrite changes physical
-                   row order and that function has no id tie-break (YED-432). Printed as info, never silent
+                   every other key is equal, and a probe finds exact score ties in two of its keyword legs (it does not
+                   prove the moved rows are the tied ones); the rewrite changes physical row order and that function has
+                   no id tie-break (YED-432). Printed as info, never silent. Prod's function (0033) is gated exactly in 3
 
 Usage:
   python3 supabase/scripts/rehearse_0035.py --execute         # full rehearsal (~2 min), twin ends as found
@@ -63,6 +66,7 @@ STEP0_MAY_CHANGE = ("shape/reloptions", "shape/indexes", "size/", "counter/")
 DASHBOARD_RLS = "\n\n-- Added by Supabase: enable Row Level Security on newly created tables\nALTER TABLE {t} ENABLE ROW LEVEL SECURITY;\n"
 HOT_SOURCES = 4          # the approve path flips every candidate of one source_key at a time
 HOT_BAR = 50.0           # the plan's step-4 bar: above 50% HOT, R3 is not needed
+PROD_HOT_BASELINE = 19.4  # prod 2026-12-21: 5,038 HOT of 25,979 updates (the null baseline; the twin's 0% is by construction)
 # v_public_spine_stats' two claim subqueries, verbatim from prod's pg_get_viewdef (2026-12-21); the view itself is
 # not on the twin (a later migration), and these are the only parts of it that read claim.
 SPINE_STATS_CLAIM = ("select (select count(*) from public.claim c where c.status = 'approved') as signal_count, "
@@ -324,9 +328,17 @@ def gates(db) -> bool:
     print(f"    0033 function on {len(calls)} fixture calls: {sum(len(v) for v in R_a.values())} rows; "
           f"{len(same_results(R_a, O, calls))} calls differ from the exact oracle in row order or content")
     _, buf_a = plans("before")
-    hot_a = hot_experiment("before")
+    hot_a = hot_experiment("before (status indexed: 0% by construction, a control)")
+    # Drop-only arm (review 3b): the index gone, no rewrite, pages still full. Separates the two halves of 0035, so
+    # the rewrite (the only part that needs the long lock) has to earn its place. The index is re-created after.
+    run("set lock_timeout = '5s';\ndrop index public.claim_status_idx;")
+    hot_d = hot_experiment("drop-only arm (index gone, no rewrite)")
+    run("set lock_timeout = '5s';\ncreate index claim_status_idx on public.claim using btree (status);")
+    if claim_state() != "PRE":
+        print(f"  FAIL drop-only arm did not restore the index: claim {claim_state()}")
+        return False
 
-    print("[2] apply (as the dashboard runs it), re-apply")
+    print("[2] apply (as the dashboard runs it), re-apply, then the separate vacuum paste")
     rf0 = relfilenode()
     good, n, dt = apply("apply")
     g = good and any("PRE" in x for x in n) and any("table rewritten" in x for x in n)
@@ -352,6 +364,12 @@ def gates(db) -> bool:
     for k in sorted(d):
         print(f"      {k}: {d[k][0]} -> {d[k][1]}")
     ok &= not bad
+    p = r30.psql([], stdin="vacuum (analyze) public.claim;\n", check=False)
+    allvis = rows("select relallvisible || '/' || relpages from pg_class where oid = 'public.claim'::regclass;")[0][0]
+    g4 = p.returncode == 0
+    print(f"  {'PASS' if g4 else 'FAIL'} separate paste `vacuum (analyze) public.claim;` ran outside a transaction "
+          f"(all-visible pages {allvis})")
+    ok &= g4
 
     print("[3] parity after the rewrite (HNSW rebuilt)")
     R_b = r33.run_variant(db, calls, "fn")
@@ -369,10 +387,11 @@ def gates(db) -> bool:
           f"v_public_spine_stats buffers {buf_a} -> {buf_b}")
     ok &= g
 
-    print("[5] HOT")
-    hot_b = hot_experiment("after")
-    g = hot_b >= HOT_BAR and hot_b > hot_a
-    print(f"  {'PASS' if g else 'FAIL'} HOT share {hot_a:.0f}% -> {hot_b:.0f}% (bar {HOT_BAR:.0f}%, and above before)")
+    print("[5] HOT (the approve path on rows a source at a time; an upper bound for real traffic, not a forecast)")
+    hot_b = hot_experiment("after 0035")
+    g = hot_b >= HOT_BAR and hot_b > PROD_HOT_BASELINE
+    print(f"  {'PASS' if g else 'FAIL'} HOT share after 0035 {hot_b:.0f}% (bar {HOT_BAR:.0f}%, above prod's {PROD_HOT_BASELINE}% "
+          f"baseline); drop-only arm {hot_d:.0f}%: the rewrite adds {hot_b - hot_d:+.0f} points")
     ok &= g
 
     print("[6] rollback (staging/0035_rollback.sql)")
