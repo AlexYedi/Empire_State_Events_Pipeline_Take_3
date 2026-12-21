@@ -27,7 +27,10 @@ Gates (each prints PASS/FAIL; exit 0 only if every gate passes):
                    flipped status restored (claim id/status md5 == Z)
   6  rollback      staging/0035_rollback.sql == the migration's ROLLBACK block; after it, step 0 shape rows equal
                    A's, step 1 negative control holds again, the function's results equal R_a
-  T  teardown      0035 rollback if still applied, 0033 + 0024 teardown; fingerprint, ACLs, status md5 equal Z
+  T  teardown      0035 rollback if still applied, 0033 + 0024 teardown; fingerprint, ACLs, status md5 equal Z.
+                   One scoped exception: res.mch.* (the twin's pre-0024 function) may move when the row count is equal,
+                   every other key is equal, and a probe finds exact score ties in its legs; the rewrite changes physical
+                   row order and that function has no id tie-break (YED-432). Printed as info, never silent
 
 Usage:
   python3 supabase/scripts/rehearse_0035.py --execute         # full rehearsal (~2 min), twin ends as found
@@ -191,6 +194,20 @@ def provenance() -> None:
           f"0035 file md5 {md5}")
 
 
+def tie_probe() -> dict:
+    """Exact score ties in the legs of the rehearse_0024 fingerprint calls (query embedding: first claim by id)."""
+    r = rows("""
+with el as (select * from public.claim_current where status in ('approved','candidate')),
+k as (select ts_rank_cd(tsv, websearch_to_tsquery('english', 'agents')) s,
+             row_number() over (order by ts_rank_cd(tsv, websearch_to_tsquery('english', 'agents')) desc, id) rn
+        from el where tsv @@ websearch_to_tsquery('english', 'agents'))
+select (select count(*) from k where s = (select s from k where rn = 40) and rn > 40),
+       (select count(*) from el where tsv @@ websearch_to_tsquery('english', 'company')),
+       (select count(distinct ts_rank_cd(tsv, websearch_to_tsquery('english', 'company'))) from el
+         where tsv @@ websearch_to_tsquery('english', 'company'));""")[0]
+    return {"agents_cutoff_tied_left_out": int(r[0] or 0), "company_matches": int(r[1]), "company_distinct_scores": int(r[2])}
+
+
 def same_results(a: dict, b: dict, calls) -> list[str]:
     return [c["id"] for c in calls if a.get(c["id"]) != b.get(c["id"])]
 
@@ -263,6 +280,20 @@ def main() -> int:
         print("  FAIL teardown errored: twin NOT as found (run --teardown-only, then inspect)")
         return 1
     d = r24.gated_diff(Z, r24.snapshot())
+    # The rewrite (and the HOT experiment) change claim's PHYSICAL row order, which no rollback restores. The twin's
+    # as-found match_claims_hybrid is pre-0024: no id tie-break in its legs (YED-432, fixed by 0033 on prod), so rows
+    # with exactly equal scores take ranks in scan order and res.mch.* (which hashes dense_rank / keyword_rank) can
+    # move. Excused only when: every other key is equal, the moved key's row count is equal, and the probe finds
+    # exact ties at the legs on this twin. 0033 itself (prod's function) is gated exactly in gate 3.
+    moved = {k: v for k, v in d.items() if k.startswith("res.mch.") and v[0].split(" rows:")[0] == v[1].split(" rows:")[0]}
+    if moved and len(moved) == len(d):
+        ties = tie_probe()
+        print(f"    tie probe: {ties}")
+        if ties["agents_cutoff_tied_left_out"] > 0 and ties["company_distinct_scores"] < ties["company_matches"]:
+            for k in moved:
+                print(f"  info  {k}: same row count, ranks moved among exact ties in the twin's pre-0024 function "
+                      f"(physical order changed; YED-432); not gated")
+            d = {}
     print(f"  {'PASS' if not d else 'FAIL'} rehearse_0024 fingerprint equals snapshot Z ({len(Z)} keys)")
     r24.print_diff(d)
     d2 = r30.diff(r30.canon_only(Zacl), r30.canon_only(r30.snapshot()))
