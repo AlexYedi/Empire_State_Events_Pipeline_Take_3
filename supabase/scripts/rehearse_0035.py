@@ -60,6 +60,10 @@ STEP0_MAY_CHANGE = ("shape/reloptions", "shape/indexes", "size/", "counter/")
 DASHBOARD_RLS = "\n\n-- Added by Supabase: enable Row Level Security on newly created tables\nALTER TABLE {t} ENABLE ROW LEVEL SECURITY;\n"
 HOT_SOURCES = 4          # the approve path flips every candidate of one source_key at a time
 HOT_BAR = 50.0           # the plan's step-4 bar: above 50% HOT, R3 is not needed
+# v_public_spine_stats' two claim subqueries, verbatim from prod's pg_get_viewdef (2026-12-21); the view itself is
+# not on the twin (a later migration), and these are the only parts of it that read claim.
+SPINE_STATS_CLAIM = ("select (select count(*) from public.claim c where c.status = 'approved') as signal_count, "
+                     "(select max(c.created_at) from public.claim c where c.status = 'approved') as last_signal_at;")
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -167,13 +171,13 @@ def buffers(plan: str) -> int:
 
 
 def plans(label: str) -> tuple[bool, int]:
-    view = explain("select * from public.v_public_spine_stats;")
+    view = explain(SPINE_STATS_CLAIM)
     sk = rows("select source_key from public.claim group by 1 order by count(*) desc limit 1;")[0][0].replace("'", "''")
     approve_read = explain(f"select id, metadata, extractor from public.claim where source_key = '{sk}' and status = 'candidate';")
     uses_status = "claim_status_idx" in view + approve_read
     sk_idx = bool(re.search(r"claim_source_idx|claim_source_key_claim_key_key", approve_read))
     b = buffers(view)
-    print(f"    {label}: v_public_spine_stats {b} buffers ({'claim_status_idx' if 'claim_status_idx' in view else 'no status index'}); "
+    print(f"    {label}: v_public_spine_stats' claim subqueries {b} buffers ({'claim_status_idx' if 'claim_status_idx' in view else 'no status index'}); "
           f"approve-path read via {'a source_key index' if sk_idx else 'NO source_key index'}")
     return (not uses_status and sk_idx), b
 
@@ -249,6 +253,9 @@ def main() -> int:
             ok &= gates(db)
         else:
             ok = False
+    except SystemExit as e:          # a psql error inside a gate: still tear down and check the twin
+        print(f"  FAIL a gate aborted: {e}")
+        ok = False
     finally:
         print("[T] teardown -> twin as found")
         torn = teardown(db, rb24)
