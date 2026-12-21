@@ -269,6 +269,11 @@ def main() -> int:
     good, _ = r30.run_sql(r32.twin_0024(src24, cols, "0024"), "apply 0024 (twin substitution)", is_file=False, tag="0024")
     good = good and r30.run_sql(r33.MIGRATION, "apply 0033", tag="0033")[0] and r33.fn_state(db) == "0033"
     print(f"  {'PASS' if good else 'FAIL'} match_claims_hybrid is 0033 on the twin")
+    if good:   # prod-like physical layout, so the HOT arms start where prod is: fillfactor 100, rows grouped by source
+        run("set lock_timeout = '5s';\ncluster public.claim using claim_source_key_claim_key_key;\n"
+            "alter table public.claim set without cluster;\nvacuum (analyze) public.claim;")
+        good = claim_state() == "PRE"
+        print(f"  {'PASS' if good else 'FAIL'} twin laid out like prod (fillfactor 100, grouped by source, vacuumed)")
     try:
         if good:
             ok &= gates(db)
