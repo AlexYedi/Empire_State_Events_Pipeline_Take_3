@@ -6,6 +6,7 @@
 -- 0. BEFORE and AFTER the paste. Expected changes, and nothing else among the `shape` rows:
 --      shape / reloptions        <none> -> fillfactor=85
 --      shape / indexes           11 -> 10 (claim_status_idx gone; the other 10 definitions unchanged: md5 below)
+--    `live` rows are the pre-paste go/no-go: both 0 right before pasting the migration (else wait and re-run step 0).
 --    `data` rows must be equal before and after (the rewrite moves no row). `size` rows move by construction: the
 --    rewrite drops dead tuples and leaves 15% of each page free. `counter` rows are cumulative statistics for the
 --    null-baseline delta (HOT %: n_tup_hot_upd / n_tup_upd, as a delta from the after snapshot), never compared.
@@ -35,6 +36,11 @@ select section, obj, val from (
          pg_size_pretty(coalesce((select pg_relation_size(reltoastrelid) from pg_class where oid = 'public.claim'::regclass), 0)) || ' | ' ||
          pg_size_pretty(pg_total_relation_size('public.claim'))
   union all
+  select 'live', 'API backends active in the last 2 min (want 0 right before the paste)', count(*)::text
+    from pg_stat_activity where usename = 'authenticator' and state_change > now() - interval '2 minutes'
+  union all
+  select 'live', 'locks held on claim by other sessions (want 0)', count(*)::text
+    from pg_locks where relation = 'public.claim'::regclass and pid <> pg_backend_pid() and granted  union all
   select 'counter', 'snapshot_at', now()::text
   union all
   select 'counter', 'upd / hot_upd / newpage_upd / dead', n_tup_upd || ' / ' || n_tup_hot_upd || ' / ' || n_tup_newpage_upd || ' / ' || n_dead_tup
