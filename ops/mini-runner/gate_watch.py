@@ -13,6 +13,11 @@ PR waiting for review. This watcher checks for both signs:
      OVERRIDE_GRACE_MIN of the merge. The read-out found 3 real bugs merged over blocks with no follow-up for
      1-3 weeks; the fix is a one-line reason per override, not a stricter gate.
 
+Every check runs on each repo in GATE_WATCH_REPOS (comma-separated owner/name; default ESEP and alex-factory). YED-644:
+alex-factory's own gate was in startup_failure 6-20 Dec and nothing said so, because this watcher only read ESEP.
+Finding keys carry the repo (`<repo>:sf-...`), so state never collides; a repo seen for the first time is seeded
+silently, like a first run.
+
 Modes:
   gate_watch.py check  [--state PATH] [--interval MIN] [--dry-run]
       Mini (every 15 min, run-job.sh `gate-watch`): pass --state; each finding alerts once, ever.
@@ -20,7 +25,7 @@ Modes:
       minutes, so an hourly run reports each one once. Exit 0, or 11 on a new finding with --exit-on-find;
       12 when GitHub can't be read (on the mini that is a job failure, so alert.py opens a Linear issue).
   gate_watch.py selftest
-      Offline fixtures for check 3.
+      Offline fixtures: check 3's window rules, plus all three checks on every watched repo (a fake GitHub).
   gate_watch.py replay --from ISO --to ISO
       Re-runs check 1 over a past window and says, for each startup failure, whether check 2 would also have
       fired on that commit. Read-only; never alerts. This is how the watcher is proved against the 4-5 Dec outage.
@@ -30,16 +35,19 @@ plus a line on stdout. The message carries PR numbers, branch names, run links a
 Reads GitHub's public REST API with no token (the repo is public; ~6 calls a run), or GITHUB_TOKEN if set.
 Stdlib only. Never prints the webhook or a token.
 """
-import argparse, json, os, sys, urllib.error, urllib.request
+import argparse, json, os, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 
-REPO = os.environ.get("GATE_WATCH_REPO", "AlexYedi/Empire_State_Events_Pipeline_Take_3")
+ESEP = "AlexYedi/Empire_State_Events_Pipeline_Take_3"
+REPOS = [r.strip() for r in os.environ.get(
+    "GATE_WATCH_REPOS", os.environ.get("GATE_WATCH_REPO", f"{ESEP},AlexYedi/alex-factory")).split(",") if r.strip()]
 VERDICT = "factory-verdict"
 GRACE_MIN = 20
 OVERRIDE_GRACE_MIN = 60
 OVERRIDE_WINDOW_MIN = 180   # mini: merges this far back past the grace are re-checked each run (bounded API calls)
 MAX_LINES = 8
 API = "https://api.github.com"
+RETRY_PAUSE_S = 5
 
 
 def env_key(name):
@@ -57,24 +65,37 @@ def env_key(name):
     return None
 
 
-def gh(path):
+CALLS = [0]   # GitHub reads this run; logged, because the mini reads unauthenticated (60 an hour per IP)
+
+
+def gh(path, retries=1):
+    """One GitHub read. A 5xx is retried once after a short pause: 3 of the mini's 5 exit-12 runs in 13-20 Dec were
+    one-off 502/503/504s (YED-645). GITHUB_TOKEN comes from the environment or this checkout's .env; without one
+    the read is unauthenticated (60 an hour per IP, shared with every machine on the same network)."""
+    CALLS[0] += 1
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "gate-watch"}
-    tok = os.environ.get("GITHUB_TOKEN")
+    tok = env_key("GITHUB_TOKEN")
     if tok:
         headers["Authorization"] = f"Bearer {tok}"
-    with urllib.request.urlopen(urllib.request.Request(API + path, headers=headers), timeout=30) as r:
-        return json.load(r)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(API + path, headers=headers), timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code >= 500 and retries > 0:
+            time.sleep(RETRY_PAUSE_S)
+            return gh(path, retries - 1)
+        raise
 
 
 def ts(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
-def startup_failures(since, until):
+def startup_failures(repo, since, until):
     """Workflow runs created in [since, until) that ended startup_failure."""
     out, page = [], 1
     while page <= 10:
-        q = f"/repos/{REPO}/actions/runs?per_page=100&page={page}&created={since:%Y-%m-%dT%H:%M:%SZ}..{until:%Y-%m-%dT%H:%M:%SZ}"
+        q = f"/repos/{repo}/actions/runs?per_page=100&page={page}&created={since:%Y-%m-%dT%H:%M:%SZ}..{until:%Y-%m-%dT%H:%M:%SZ}"
         runs = gh(q).get("workflow_runs", [])
         out += [r for r in runs if r.get("conclusion") == "startup_failure"]
         if len(runs) < 100:
@@ -83,51 +104,53 @@ def startup_failures(since, until):
     return out
 
 
-def push_time(sha):
-    suites = gh(f"/repos/{REPO}/commits/{sha}/check-suites?per_page=100").get("check_suites", [])
+def push_time(repo, sha):
+    suites = gh(f"/repos/{repo}/commits/{sha}/check-suites?per_page=100").get("check_suites", [])
     times = [ts(s["created_at"]) for s in suites if s.get("created_at")]
     if times:
         return min(times)
-    return ts(gh(f"/repos/{REPO}/commits/{sha}")["commit"]["committer"]["date"])
+    return ts(gh(f"/repos/{repo}/commits/{sha}")["commit"]["committer"]["date"])
 
 
-def has_verdict(sha):
-    runs = gh(f"/repos/{REPO}/commits/{sha}/check-runs?check_name={VERDICT}&per_page=20").get("check_runs", [])
+def has_verdict(repo, sha):
+    runs = gh(f"/repos/{repo}/commits/{sha}/check-runs?check_name={VERDICT}&per_page=20").get("check_runs", [])
     return any(r.get("status") == "completed" for r in runs)
 
 
-def missing_verdicts(now):
+def missing_verdicts(repo, now):
     """[(pr, branch, sha, pushed_at, became_true_at)] for open non-draft PRs with no finished verdict."""
     out = []
-    for pr in gh(f"/repos/{REPO}/pulls?state=open&per_page=100"):
+    for pr in gh(f"/repos/{repo}/pulls?state=open&per_page=100"):
         if pr.get("draft"):
             continue
         sha = pr["head"]["sha"]
-        pushed = push_time(sha)
+        pushed = push_time(repo, sha)
         due = pushed + timedelta(minutes=GRACE_MIN)
-        if now >= due and not has_verdict(sha):
+        if now >= due and not has_verdict(repo, sha):
             out.append((pr["number"], pr["head"]["ref"], sha, pushed, due))
     return out
 
 
-def latest_verdict(sha):
-    runs = gh(f"/repos/{REPO}/commits/{sha}/check-runs?check_name={VERDICT}&per_page=20").get("check_runs", [])
+def latest_verdict(repo, sha):
+    runs = gh(f"/repos/{repo}/commits/{sha}/check-runs?check_name={VERDICT}&per_page=20").get("check_runs", [])
     done = [r for r in runs if r.get("status") == "completed" and r.get("completed_at")]
     return max(done, key=lambda r: r["completed_at"]).get("output", {}).get("title") if done else None
 
 
-def has_override(num):
-    comments = gh(f"/repos/{REPO}/issues/{num}/comments?per_page=100")
+def has_override(repo, num):
+    comments = gh(f"/repos/{repo}/issues/{num}/comments?per_page=100")
     return any((c.get("body") or "").lstrip().lower().startswith("override:") for c in comments)
 
 
-def silent_overrides(now, window, pulls=None, verdict=latest_verdict, override=has_override):
+def silent_overrides(repo, now, window, pulls=None, verdict=None, override=None):
     """[(pr, branch, merged_at, became_true_at)]: merged over a BLOCK verdict with no `override:` comment.
     Only merges in [now - grace - window, now - grace] are read, so each run makes a bounded number of calls."""
+    verdict = verdict or (lambda sha: latest_verdict(repo, sha))
+    override = override or (lambda num: has_override(repo, num))
     grace = timedelta(minutes=OVERRIDE_GRACE_MIN)
     lo, hi = now - grace - window, now - grace
     if pulls is None:
-        pulls = gh(f"/repos/{REPO}/pulls?state=closed&sort=updated&direction=desc&per_page=50")
+        pulls = gh(f"/repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=50")
     out = []
     for pr in pulls:
         if not pr.get("merged_at"):
@@ -140,24 +163,32 @@ def silent_overrides(now, window, pulls=None, verdict=latest_verdict, override=h
     return out
 
 
-def findings(now, lookback):
-    """Every current finding as (key, became_true_at, line)."""
+def findings(now, lookback, repos=None):
+    """Every current finding on every watched repo as (key, became_true_at, line); keys are `<repo>:<finding>`."""
     found = []
-    for r in startup_failures(now - lookback, now + timedelta(minutes=1)):
+    for repo in repos or REPOS:
+        found += [(f"{repo}:{k}", when, line) for k, when, line in repo_findings(repo, now, lookback)]
+    return found
+
+
+def repo_findings(repo, now, lookback):
+    name = repo.split("/")[-1]
+    found = []
+    for r in startup_failures(repo, now - lookback, now + timedelta(minutes=1)):
         when = ts(r["created_at"])
         found.append((f"sf-{r['id']}", when,
-                      f"• `{r['name']}` never started (startup_failure) on `{r.get('head_branch')}` at {when:%H:%MZ}: {r['html_url']}"))
-    for num, ref, sha, pushed, due in missing_verdicts(now):
+                      f"• {name}: `{r['name']}` never started (startup_failure) on `{r.get('head_branch')}` at {when:%H:%MZ}: {r['html_url']}"))
+    for num, ref, sha, pushed, due in missing_verdicts(repo, now):
         mins = int((now - pushed).total_seconds() // 60)
         found.append((f"mv-{num}-{sha[:12]}", due,
-                      f"• PR #{num} (`{ref}`) has no `{VERDICT}` {mins} min after its last push ({sha[:7]}): "
-                      f"https://github.com/{REPO}/pull/{num}"))
+                      f"• {name} PR #{num} (`{ref}`) has no `{VERDICT}` {mins} min after its last push ({sha[:7]}): "
+                      f"https://github.com/{repo}/pull/{num}"))
     window = timedelta(minutes=OVERRIDE_WINDOW_MIN) if lookback >= timedelta(hours=24) else lookback
-    for num, ref, merged, due in silent_overrides(now, window):
+    for num, ref, merged, due in silent_overrides(repo, now, window):
         found.append((f"ov-{num}", due,
-                      f"• PR #{num} (`{ref}`) was merged at {merged:%m-%d %H:%MZ} over a BLOCK verdict with no "
+                      f"• {name} PR #{num} (`{ref}`) was merged at {merged:%m-%d %H:%MZ} over a BLOCK verdict with no "
                       f"`override:` comment. Add one line: `override: <why the finding is wrong, or YED-n>`: "
-                      f"https://github.com/{REPO}/pull/{num}"))
+                      f"https://github.com/{repo}/pull/{num}"))
     return found
 
 
@@ -169,7 +200,7 @@ def selftest(_args=None):
     pulls = [pr(1, 90, "block"), pr(2, 90, "pass"), pr(3, 90, "block"), pr(4, 30, "block"),
              pr(5, 600, "block"), pr(6, None, "block"), pr(7, 90, "none")]
     verdicts = {"block": "BLOCK", "pass": "PASS", "none": None}
-    got = {n for n, *_ in silent_overrides(now, timedelta(minutes=OVERRIDE_WINDOW_MIN), pulls,
+    got = {n for n, *_ in silent_overrides(ESEP, now, timedelta(minutes=OVERRIDE_WINDOW_MIN), pulls,
                                            verdict=verdicts.get, override=lambda n: n == 3)}
     cases = [("merged over BLOCK, no override comment -> finding", 1 in got),
              ("merged on PASS -> none", 2 not in got),
@@ -178,11 +209,86 @@ def selftest(_args=None):
              ("older than the window -> not re-read", 5 not in got),
              ("closed unmerged -> none", 6 not in got),
              ("no verdict on the commit -> none (check 2's job)", 7 not in got)]
+    cases += multi_repo_cases(now)
     for name, ok in cases:
         print(("  ok   " if ok else "  FAIL ") + name)
     bad = sum(not ok for _, ok in cases)
     print(f"selftest: {'PASS' if not bad else 'FAIL'} ({len(cases) - bad}/{len(cases)})")
     return 1 if bad else 0
+
+
+def fake_github(now, repos):
+    """A GitHub stand-in for the selftest: on every repo, one startup_failure run, one open PR with no verdict
+    past the grace period, and one PR merged over BLOCK with no override comment."""
+    def iso(d):
+        return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def gh_fake(path):
+        repo = next(r for r in repos if path.startswith(f"/repos/{r}/"))
+        rest = path[len(f"/repos/{repo}/"):]
+        n = repos.index(repo)
+        if rest.startswith("actions/runs"):
+            return {"workflow_runs": [{"id": 100 + n, "conclusion": "startup_failure", "name": "factory-gate",
+                                       "head_branch": "b", "created_at": iso(now - timedelta(minutes=5)),
+                                       "html_url": "u"}]}
+        if rest.startswith("pulls?state=open"):
+            return [{"number": 10 + n, "draft": False, "head": {"sha": f"open{n}", "ref": "o"}}]
+        if rest.startswith("pulls?state=closed"):
+            return [{"number": 20 + n, "merged_at": iso(now - timedelta(minutes=OVERRIDE_GRACE_MIN + 30)),
+                     "head": {"sha": f"merged{n}", "ref": "m"}}]
+        if "/check-suites" in rest:
+            return {"check_suites": [{"created_at": iso(now - timedelta(minutes=GRACE_MIN + 10))}]}
+        if "/check-runs" in rest:
+            sha = rest.split("/")[1]
+            return {"check_runs": [] if sha.startswith("open") else
+                    [{"status": "completed", "completed_at": iso(now), "output": {"title": "BLOCK"}}]}
+        if rest.startswith("issues/"):
+            return []
+        raise AssertionError(f"fake GitHub: unexpected read {path}")
+    return gh_fake
+
+
+def multi_repo_cases(now):
+    global gh
+    real, repos = gh, [ESEP, "AlexYedi/alex-factory"]
+    gh = fake_github(now, repos)
+    try:
+        keys = {k for k, *_ in findings(now, timedelta(hours=24), repos)}
+    finally:
+        gh = real
+    cases = []
+    for n, repo in enumerate(repos):
+        short = repo.split("/")[-1]
+        cases += [(f"{short}: planted startup_failure -> finding", f"{repo}:sf-{100 + n}" in keys),
+                  (f"{short}: open PR with no verdict -> finding", f"{repo}:mv-{10 + n}-open{n}" in keys),
+                  (f"{short}: merged over BLOCK, no override -> finding", f"{repo}:ov-{20 + n}" in keys)]
+    cases.append(("keys never collide across repos", len(keys) == 6))
+    legacy = migrate_keys({"sf-1", f"{ESEP}:sf-2", "AlexYedi/alex-factory:ov-3"})
+    cases.append(("pre-YED-644 state keys read as ESEP's",
+                  legacy == {f"{ESEP}:sf-1", f"{ESEP}:sf-2", "AlexYedi/alex-factory:ov-3"}))
+    cases.append(("a repo new to the state file is seeded, not alerted",
+                  new_findings([(f"{ESEP}:sf-9", now, ""), ("AlexYedi/alex-factory:sf-8", now, "")],
+                               {f"{ESEP}:sf-1"}) == [(f"{ESEP}:sf-9", now, "")]))
+    cases.append(("a watched repo with no past findings still alerts on its first one",
+                  new_findings([("AlexYedi/alex-factory:sf-8", now, "")],
+                               {watched_marker("AlexYedi/alex-factory")}) == [("AlexYedi/alex-factory:sf-8", now, "")]))
+    return cases
+
+
+def migrate_keys(keys):
+    """State written before YED-644 holds bare keys (`sf-123`); they were all ESEP's."""
+    return {k if ":" in k else f"{ESEP}:{k}" for k in keys}
+
+
+def watched_marker(repo):
+    """Kept in the state for every watched repo, so a repo that was clean when first watched is still 'known'."""
+    return f"{repo}:watched"
+
+
+def new_findings(found, seen):
+    """Findings not yet alerted. A repo with no key in the state yet is seeded: its findings count as seen."""
+    known = {k.split(":", 1)[0] for k in seen}
+    return [f for f in found if f[0] not in seen and f[0].split(":", 1)[0] in known]
 
 
 def slack(text, dry):
@@ -202,7 +308,7 @@ def slack(text, dry):
 
 def load_state(path):
     try:
-        return set(json.load(open(path)))
+        return migrate_keys(set(json.load(open(path))))
     except (OSError, ValueError):
         return set()
 
@@ -216,12 +322,16 @@ def check(args):
         print(f"gate-watch: first run, seeding {len(found)} existing finding(s) as already seen")
     elif args.state:
         seen = load_state(args.state)
-        new = [f for f in found if f[0] not in seen]
+        fresh = sorted({f[0].split(":", 1)[0] for f in found} - {k.split(":", 1)[0] for k in seen})
+        if fresh:
+            print(f"gate-watch: first time watching {', '.join(fresh)}; their current findings are seeded, not alerted")
+        new = new_findings(found, seen)
     else:   # stateless: only what became true inside this run's interval
         new = [f for f in found if f[1] > now - timedelta(minutes=args.interval)]
-    print(f"gate-watch {now:%Y-%m-%dT%H:%MZ}: {len(found)} current finding(s), {len(new)} new")
+    print(f"gate-watch {now:%Y-%m-%dT%H:%MZ}: {len(REPOS)} repo(s), {len(found)} current finding(s), {len(new)} new, "
+          f"{CALLS[0]} GitHub reads")
     if new:
-        text = (f"*Factory gate watch* ({REPO.split('/')[1]}): {len(new)} new\n" + "\n".join(f[2] for f in new[:MAX_LINES]) +
+        text = (f"*Factory gate watch*: {len(new)} new\n" + "\n".join(f[2] for f in new[:MAX_LINES]) +
                 (f"\n• and {len(new) - MAX_LINES} more (full list in the runner log)" if len(new) > MAX_LINES else "") +
                 "\nRunbook: `.claude/references/factory-merge-tiers.md`. A startup_failure usually means the "
                 "reusable workflow ref or its permissions broke; re-run once, then check alex-factory. "
@@ -230,24 +340,30 @@ def check(args):
         print(f"ALERT -> {slack(text, args.dry_run)}")
     if args.state and not args.dry_run:
         os.makedirs(os.path.dirname(args.state) or ".", exist_ok=True)
-        keep = load_state(args.state) | {f[0] for f in found}
-        json.dump(sorted(keep)[-2000:], open(args.state, "w"))
+        markers = {watched_marker(r) for r in REPOS}
+        keep = (load_state(args.state) | {f[0] for f in found}) - markers
+        json.dump(sorted(keep)[-2000:] + sorted(markers), open(args.state, "w"))
     return 11 if (new and args.exit_on_find) else 0
 
 
 def replay(args):
     since, until = ts(args.frm), ts(args.to)
-    sfs = startup_failures(since, until)
-    print(f"replay {since:%Y-%m-%dT%H:%MZ}..{until:%Y-%m-%dT%H:%MZ}: {len(sfs)} startup_failure run(s)")
+    for repo in REPOS:
+        replay_repo(repo, since, until)
+    return 0
+
+
+def replay_repo(repo, since, until):
+    sfs = startup_failures(repo, since, until)
+    print(f"replay {repo} {since:%Y-%m-%dT%H:%MZ}..{until:%Y-%m-%dT%H:%MZ}: {len(sfs)} startup_failure run(s)")
     first = None
     for r in sorted(sfs, key=lambda r: r["created_at"]):
-        v = has_verdict(r["head_sha"])
+        v = has_verdict(repo, r["head_sha"])
         first = first or r["created_at"]
         print(f"  {r['created_at']}  {r['name']:<14} {r.get('head_branch')}  "
               f"check1=ALERT  check2={'no (verdict exists)' if v else 'ALERT (no verdict on ' + r['head_sha'][:7] + ')'}")
     if first:
         print(f"first alert would have fired within 15 min of {first} (mini cadence)")
-    return 0
 
 
 def main():
