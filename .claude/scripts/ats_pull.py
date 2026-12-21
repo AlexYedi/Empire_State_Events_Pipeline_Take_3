@@ -149,7 +149,8 @@ def _locations(primary, extra) -> str:
         for part in (loc.split("|") if isinstance(loc, str) else []):
             part = part.strip()
             if part and part.lower() not in seen:
-                seen.add(part.lower()); out.append(part)
+                seen.add(part.lower())
+                out.append(part)
     return " | ".join(out)
 
 
