@@ -1,0 +1,11 @@
+A  index kept (today): heap pages 682
+    A  index kept (today): 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 0 (0%), new-page 1347
+B  drop index only: heap pages 682
+    B  drop index only: 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 23 (2%), new-page 1347
+C  fillfactor 85 + drop, no rewrite: heap pages 682
+    C  fillfactor 85 + drop, no rewrite: 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 142 (10%), new-page 1228
+D  C + rewrite clustered by source_key: heap pages 815
+    D  C + rewrite clustered by source_key: 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 438 (32%), new-page 932
+E  C + rewrite clustered by pkey (scatter): heap pages 814
+    E  C + rewrite clustered by pkey (scatter): 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 1079 (79%), new-page 291
+restored: PRE statuses equal: True

@@ -38,9 +38,13 @@
 --   it, and an ACCESS EXCLUSIVE request with no timeout queues behind any long reader and blocks every later one.
 --   CLUSTER <table> USING <index> runs inside a transaction (here, inside a DO block): the same rewrite (new heap at
 --   the new fillfactor, dead tuples dropped, every index rebuilt), under the bounds above, and atomic with the
---   ALTER and the DROP. The order matters: CLUSTER on (source_key, claim_key) keeps each source's claims together,
---   as they are when first inserted, and the approve path PATCHes them a source at a time. Clustering on the
---   random-uuid primary key would scatter them one per page. SET WITHOUT CLUSTER clears the clustered mark.
+--   ALTER and the DROP. The order matters, and is chosen: CLUSTER on the random-uuid primary key SCATTERS each
+--   source's claims, about one per page, and the approve path flips a whole source at a time; at fillfactor 85 a
+--   page has room for one new version, so a scattered row's update fits on its own page. Twin, same prod-like start
+--   for every arm (0035_hot_arms log): HOT share of the approve path index kept 0%, drop only 2%, fillfactor 85 +
+--   drop without rewrite 10%, rewrite grouped by source 32%, rewrite scattered by uuid 79%. That holds for the rows
+--   that exist today (3,029 candidates await review); claims inserted later sit together and will do worse (~10-15%):
+--   the plan's step-4 HOT check two weeks after the paste decides R3. SET WITHOUT CLUSTER clears the clustered mark.
 --   No table is created (the dashboard appends ENABLE ROW LEVEL SECURITY after any CREATE TABLE; see
 --   0034_prod_paste_verify.md); state passes between parts in transaction-local custom settings (yed0035.*).
 --
@@ -51,7 +55,7 @@
 --             POST  fillfactor = 85, claim_status_idx absent: NOTICE, nothing below changes anything
 --           Records relfilenode, row count, status counts and the other 10 index definitions.
 --   PART 0  LOCK claim ACCESS EXCLUSIVE first: one bounded wait, no lock upgrade later, counts taken under the lock.
---   PART 2  (PRE only) fillfactor 85; drop claim_status_idx; CLUSTER claim USING claim_source_key_claim_key_key;
+--   PART 2  (PRE only) fillfactor 85; drop claim_status_idx; CLUSTER claim USING claim_pkey;
 --           SET WITHOUT CLUSTER.
 --           Then ANALYZE (planner statistics for the rewritten table; also in POST, harmless).
 --   PART 3  postflight. Raises (rolling everything back) unless reloptions = {fillfactor=85}; claim_status_idx is
@@ -121,7 +125,7 @@ begin
   if current_setting('yed0035.state') = 'PRE' then
     alter table public.claim set (fillfactor = 85);
     drop index public.claim_status_idx;
-    execute 'cluster public.claim using claim_source_key_claim_key_key';
+    execute 'cluster public.claim using claim_pkey';
     alter table public.claim set without cluster;
   end if;
 end $$;
