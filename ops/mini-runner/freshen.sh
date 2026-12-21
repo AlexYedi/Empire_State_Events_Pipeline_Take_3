@@ -26,6 +26,12 @@ else
   inbox="$(ssh -o BatchMode=yes -o ConnectTimeout=5 esep-mini 'find ~/Developer/esep-private/memory-inbox -name "*.md" 2>/dev/null | wc -l' 2>/dev/null | tr -d ' ')"
   [[ -z "$inbox" ]] && inbox="unknown (mini unreachable)"
   [[ "$inbox" == <-> && "$inbox" -gt 0 ]] && note+=("MEMORY INBOX $inbox: run /memory-inbox")
+  # YED-621 (ADR-20): copy finals other machines published to Drive into the main checkout's Event Content/.
+  # Runs here, not in launchd: launchd cannot write under ~/Documents (TCC). Copies only; Drive keeps the record.
+  fsum="$(/usr/bin/python3 "$TOP/.claude/scripts/ingest_finals.py" --checkout "$MAIN" --summary 2>&1 | tail -1)"
+  if [[ "$fsum" != *" new, "* ]]; then note+=("FINALS ${fsum:-failed}: run .claude/scripts/ingest_finals.py")
+  elif [[ "$fsum" != *" 0 conflicts, 0 errors" ]]; then note+=("FINALS $fsum: run .claude/scripts/ingest_finals.py --dry-run")
+  elif [[ "$fsum" != "0 new"* ]]; then note+=("FINALS IN: $fsum"); fi
 fi
 # Any host: a worktree has no private files of its own (git worktree add / Remote Control copy them once, or not at
 # all). Copy the main checkout's current ones in, only where git ignores and does not track the path.
@@ -39,8 +45,15 @@ if [[ "$TOP" != "$MAIN" ]]; then
 fi
 git -C "$TOP" fetch -q origin 2>/dev/null || note+=("git fetch failed")
 behind="$(git -C "$TOP" rev-list --count HEAD..origin/main 2>/dev/null || echo '?')"
-mm="$(stat -f %Sm -t %m/%d "$TOP/.claude/references/me-model.md" 2>/dev/null || echo MISSING)"
-[[ "$mm" == MISSING ]] && note+=("me-model MISSING in this checkout")
+# A content hash, not the file date: a copy made without -p gets a new date with the same text (20 Dec), so equal
+# hashes on laptop and mini mean the same me-model wherever the dates differ.
+mm="$(shasum -a 256 "$TOP/.claude/references/me-model.md" 2>/dev/null | cut -c1-8)"
+[[ -z "$mm" ]] && { mm=MISSING; note+=("me-model MISSING in this checkout"); }
+if [[ "$(hostname -s)" != esep-mini && "$mm" != MISSING ]]; then
+  # The laptop owns me-model; flag a mini copy whose text differs (an edit made there, or a sync that did not run).
+  mmm="$(ssh -o BatchMode=yes -o ConnectTimeout=5 esep-mini 'shasum -a 256 ~/Developer/esep-private/.claude/references/me-model.md' 2>/dev/null | cut -c1-8)"
+  [[ -n "$mmm" && "$mmm" != "$mm" ]] && note+=("ME-MODEL DIFFERS: mini has $mmm, laptop $mm")
+fi
 par="n/a"
 if [[ -f "$HOME/Developer/esep-private/parity.json" ]]; then
   par="$(/usr/bin/python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); f=[x["check"] for x in r["results"] if x["status"]=="FAIL"]; print(("OK" if not f else "FAIL "+",".join(f))+" as of "+r["checked_at"][5:16].replace("T"," ")+"Z")' "$HOME/Developer/esep-private/parity.json" 2>/dev/null || echo unreadable)"
