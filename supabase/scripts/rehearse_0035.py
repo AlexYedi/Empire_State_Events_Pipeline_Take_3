@@ -125,7 +125,7 @@ def dashboard_text() -> str:
 def rollback_block() -> str:
     text = open(MIGRATION, encoding="utf-8").read()
     blk = text.split("-- ROLLBACK-BEGIN\n", 1)[1].split("-- ROLLBACK-END", 1)[0]
-    return "".join(l[3:] if l.startswith("-- ") else l for l in blk.splitlines(keepends=True))
+    return "".join(ln[3:] if ln.startswith("-- ") else ln for ln in blk.splitlines(keepends=True))
 
 
 def apply(label: str) -> tuple[bool, list[str], float]:
@@ -255,7 +255,7 @@ def main() -> int:
     Z, Zacl, S0 = r24.snapshot(), r30.snapshot(), status_md5()
     st, fn = claim_state(), r33.fn_state(db)
     print(f"    rehearse_0024 fingerprint keys {len(Z)} | ACL keys {len(Zacl)} | claim {st} | match_claims_hybrid {fn}")
-    text, made = dashboard_text()
+    _, made = dashboard_text()
     g = st == "PRE" and not made
     print(f"  {'PASS' if g else 'FAIL'} claim is PRE; the migration creates no table, so the dashboard appends nothing "
           f"(found: {made or 'none'})")
@@ -329,11 +329,11 @@ def gates(db) -> bool:
           f"{len(S1) - len(GATED_STEP1)} read t")
     ok &= g
     R_a = r33.run_variant(db, calls, "fn")
-    O = r33.run_variant(db, calls, "orc", prelude=r33.generic([("orc", r33.oracle_body())]))
+    ORC = r33.run_variant(db, calls, "orc", prelude=r33.generic([("orc", r33.oracle_body())]))
     print(f"    0033 function on {len(calls)} fixture calls: {sum(len(v) for v in R_a.values())} rows; "
-          f"{len(same_results(R_a, O, calls))} calls differ from the exact oracle in row order or content")
+          f"{len(same_results(R_a, ORC, calls))} calls differ from the exact oracle in row order or content")
     _, buf_a = plans("before")
-    hot_a = hot_experiment("before (status indexed: 0% by construction, a control)")
+    hot_experiment("before (status indexed: 0% by construction, a control)")
     # Drop-only arm (review 3b): the index gone, no rewrite, pages still full. Separates the two halves of 0035, so
     # the rewrite (the only part that needs the long lock) has to earn its place. The index is re-created after.
     run("set lock_timeout = '5s';\ndrop index public.claim_status_idx;")
@@ -379,7 +379,7 @@ def gates(db) -> bool:
     print("[3] parity after the rewrite (HNSW rebuilt)")
     R_b = r33.run_variant(db, calls, "fn")
     diff_ids = same_results(R_a, R_b, calls)
-    excused = [c for c in diff_ids if R_b.get(c) == O.get(c)]
+    excused = [c for c in diff_ids if R_b.get(c) == ORC.get(c)]
     g = not [c for c in diff_ids if c not in excused]
     print(f"  {'PASS' if g else 'FAIL'} results equal R_a on {len(calls) - len(diff_ids)}/{len(calls)} calls (all columns, "
           f"in order); differing {diff_ids or 'none'}, of which equal to the exact oracle {excused or 'none'}")
