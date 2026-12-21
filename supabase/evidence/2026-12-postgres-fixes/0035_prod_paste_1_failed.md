@@ -16,16 +16,20 @@ Prod afterwards (MCP, read-only): reloptions null; claim_status_idx present; 11 
 **Cause.** CLUSTER rebuilds every index. With `maintenance_work_mem = 128MB` (set by the migration) and the default
 `max_parallel_maintenance_workers = 1`, prod's 14 MB heap is above `min_parallel_table_scan_size` (8 MB), so the HNSW
 index was built in parallel. A parallel pgvector HNSW build keeps its graph in dynamic shared memory sized by
-maintenance_work_mem, and the container could not grow /dev/shm to ~131 MB. The twin's heap is 5 MB, below the
+maintenance_work_mem (minus 3 MB; 128 MB - 3 MB + context = the 131,115,520 bytes in the error), reserved up front.
+The errno was ENOMEM, not ENOSPC: memory pressure on the instance more than a /dev/shm size cap (reviewer's reading,
+~60%), which also fits the intermittent twin reproduction. The twin's heap is 5 MB, below the
 threshold, so every rehearsal built serially. The rehearsal never took the failing path.
 
 **Reproduced on the twin** by forcing parallel planning (`min_parallel_table_scan_size = 0`). The same statement
 failed with the same error. It is intermittent: one of three tries passed, depending on free shared memory.
 
 **Fix (PR after #532).** `maintenance_work_mem = 64MB` and `max_parallel_maintenance_workers = 0`, so builds are
-serial and use the backend's own memory. Forced-parallel planning on the twin: 3/3 passed, ~4 s each. The rehearsal
-harness now prepends `set min_parallel_table_scan_size = 0;` when it applies the migration, so the twin plans the way
-prod does. Full rehearsal PASS: `0035_rehearsal-20261221T045306Z.log`, file md5 `65131998…`.
+serial and use the backend's own memory, allocated as needed (~27 MB for the HNSW graph at m=16). With workers = 0
+the forced-parallel planning on the twin ran serial builds: 3/3 passed, ~4 s each (manual run, output not logged; the
+failing reproduction is likewise unlogged). The harness's prepended `set min_parallel_table_scan_size = 0;` is inert
+for the migration as written; it is a regression guard if the workers = 0 line is ever removed. NOT rehearsed: a
+serial HNSW build at prod's row count (11,857 vs the twin's 5,731), for memory and time; a failure there rolls back. Full rehearsal PASS: `0035_rehearsal-20261221T045306Z.log`, file md5 `65131998…`.
 
 **Lesson.** A rehearsal on a smaller twin can sit below a planner threshold that prod crosses. Size-dependent
 planner switches (parallel workers, and hash vs sort) must be forced on the twin, not assumed.
