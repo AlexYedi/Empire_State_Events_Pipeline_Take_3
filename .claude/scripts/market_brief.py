@@ -16,7 +16,10 @@ each degrading to "No data yet (reason)" when its source is not live:
   5 Room vs market       claim_relation pairs with exactly one first-hand side
   6 Conflicts            `contradicts`, confidence >= 0.7, both sides first_hand or web_verified, max 5
   7 Graph health         reconcile.py completeness (imported, not shelled), lane freshness from lane_registry +
-                         lane_run (runs with 0 writes flagged), use_count coverage vs claim_usage
+                         lane_run (runs with 0 writes flagged), use_count coverage vs claim_usage, and the
+                         receipts block (YED-628, migration 0036): claim_usage uses by stage against the stage the
+                         consumer alone implies, uses with a destination, and artifact_outcome rows mirrored by
+                         /tag-outcome against ADR-10 d5's 20-row gate
 
 "Last week" is the ISO week before the brief's week, cut at --today when the brief is run early.
 
@@ -328,6 +331,35 @@ def load_sweeps(sweeps_dir: str | None, companies, mon: date, sun: date):
     return out
 
 
+STAGES = ("proposed", "created", "presented", "used_in_conversation")
+OUTCOME_GATE = 20             # ADR-10 decision 5: nothing ranks on outcomes below 20 rows (and nothing ranks on usage)
+
+
+def implied_stage(consumer) -> str:
+    """0036's backfill rule: the stage a row's consumer alone implies. The do-nothing baseline for the stage counts."""
+    return {"content": "created", "published": "presented"}.get(consumer, "proposed")
+
+
+def fetch_receipts() -> dict:
+    """YED-628 receipts. claim_usage by stage, counted ONLY for claims that come back through the ADR-16 tier filter
+    (server layer) and pass assert_public (client layer): an email_signal claim's use adds to no count. GET only."""
+    try:
+        uses = _get_all("/claim_usage?select=claim_id,consumer,stage,destination&order=id")
+    except NoData as e:
+        raise NoData(f"{e}; claim_usage.stage is live only after migration 0036") from None
+    public = {c["id"] for c in public_tiers.assert_public(
+        _get_all(f"/claim?select=id,provenance_tier&{public_tiers.PUBLIC_TIER_FILTER}&order=id"), "market_brief receipts")}
+    uses = [u for u in uses if u.get("claim_id") in public]
+    if any(u.get("stage") not in STAGES for u in uses):
+        raise NoData("a claim_usage row has no known stage")
+    return {"uses": uses}
+
+
+def fetch_outcomes() -> dict:
+    rows = _get_all("/artifact_outcome?select=document_id,outcome,outcome_value,source&order=document_id")
+    return {"rows": rows}
+
+
 def gather(root: str, isoweek: str, today: date, sweeps_dir: str | None) -> dict:
     mon = week_monday(isoweek)
     sun = mon + timedelta(days=6)
@@ -345,6 +377,8 @@ def gather(root: str, isoweek: str, today: date, sweeps_dir: str | None) -> dict
     data["recon"] = _try(lambda: reconcile.reconcile(root, inv, today.isoformat())) if isinstance(inv, dict) else inv
     data["lanes"] = _try(fetch_lanes)
     data["usage"] = _try(fetch_usage, inv)
+    data["receipts"] = _try(fetch_receipts)
+    data["outcomes"] = _try(fetch_outcomes)
     data["sweeps"] = load_sweeps(sweeps_dir, data["companies"], mon, sun)
     return data
 
@@ -708,8 +742,40 @@ def render(d: dict) -> str:
               f"while claim_usage has logged {us['logged']} distinct used claims. Baseline: 0, because no trigger "
               f"copies claim_usage into use_count yet (migration 0021 plans it). The gap between the two numbers is "
               f"the trigger's job.", ""]
+    L += render_receipts(d["receipts"], d["outcomes"])
     L += ["---", "", "Publishing to Notion is a later step; this file is the review copy."]
     return "\n".join(L) + "\n"
+
+
+def render_receipts(rc, oc) -> list[str]:
+    """Receipts (claim_usage by stage) and mirrored outcomes, each beside its do-nothing baseline. Counts only."""
+    L = []
+    if isinstance(rc, NoData):
+        L += [_nodata_inline("Receipts", rc), ""]
+    else:
+        uses = rc["uses"]
+        L += ["| usage stage | uses | claims | do-nothing baseline (stage the consumer implies) |",
+              "|---|---:|---:|---:|"]
+        for st in STAGES:
+            mine = [u for u in uses if u["stage"] == st]
+            base = sum(1 for u in uses if implied_stage(u.get("consumer")) == st)
+            L.append(f"| {st} | {len(mine)} | {len({u['claim_id'] for u in mine})} | {base} |")
+        moved = sum(1 for u in uses if u["stage"] != implied_stage(u.get("consumer")))
+        dest = sum(1 for u in uses if u.get("destination"))
+        L += ["", f"{moved} of {len(uses)} uses carry a stage their consumer does not already imply (baseline 0: until a "
+                  f"producer writes stage, the column repeats the consumer and adds no information). {dest} carry a "
+                  f"destination (baseline 0 before migration 0036). Uses count claims of public tiers only (ADR-16).", ""]
+    if isinstance(oc, NoData):
+        L += [_nodata_inline("Outcomes", oc), ""]
+    else:
+        rows = oc["rows"]
+        by = {k: sum(1 for r in rows if r.get("outcome") == k) for k in ("hit", "partial", "miss")}
+        measured = sum(1 for r in rows if r.get("outcome_value"))
+        L += [f"Outcomes mirrored from /tag-outcome: {len(rows)} rows (hit {by['hit']} · partial {by['partial']} · "
+              f"miss {by['miss']}), {measured} with a measured value. Baseline: 0 rows on 2026-12-20, before the mirror. "
+              f"ADR-10 decision 5's gate is {OUTCOME_GATE} rows: {min(len(rows), OUTCOME_GATE)} of {OUTCOME_GATE}. "
+              f"Nothing ranks on usage or outcomes.", ""]
+    return L
 
 
 def assert_clean(text: str) -> None:
@@ -914,6 +980,18 @@ def selftest() -> bool:
         ok("health: use_count coverage vs claim_usage", "use_count coverage: 0 of 6 claims (0.0%)" in text
            and "logged 2 distinct used claims" in text)
         ok("publishing is noted as a later step", "Publishing to Notion is a later step" in text)
+        # YED-628 receipts (migration 0036): stage counts beside the consumer-implied baseline; outcomes beside 0
+        ok("receipts: stage table with the consumer-implied baseline",
+           "| proposed | 2 | 1 | 2 |" in text and "| created | 1 | 1 | 1 |" in text
+           and "| used_in_conversation | 0 | 0 | 0 |" in text)
+        ok("receipts: no stage beyond the consumer yet, 0 destinations, both with baselines",
+           "0 of 3 uses carry a stage their consumer does not already imply (baseline 0" in text
+           and "0 carry a destination (baseline 0" in text)
+        ok("outcomes: 0 rows beside baseline 0 and the 20-row gate",
+           "Outcomes mirrored from /tag-outcome: 0 rows" in text and "Baseline: 0 rows on 2026-12-20" in text
+           and "0 of 20" in text)
+        ok("receipts: claim_usage is read with stage, never claim text", any(
+            p.startswith("/claim_usage?select=claim_id,consumer,stage,destination") for _, p in seen))
 
         # conflicts populated: >=0.7, both tiers allowed, max 5, no claim text
         prod2 = json.loads(json.dumps(prod))
@@ -927,6 +1005,42 @@ def selftest() -> bool:
         ok("conflicts: about-company names resolved", "about Knownco" in t2)
         ok("sweeps: absent --sweeps degrades with a reason", "no --sweeps directory given" in t2)
 
+        # receipts populated: a producer-set stage, a destination, an email_signal use, three outcomes
+        prod5 = json.loads(json.dumps(prod))
+        prod5["claim"].append({"id": "00000009-eeee-4eee-8eee-000000000009", "event_id": None,
+                               "provenance_tier": "email_signal", "use_count": 0, "nid": None})
+        prod5["claim_usage"] += [
+            {"claim_id": "00000002-aaaa-4aaa-8aaa-000000000002", "consumer": "event", "stage": "used_in_conversation",
+             "destination": "conversation:2026-11-12 Voice Agents Night"},
+            {"claim_id": "00000009-eeee-4eee-8eee-000000000009", "consumer": "published", "stage": "presented",
+             "destination": "linkedin:https://www.linkedin.com/posts/x-activity-7273000000000000000-AbCd"}]
+        prod5["artifact_outcome"] = [
+            {"document_id": "d1", "outcome": "hit", "outcome_value": "[LinkedIn] 620 impressions vs 500 target",
+             "source": "tag_outcome:linkedin_native"},
+            {"document_id": "d2", "outcome": "miss", "outcome_value": None, "source": "tag_outcome:alex"},
+            {"document_id": "d3", "outcome": "partial", "outcome_value": "[HubSpot] connected", "source": "tag_outcome:hubspot"}]
+        spine_client.req = _stub_req(prod5, [])
+        t5 = build(tmp, "2026-W47", today, None)
+        ok("receipts: a producer-set stage counts against the consumer-implied baseline",
+           "| used_in_conversation | 1 | 1 | 0 |" in t5 and "1 of 4 uses carry a stage their consumer" in t5
+           and "1 carry a destination" in t5)
+        ok("receipts ADR-16: an email_signal claim's use adds to no count (presented stays 0, uses stay 4)",
+           "| presented | 0 | 0 | 0 |" in t5 and "of 4 uses" in t5)
+        ok("outcomes: counted by grade, measured values counted, gate progress shown",
+           "3 rows (hit 1 · partial 1 · miss 1), 2 with a measured value" in t5 and "3 of 20" in t5)
+        prod6 = json.loads(json.dumps(prod5))
+        prod6["claim"][-1]["provenance_tier"] = "first_hand"     # server filter would pass it ...
+        public_tiers_real = public_tiers.PUBLIC_TIER_FILTER
+        try:
+            public_tiers.PUBLIC_TIER_FILTER = "provenance_tier=in.(first_hand,web_verified,reference,email_signal)"
+            prod6["claim"][-1]["provenance_tier"] = "email_signal"   # ... and a broken server filter lets it through
+            spine_client.req = _stub_req(prod6, [])
+            t6 = build(tmp, "2026-W47", today, None)
+        finally:
+            public_tiers.PUBLIC_TIER_FILTER = public_tiers_real
+        ok("receipts ADR-16 client layer alone: an email_signal row past the server filter fails the block closed",
+           "Receipts: no data yet" in t6 and "| presented |" not in t6)
+
         # degrade: sources not live
         spine_client.req = _stub_req(prod, [], fail={"rpc/mi_slice", "claim_relation", "lane_run"})
         t3 = build(tmp, "2026-W47", today, None)
@@ -934,6 +1048,11 @@ def selftest() -> bool:
         ok("degrade: relations and conflicts say no data", t3.count("GET /claim_relation returned HTTP 404") == 2)
         ok("degrade: lanes say no data", "Lanes: no data yet (GET /lane_run returned HTTP 404)." in t3)
         ok("degrade: all seven headers still render", re.findall(r"^## (.+)$", t3, re.M) == list(HEADERS))
+        spine_client.req = _stub_req(prod, [], fail={"claim_usage", "artifact_outcome"})
+        t7 = build(tmp, "2026-W47", today, None)
+        ok("degrade: receipts before 0036 say why, outcomes say no data, the brief still renders",
+           "claim_usage.stage is live only after migration 0036" in t7 and "Outcomes: no data yet" in t7
+           and re.findall(r"^## (.+)$", t7, re.M) == list(HEADERS))
 
         # PII fail closed
         prod4 = json.loads(json.dumps(prod))

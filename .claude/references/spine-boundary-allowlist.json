@@ -219,6 +219,24 @@
    "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
   },
   {
+   "path": "supabase/scripts/rehearse_0033.py",
+   "target": "twin/prod",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2); --prod-readonly reads prod only inside the YED-312 read-only guard (begin read only, asserted, rolled back) and never writes"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0034.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2); also reads one table and calls one RPC on the twin REST API with the twin's secret key (PostgREST unchanged gate), and ends the twin's idle pooled postgres backends so the tests run on fresh ones; never touches prod"
+  },
+  {
+   "path": "supabase/scripts/rehearse_0036.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2)"
+  },
+  {
    "path": "supabase/scripts/rehearse_s04_d1.py",
    "target": "twin",
    "mode": "no_spine_client",

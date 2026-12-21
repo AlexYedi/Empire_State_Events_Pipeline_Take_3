@@ -111,7 +111,14 @@ ALLOW: dict[str, set[str]] = {
     "document_entity": {"document_id", "entity_type", "entity_id", "role", "created_at"},
     "artifact_outcome": {"document_id", "goal", "target", "outcome", "outcome_value", "outcome_date",
                          "source", "updated_at"},
-    "claim_usage": {"id", "claim_id", "document_id", "consumer", "used_at"},
+    # 0036 (YED-628): usage receipts. destination is free text (`<system>:<id>`): scanned in full, never in
+    # DECLARED_IDS; the DB backs it with a no_contact_pii_v2 CHECK. stage / role are CHECK-enumerated in the DB.
+    "claim_usage": {"id", "claim_id", "document_id", "consumer", "used_at", "stage", "destination", "role"},
+    # --- lane 2 company_signals + lane 4 feeds (migration 0020, live in prod): raw public-news staging.
+    # No person rows, no entity edges; source_key is the canonical-URL sha256. Free text (title, summary,
+    # metadata) is scanned by the PII guard like every other row. Approved by Alex 2026-12-20 (YED-628 d4).
+    "feed_items": {"source_key", "company", "feed_url", "url", "title", "published", "summary",
+                   "kind", "signal_type_guess", "fetched_at", "metadata", "created_at"},
     # --- migration 0022 (YED-384): identity + discovery-loop ledger. entity_alias.alias_norm is generated
     # (never written). alias and sweep_query.template are the free-text columns; the PII scan covers them.
     "entity_alias": {"id", "entity_type", "entity_id", "alias", "source", "confidence", "created_at"},
@@ -406,6 +413,7 @@ DECLARED_IDS = {
     ("doc_claims", "claim_key"): "sha256",
     ("doc_claims", "document_sha256"): "sha256",
     ("documents", "sha256"): "sha256",
+    ("feed_items", "source_key"): "sha256",          # canonical-URL sha256 (YED-628): hex can carry 10+ digit runs
     ("event", "metadata.ats_key"): "ats_key",
     ("*", "id"): "uuid",
     ("*", "*_id"): "uuid",
@@ -1020,6 +1028,24 @@ def selftest() -> bool:
                                 "source_quote_fetched_at": "2026-11-20T18:45:00+00:00"}, op="update"), False)
     add("claim_relation clean row → pass",
         lambda: guard("claim_relation", {"from_claim_id": "a", "to_claim_id": "b", "relation": "contradicts"}), False)
+    add("feed_items clean staged row → pass",
+        lambda: guard("feed_items", {"source_key": "ab" * 32, "company": "Veris AI",
+                                     "feed_url": "https://veris.example/feed",
+                                     "url": "https://veris.example/blog/p1",
+                                     "title": "Introducing Atlas 2.0", "published": "2026-11-01T00:00:00Z",
+                                     "summary": "GA release notes.", "kind": "launch",
+                                     "signal_type_guess": None, "fetched_at": "2026-11-04T00:00:00Z",
+                                     "metadata": {"canonical_url": "https://veris.example/blog/p1"}}), False)
+    add("feed_items.summary carrying a press email → refuse",
+        lambda: guard("feed_items", {"source_key": "ab" * 32, "company": "Veris AI",
+                                     "summary": "Questions to press@veris.example", "kind": "market",
+                                     "signal_type_guess": "news"}), True)
+    add("feed_items.source_key sha256 with a 10+ digit run → pass (declared id)",
+        lambda: guard("feed_items", {"source_key": "a" + "1234567890" * 6 + "bcd", "company": "Veris AI"}), False)
+    add("feed_items.source_key that is NOT a sha256 but carries a phone → refuse",
+        lambda: guard("feed_items", {"source_key": "call 2125550100 now", "company": "Veris AI"}), True)
+    add("feed_items unknown column (contact) → refuse",
+        lambda: guard("feed_items", {"source_key": "ab" * 32, "contact": "x"}), True)
     add("documents our-artifact row (no blob) → pass",
         lambda: guard("documents", {"title": "Brief", "source_type": "research_brief", "sha256": "h",
                                     "external_ref": "notion:3ded3699", "version": 1, "is_current": True}), False)
@@ -1058,6 +1084,16 @@ def selftest() -> bool:
     for col in ("email", "e_mail", "phone", "phone_number", "mobile", "telephone"):   # literal: not FORBIDDEN_COLUMNS
         add(f"person.{col} → refuse by the forbidden-column layer itself (YED-299)",
             _by(PII_COL_L, lambda col=col: guard("person", {"name": "A", col: "x"})), True)
+    # 0036 (YED-628): the receipt columns open; a destination is scanned like prose.
+    cu = {"claim_id": "c1", "document_id": "d1", "consumer": "content"}
+    add("claim_usage receipt row (stage, notion destination, role) → pass",
+        lambda: guard("claim_usage", {**cu, "stage": "created", "destination": "notion:432d3699c2db81d38827da3632f03288",
+                                      "role": "supports"}), False)
+    add("claim_usage.destination carrying an email → refuse (email scan)",
+        _by(EMAIL_L, lambda: guard("claim_usage", {**cu, "stage": "used_in_conversation",
+                                                   "destination": "conversation:jane.doe@example.com"})), True)
+    add("claim_usage.destination carrying a phone → refuse (phone scan)",
+        _by(PHONE_L, lambda: guard("claim_usage", {**cu, "destination": "conversation:call 555-123-0100"})), True)
     add("sweep_query clean row → pass",
         lambda: guard("sweep_query", {"kind": "room_topic", "theme_id": "t1", "template": "agent evals 28d news",
                                       "seed_event_id": "e1", "iso_week": "2026-W46", "items_returned": 12,

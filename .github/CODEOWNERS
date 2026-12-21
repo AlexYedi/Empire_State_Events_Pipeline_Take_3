@@ -37,6 +37,7 @@
 /.claude/scripts/inbox_refresh.py  @AlexYedi
 /.claude/scripts/email_channel.py  @AlexYedi
 /.claude/scripts/sweep_*.py        @AlexYedi
+/.claude/scripts/ingest_finals.py  @AlexYedi
 # Eval and grading files are policy (YED-561, eval-ownership rule, 5 Dec): whatever grades an agent's
 # work is not edited by that agent in the same PR. Mirrors the t2 list in factory-tiers.json.
 /.claude/scripts/test_*.py                 @AlexYedi

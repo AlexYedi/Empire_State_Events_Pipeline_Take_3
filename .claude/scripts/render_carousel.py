@@ -10,7 +10,9 @@ The deterministic half of carousel work, so a render can't "look done" and still
   2. PDF render — headless Chrome --print-to-pdf (method in content-patterns/visual-briefs.md);
   3. verify — page count equals the number of .slide elements and every page is 810x1013 pt;
   4. preview — optional PNG of the stacked slides for a visual check;
-  5. --x — also export each slide as a 1:1 PNG for X (E-05): X has no PDF carousels.
+  5. --x — also export each slide as a 1:1 PNG for X (E-05): X has no PDF carousels;
+  6. publish — a passing render inside `Event Content/<event>/` is copied write-once into Google
+     Drive by publish_finals.py (YED-621, ADR-20); ESEP_PUBLISH=off skips it.
 
 Prints a JSON report; exit 0 only if every check passes.
 
@@ -344,6 +346,24 @@ def main():
         report["x_pngs"] = pngs
 
     report["ok"] = all(report["checks"].values())
+
+    # 6. publish (YED-621, ADR-20): a passing render inside Event Content/<event>/ is copied one way
+    # into Drive, write-once, so the final reaches the laptop and phone whichever machine rendered it.
+    # A failed publish fails the render: a final stuck on one machine is the failure this prevents.
+    # ESEP_PUBLISH=off opts out explicitly (tests, scratch renders).
+    if report["ok"] and os.environ.get("ESEP_PUBLISH", "").lower() != "off":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import publish_finals
+        if publish_finals.event_name_for(src):
+            files = [src, out] + ([report["preview_png"]] if report.get("preview_png") else []) \
+                + report.get("x_pngs", [])
+            try:
+                report["publish"] = publish_finals.publish(files)
+            except (publish_finals.PublishError, OSError) as e:
+                report["publish"] = {"ok": False, "error": str(e),
+                                     "fix": "set ESEP_FINALS_ROOT, or rerun publish_finals.py on these files"}
+                report["ok"] = False
+
     print(json.dumps(report, indent=1))
     return 0 if report["ok"] else 1
 
