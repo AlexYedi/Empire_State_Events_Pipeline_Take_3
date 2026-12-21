@@ -1,0 +1,27 @@
+provenance: commit 5e4d631; 0035 file md5 2213b0f6d2f61f5b27581adc68a6d162
+twin aws-1-us-east-2.pooler.supabase.com as postgres.ytfzzsxcxxbejnowmkmk
+[0] as found: snapshot Z
+    rehearse_0024 fingerprint keys 55 | ACL keys 396 | claim PRE | match_claims_hybrid absent
+  PASS claim is PRE; the migration creates no table, so the dashboard appends nothing (found: none)
+  PASS staging/0035_rollback.sql equals the migration's ROLLBACK block
+[P] setup: twin at prod's shape (0024 with the twin substitution, then 0033 verbatim)
+  OK  apply 0024 (twin substitution)
+  OK  apply 0033
+      NOTICE 0033 preflight OK: PRE state (0024 body)
+      NOTICE 0033 postflight OK: 0033 body, eligibility = claim_current on all 5731 claims, EXECUTE service_role only
+  PASS match_claims_hybrid is 0033 on the twin
+[1] before: step 0 A, negative control, results, plans, HOT
+    f fillfactor_85
+    f claim_status_idx_dropped
+    f ten_indexes_definitions_unchanged
+    t all_indexes_valid_ready_not_clustered
+    t match_claims_hybrid_still_0033
+  PASS negative control: the 3 gated rows read f, the other 2 read t
+    0033 function on 27 fixture calls: 1329 rows; 0 calls differ from the exact oracle in row order or content
+ERROR:  relation "public.v_public_spine_stats" does not exist
+LINE 1: ...ze, buffers, costs off, timing off) select * from public.v_p...
+                                                             ^
+[T] teardown -> twin as found
+  OK  0033 rollback (staging file)
+  OK  0024 rollback (twin substitution)
+psql failed (rc=3)

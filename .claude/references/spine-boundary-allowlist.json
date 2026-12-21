@@ -231,6 +231,12 @@
    "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2); also reads one table and calls one RPC on the twin REST API with the twin's secret key (PostgREST unchanged gate), and ends the twin's idle pooled postgres backends so the tests run on fresh ones; never touches prod"
   },
   {
+   "path": "supabase/scripts/rehearse_0035.py",
+   "target": "twin",
+   "mode": "no_spine_client",
+   "reason": "migration rehearsal on the twin before Alex applies the migration to prod (invariant 2); also flips claim.status candidate -> approved -> candidate on the twin by direct psql DML, not REST (HOT experiment; every status restored and checked), and drops and re-creates claim_status_idx there; never touches prod"
+  },
+  {
    "path": "supabase/scripts/rehearse_0036.py",
    "target": "twin",
    "mode": "no_spine_client",

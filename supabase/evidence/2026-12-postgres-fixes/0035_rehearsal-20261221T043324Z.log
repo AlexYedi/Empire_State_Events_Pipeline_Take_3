@@ -1,0 +1,81 @@
+provenance: commit 08fb4ca; 0035 file md5 feb177277241891843b2c665185dd64d
+twin aws-1-us-east-2.pooler.supabase.com as postgres.ytfzzsxcxxbejnowmkmk
+[0] as found: snapshot Z
+    rehearse_0024 fingerprint keys 55 | ACL keys 396 | claim PRE | match_claims_hybrid absent
+  PASS claim is PRE; the migration creates no table, so the dashboard appends nothing (found: none)
+  PASS staging/0035_rollback.sql equals the migration's ROLLBACK block
+[P] setup: twin at prod's shape (0024 with the twin substitution, then 0033 verbatim)
+  OK  apply 0024 (twin substitution)
+  OK  apply 0033
+      NOTICE 0033 preflight OK: PRE state (0024 body)
+      NOTICE 0033 postflight OK: 0033 body, eligibility = claim_current on all 5731 claims, EXECUTE service_role only
+  PASS match_claims_hybrid is 0033 on the twin
+[1] before: step 0 A, negative control, results, plans, HOT
+    f fillfactor_85
+    f claim_status_idx_dropped
+    f ten_indexes_definitions_unchanged
+    t all_indexes_valid_ready_not_clustered
+    t match_claims_hybrid_still_0033
+  PASS negative control: the 3 gated rows read f, the other 2 read t
+    0033 function on 27 fixture calls: 1329 rows; 0 calls differ from the exact oracle in row order or content
+    before: v_public_spine_stats' claim subqueries 266 buffers (claim_status_idx); approve-path read via a source_key index
+    before (status indexed: 0% by construction, a control): 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 0 (0%), new-page 1347
+    drop-only arm (index gone, no rewrite): 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 52 (4%), new-page 1318
+[2] apply (as the dashboard runs it), re-apply, then the separate vacuum paste
+  OK  apply (6.0 s wall clock)
+      NOTICE 0035 preflight: PRE (fillfactor unset, claim_status_idx present); 5731 rows; rewriting
+      NOTICE 0035 applied: claim fillfactor 85, claim_status_idx dropped, table rewritten (rows 5731)
+  PASS NOTICE PRE, then 'table rewritten'; lock window <= 6.0 s on 5731 rows (prod ~11,900: scale accordingly)
+  OK  re-apply (1.2 s wall clock)
+      NOTICE 0035 preflight: POST (already applied); nothing below changes anything
+      NOTICE 0035 applied: claim fillfactor 85, claim_status_idx dropped, no rewrite (already applied) (rows 5731)
+  PASS re-apply: NOTICE POST, no rewrite (relfilenode 75333 -> 75371 -> 75371)
+    ok  fillfactor_85
+    ok  claim_status_idx_dropped
+    ok  ten_indexes_definitions_unchanged
+    ok  all_indexes_valid_ready_not_clustered
+    ok  match_claims_hybrid_still_0033
+  PASS step 1: 5/5 ok
+  PASS step 0: only shape/reloptions, shape/indexes, size and counters moved; data rows equal (unexpected: none)
+      counter/idx_scan hnsw / gin / pkey: 528 / 779 / 186688 -> 546 / 806 / 194960
+      counter/seq_scan / idx_scan: 1988 / 188056 -> 2039 / 196376
+      counter/snapshot_at: 2026-12-21 04:33:39.078556+00 -> 2026-12-21 04:34:33.152205+00
+      counter/upd / hot_upd / newpage_upd / dead: 16527 / 5305 / 9126 / 0 -> 19267 / 5357 / 11791 / 0
+      shape/indexes: 11 | claim_asserted_at_idx,claim_document_idx,claim_embedding_hnsw,claim_event_idx,claim_next_check_idx,claim_pkey,claim_review_flag_idx,claim_source_idx,claim_source_key_claim_key_key,claim_status_idx,claim_tsv_gin -> 10 | claim_asserted_at_idx,claim_document_idx,claim_embedding_hnsw,claim_event_idx,claim_next_check_idx,claim_pkey,claim_review_flag_idx,claim_source_idx,claim_source_key_claim_key_key,claim_tsv_gin
+      shape/reloptions: <none> -> fillfactor=85
+      size/heap pages | heap | toast | total: 682 | 5456 kB | 9160 kB | 28 MB -> 814 | 6512 kB | 9160 kB | 29 MB
+  PASS separate paste `vacuum (analyze) public.claim;` ran outside a transaction (all-visible pages 814/814)
+[3] parity after the rewrite (HNSW rebuilt)
+  PASS results equal R_a on 27/27 calls (all columns, in order); differing none, of which equal to the exact oracle none
+  PASS the installed function, as service_role on 27 calls (18 unfiltered -> HNSW arm): idx_scan claim_embedding_hnsw 564 -> 582 (+18), claim_tsv_gin 833 -> 860 (+27)
+[4] plans
+    after: v_public_spine_stats' claim subqueries 1628 buffers (no status index); approve-path read via a source_key index
+  PASS no plan uses claim_status_idx; the approve-path read uses a source_key index; v_public_spine_stats buffers 266 -> 1628
+[5] HOT (the approve path on rows a source at a time; an upper bound for real traffic, not a forecast)
+    after 0035: 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 1079 (79%), new-page 291
+  PASS HOT share after 0035 79% (bar 50%, above prod's 19.4% baseline); drop-only arm 4%: the rewrite adds +75 points
+[6] rollback (staging/0035_rollback.sql)
+  OK  rollback
+      NOTICE 0035 rolled back: fillfactor default, claim_status_idx restored
+  PASS shape and data rows equal snapshot A; claim is PRE
+  PASS negative control holds again
+  PASS function results equal R_a on all 27 calls
+[T] teardown -> twin as found
+  OK  0033 rollback (staging file)
+  OK  0024 rollback (twin substitution)
+  info  ord.mch.entity_filter: tie order moved (row set and values gated by res.mch.entity_filter)
+  info  ord.mch.named8: tie order moved (row set and values gated by res.mch.named8)
+  info  ord.mch.positional8: tie order moved (row set and values gated by res.mch.positional8)
+  info  ord.mch.retrieve_py: tie order moved (row set and values gated by res.mch.retrieve_py)
+  info  ord.mch.wide: tie order moved (row set and values gated by res.mch.wide)
+    tie probe: {'agents_cutoff_tied_left_out': 18, 'company_matches': 191, 'company_distinct_scores': 2}
+  info  res.mch.entity_filter: same row count, ranks moved among exact ties in the twin's pre-0024 function (physical order changed; YED-432); not gated
+  info  res.mch.named8: same row count, ranks moved among exact ties in the twin's pre-0024 function (physical order changed; YED-432); not gated
+  info  res.mch.positional8: same row count, ranks moved among exact ties in the twin's pre-0024 function (physical order changed; YED-432); not gated
+  info  res.mch.retrieve_py: same row count, ranks moved among exact ties in the twin's pre-0024 function (physical order changed; YED-432); not gated
+  info  res.mch.wide: same row count, ranks moved among exact ties in the twin's pre-0024 function (physical order changed; YED-432); not gated
+  PASS rehearse_0024 fingerprint equals snapshot Z (55 keys)
+  PASS canonical ACLs, defaults, policies and view options equal snapshot Z
+  PASS every claim's status equals snapshot Z (id/status md5)
+
+REHEARSAL 0035: PASS (twin left as found)

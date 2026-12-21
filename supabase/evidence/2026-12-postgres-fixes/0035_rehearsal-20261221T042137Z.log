@@ -1,0 +1,68 @@
+provenance: commit f4d16dd; 0035 file md5 2213b0f6d2f61f5b27581adc68a6d162
+twin aws-1-us-east-2.pooler.supabase.com as postgres.ytfzzsxcxxbejnowmkmk
+[0] as found: snapshot Z
+    rehearse_0024 fingerprint keys 55 | ACL keys 396 | claim PRE | match_claims_hybrid absent
+  PASS claim is PRE; the migration creates no table, so the dashboard appends nothing (found: none)
+  PASS staging/0035_rollback.sql equals the migration's ROLLBACK block
+[P] setup: twin at prod's shape (0024 with the twin substitution, then 0033 verbatim)
+  OK  apply 0024 (twin substitution)
+  OK  apply 0033
+      NOTICE 0033 preflight OK: PRE state (0024 body)
+      NOTICE 0033 postflight OK: 0033 body, eligibility = claim_current on all 5731 claims, EXECUTE service_role only
+  PASS match_claims_hybrid is 0033 on the twin
+[1] before: step 0 A, negative control, results, plans, HOT
+    f fillfactor_85
+    f claim_status_idx_dropped
+    f ten_indexes_definitions_unchanged
+    t all_indexes_valid_ready_not_clustered
+    t match_claims_hybrid_still_0033
+  PASS negative control: the 3 gated rows read f, the other 2 read t
+    0033 function on 27 fixture calls: 1329 rows; 0 calls differ from the exact oracle in row order or content
+    before: v_public_spine_stats' claim subqueries 1560 buffers (claim_status_idx); approve-path read via a source_key index
+    before: 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 0 (0%), new-page 342
+[2] apply (as the dashboard runs it), re-apply
+  OK  apply (7.0 s wall clock)
+      NOTICE 0035 preflight: PRE (fillfactor unset, claim_status_idx present); 5731 rows; rewriting
+      NOTICE 0035 applied: claim fillfactor 85, claim_status_idx dropped, table rewritten (rows 5731)
+  PASS NOTICE PRE, then 'table rewritten'; lock window <= 7.0 s on 5731 rows (prod ~11,900: scale accordingly)
+  OK  re-apply (1.1 s wall clock)
+      NOTICE 0035 preflight: POST (already applied); nothing below changes anything
+      NOTICE 0035 applied: claim fillfactor 85, claim_status_idx dropped, no rewrite (already applied) (rows 5731)
+  PASS re-apply: NOTICE POST, no rewrite (relfilenode 74893 -> 74988 -> 74988)
+    ok  fillfactor_85
+    ok  claim_status_idx_dropped
+    ok  ten_indexes_definitions_unchanged
+    ok  all_indexes_valid_ready_not_clustered
+    ok  match_claims_hybrid_still_0033
+  PASS step 1: 5/5 ok
+  PASS step 0: only shape/reloptions, shape/indexes, size and counters moved; data rows equal (unexpected: none)
+      counter/idx_scan hnsw / gin / pkey: 384 / 563 / 120447 -> 402 / 590 / 128671
+      counter/seq_scan / idx_scan: 1455 / 121412 -> 1509 / 129684
+      counter/snapshot_at: 2026-12-21 04:21:55.732231+00 -> 2026-12-21 04:22:41.692772+00
+      counter/upd / hot_upd / newpage_upd / dead: 2827 / 1097 / 1713 / 563 -> 4197 / 1097 / 2055 / 0
+      shape/indexes: 11 | claim_asserted_at_idx,claim_document_idx,claim_embedding_hnsw,claim_event_idx,claim_next_check_idx,claim_pkey,claim_review_flag_idx,claim_source_idx,claim_source_key_claim_key_key,claim_status_idx,claim_tsv_gin -> 10 | claim_asserted_at_idx,claim_document_idx,claim_embedding_hnsw,claim_event_idx,claim_next_check_idx,claim_pkey,claim_review_flag_idx,claim_source_idx,claim_source_key_claim_key_key,claim_tsv_gin
+      shape/reloptions: <none> -> fillfactor=85
+      size/heap pages | heap | toast | total: 860 | 6880 kB | 9160 kB | 30 MB -> 814 | 6512 kB | 9160 kB | 29 MB
+[3] parity after the rewrite (HNSW rebuilt)
+  PASS results equal R_a on 27/27 calls (all columns, in order); differing none, of which equal to the exact oracle none
+  PASS the installed function, as service_role on 27 calls (18 unfiltered -> HNSW arm): idx_scan claim_embedding_hnsw 420 -> 438 (+18), claim_tsv_gin 617 -> 644 (+27)
+[4] plans
+    after: v_public_spine_stats' claim subqueries 1628 buffers (no status index); approve-path read via a source_key index
+  PASS no plan uses claim_status_idx; the approve-path read uses a source_key index; v_public_spine_stats buffers 1560 -> 1628
+[5] HOT
+    after: 685 candidates of 4 source_keys flipped and back = 1370 updates; HOT 1063 (78%), new-page 307
+  PASS HOT share 0% -> 78% (bar 50%, and above before)
+[6] rollback (staging/0035_rollback.sql)
+  OK  rollback
+      NOTICE 0035 rolled back: fillfactor default, claim_status_idx restored
+  PASS shape and data rows equal snapshot A; claim is PRE
+  PASS negative control holds again
+  PASS function results equal R_a on all 27 calls
+[T] teardown -> twin as found
+  OK  0033 rollback (staging file)
+  OK  0024 rollback (twin substitution)
+  PASS rehearse_0024 fingerprint equals snapshot Z (55 keys)
+  PASS canonical ACLs, defaults, policies and view options equal snapshot Z
+  PASS every claim's status equals snapshot Z (id/status md5)
+
+REHEARSAL 0035: PASS (twin left as found)
