@@ -76,7 +76,7 @@ What the script enforces (change the rule in the script, then this summary):
   platform or services companies where finance is one use case among many stay IN.** A finance use-case page or
   customer story on their site is not grounds to exclude; judge the company's primary focus, and when unsure keep
   it and write the reason in Notes. Never drop a company on a keyword.
-- **Location default = NYC + Remote (US)** (Inputs): a remote role naming a non-US region drops; `--any-location`
+- **Location default = NYC + Remote (US)** (Inputs): secondary locations count (a role listed "San Francisco" first and "New York City" second passes, YED-650); a posting that names a non-US place and no US one drops, including "London | Remote"; `--any-location`
   turns it off. Scoring still applies the location row in Step 3.
 - **Struck-through registry companies** (`~~Name~~`, coverage-only, every role auto-rejects on company fit) are
   skipped, not fetched, and counted in the gap line.

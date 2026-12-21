@@ -71,7 +71,10 @@ LOC_US_CASE = re.compile(r"\bNY\b|\bUSA?\b|\bU\.S\.(?:A\.)?")            # case-
 REMOTE = re.compile(r"Remote|Anywhere", re.I)
 NON_US = re.compile(r"Europe|\bEU\b|EMEA|APAC|LATAM|\bUK\b|United Kingdom|London|Germany|Berlin|France|Paris|"
                     r"Spain|Ireland|Dublin|Netherlands|Amsterdam|Poland|Israel|India|Canada|Toronto|Mexico|Brazil|"
-                    r"Australia|Japan|Tokyo|Singapore|Korea|Seoul", re.I)
+                    r"Australia|Japan|Tokyo|Singapore|Korea|Seoul|Austria|Italy|Milan|Rome|Portugal|Lisbon|Denmark|Copenhagen|"
+                    r"Sweden|Stockholm|Norway|Finland|Switzerland|Zurich|Belgium|Czech|Prague|Romania|\bDACH\b|"
+                    r"Nordics|New Zealand|Bangalore|Bengaluru|Pune|Hyderabad|Asia|Africa|Argentina|Colombia|Chile|"
+                    r"Philippines|China|Hong Kong|Taiwan|Indonesia|Vietnam|Vancouver|Montreal|Sydney|Melbourne", re.I)
 # A JD sentence counts as comp only when it talks about pay, and not about customers' money.
 COMP_KW = re.compile(r"salary|\bpay\b|compensation|\bOTE\b|on[- ]target|\bbase\b|earnings|commission", re.I)
 NOT_COMP = re.compile(r"\bspend\b|revenue|\bARR\b|funding|raised|valuation|deal size|contract value|\bACV\b|budget", re.I)
@@ -97,21 +100,20 @@ def parse_registry(md: str) -> list[dict]:
 
 
 def keep_location(loc: str) -> bool:
-    """NYC + Remote (US). Multi-location strings pass when ANY part passes; remote passes unless it names a
-    non-US region ("Remote - Germany" drops); empty = unknown, passes."""
+    """NYC + Remote (US). `loc` may join several locations with "|" (primary + secondaries, YED-650).
+    1. Any part naming NYC or the US passes.
+    2. Otherwise a posting that names a non-US place anywhere drops, so "London | Remote" and
+       "Remote, Austria" drop: a bare "Remote" tag next to a foreign office is not a US-remote role.
+    3. Otherwise any remote part passes ("Remote-Friendly (Travel Required) | San Francisco, CA",
+       "Texas Remote"). Empty = unknown, passes."""
     if not loc.strip():
         return True
-    for part in re.split(r"[|;/]| or ", loc):
-        if LOC_US.search(part) or LOC_US_CASE.search(part):
-            return True
-        # A remote part passes only when nothing but "remote" is left once separators are gone
-        # ("Remote", "Remote -", "Fully remote"); a US qualifier already passed above. A blocklist of
-        # non-US places ("Remote, Austria", "Denmark Remote") leaked once secondary locations were read (YED-650).
-        if REMOTE.search(part) and not NON_US.search(part):
-            rest = re.sub(r"\b(?:fully|remote|anywhere|first|friendly|ok|only|hybrid)\b|[\s,().:–—-]+", "", part, flags=re.I)
-            if not rest:
-                return True
-    return False
+    parts = re.split(r"[|;/]| or ", loc)
+    if any(LOC_US.search(p) or LOC_US_CASE.search(p) for p in parts):
+        return True
+    if NON_US.search(loc):
+        return False
+    return any(REMOTE.search(p) for p in parts)
 
 
 def keep_title(title: str) -> bool:
@@ -140,11 +142,14 @@ def _locations(primary, extra) -> str:
     keep_location splits on "|", so a role listed "San Francisco" first and "New York City" second
     passes. Before this, every vendor kept only the primary, which hid NYC-eligible roles at companies
     that list SF first (Perplexity: 9 of 11 GTM roles, 2026-12-20)."""
+    if not isinstance(extra, (list, tuple)):
+        extra = [extra]
     seen, out = set(), []
     for loc in [primary, *extra]:
-        loc = (loc or "").strip() if isinstance(loc, str) else ""
-        if loc and loc.lower() not in seen:
-            seen.add(loc.lower()); out.append(loc)
+        for part in (loc.split("|") if isinstance(loc, str) else []):
+            part = part.strip()
+            if part and part.lower() not in seen:
+                seen.add(part.lower()); out.append(part)
     return " | ".join(out)
 
 
@@ -186,7 +191,9 @@ def project(vendor: str, data) -> list[dict]:
     elif vendor == "workable":
         for j in data.get("jobs", []):
             rows.append({"id": j.get("shortcode"), "title": j.get("title", ""), "url": j.get("shortlink", ""),
-                         "location": f"{j.get('city') or ''} {j.get('country') or ''}".strip(),
+                         "location": _locations(f"{j.get('city') or ''} {j.get('country') or ''}".strip(),
+                                                  [f"{x.get('city') or ''} {x.get('country') or ''}".strip()
+                                                   for x in j.get("locations") or [] if isinstance(x, dict)]),
                          "posted": j.get("published_on") or "", "updated": "",
                          "remote": str(bool(j.get("telecommuting"))).lower(), "jd": _plain(j.get("description")),
                          "comp_src": ""})
@@ -307,7 +314,11 @@ def selftest() -> int:
                       # YED-650: real secondary-location strings (Higgsfield, Verkada boards, 2026-12-20)
                       ("Remote, Austria", False), ("Portugal, remote", False), ("Denmark Remote", False),
                       ("New Zealand Remote", False), ("US - Remote", True), ("Remote - Canada | Remote - US", True),
-                      ("Fully Remote", True), ("U.S. (Remote)", True)]:
+                      ("Fully Remote", True), ("U.S. (Remote)", True),
+                      # review of YED-650 (live strings): must keep / must drop
+                      ("Remote-Friendly (Travel Required) | San Francisco, CA", True), ("Texas Remote", True),
+                      ("Remote (Austin, TX)", True), ("100% Remote", True), ("London | Remote", False),
+                      ("Pune or Bangalore, India | Remote", False), ("Amsterdam | Remote", False)]:
         check(f"location filter: {loc!r} → {'keep' if want else 'drop'}", keep_location(loc) == want)
     gh2 = project("greenhouse", {"jobs": [{"id": 8, "title": "CSM", "absolute_url": "u", "location": {"name": "NYC"},
                   "content": "&lt;p&gt;Annual Salary: $121,840 &amp;mdash; $165,000 USD&lt;/p&gt;"}]})
@@ -339,6 +350,12 @@ def selftest() -> int:
     check("greenhouse: office list joined, duplicates dropped", gh3[0]["location"] == "San Francisco, CA | New York City, NY")
     lv3 = project("lever", [{"id": "c", "text": "AE", "hostedUrl": "u",
                              "categories": {"location": "San Francisco", "allLocations": ["San Francisco", "New York"]}}])
+    check("locations: duplicate parts inside a joined primary are dropped",
+          _locations("Remote-Friendly | San Francisco, CA", ["San Francisco, CA"]) == "Remote-Friendly | San Francisco, CA")
+    check("locations: a non-list extra is one location, not characters", _locations("SF", "New York") == "SF | New York")
+    wk2 = project("workable", {"jobs": [{"shortcode": "W2", "title": "AE", "city": "Paris", "country": "France",
+                                         "locations": [{"city": "New York", "country": "United States"}]}]})
+    check("workable: locations[] joined", wk2[0]["location"] == "Paris France | New York United States")
     check("lever: allLocations joined", lv3[0]["location"] == "San Francisco | New York" and keep_location(lv3[0]["location"]))
     print(f"selftest: {ok}/{n} ats_pull cases pass")
     return 0 if ok == n else 1
