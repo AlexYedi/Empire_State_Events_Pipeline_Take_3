@@ -74,7 +74,7 @@ unset, and it blocks no read or write.
 No table is created, so the dashboard appends nothing (the 0034 lesson). Parts pass state through
 transaction-local custom settings (`yed0035.*` via `set_config(…, true)`).
 
-## Twin rehearsal (`rehearse_0035.py`, log `0035_rehearsal-20261221T043324Z.log`, PASS, file md5 feb17727…)
+## Twin rehearsal (`rehearse_0035.py`, log `0035_rehearsal-20261221T043847Z.log`, PASS, file md5 feb17727…; the HOT arms start from a prod-like layout)
 
 | gate | result |
 |---|---|
