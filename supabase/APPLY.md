@@ -1,5 +1,7 @@
 # APPLY — MI data-layer consolidation, Increment 1 (YED-130 / ADR-1)
 
+> Every migration opens with `begin; set local lock_timeout = '5s';` (rule since 0034, YED-454; see `migrations/README.md`).
+
 **Carry-forward copy of gtm-os's topic-intelligence into the canonical Empire project.**
 Additive only. Zero DML/DDL on Empire's `public` schema. Fully reversible (rollback = drop
 two schemas + revert one config). Spec: `mi-consolidation/ADR-1-data-layer.md` +
