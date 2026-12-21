@@ -14,6 +14,12 @@
 --   stats view (3 s) fails for the whole window. Nothing enforces the no-run rule but the check above.
 -- BOUNDS: lock_timeout 5s bounds the WAIT for the lock (busy table: the paste fails fast and changes nothing);
 --   statement_timeout 45s bounds the HOLD (a rewrite slower than that aborts and rolls everything back).
+-- MEMORY (first prod paste, 2026-12-21 04:5x UTC, failed and rolled back, nothing changed): with 128MB and the
+--   default 1 parallel maintenance worker, CLUSTER rebuilt the HNSW index in PARALLEL (prod's 14 MB heap is above
+--   min_parallel_table_scan_size 8MB; the twin's 5 MB is not, so the rehearsal built serially and never took this
+--   path). A parallel HNSW build puts its graph in dynamic shared memory sized by maintenance_work_mem, and the
+--   container could not grow /dev/shm to 131 MB: ERROR 53200. Reproduced on the twin by forcing parallel planning
+--   (intermittent: it depends on free shared memory). Serial builds use backend memory; 3/3 passed, ~4 s each.
 -- AFTER: a second, separate paste `vacuum (analyze) public.claim;` sets the visibility map the rewrite leaves unset
 --   (plain VACUUM takes SHARE UPDATE EXCLUSIVE: it blocks no read or write; it cannot run in a transaction block, so
 --   it is its own paste).
@@ -71,7 +77,8 @@
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '45s';        -- bounds the lock HOLD (the rewrite); lock_timeout bounds the wait
-set local maintenance_work_mem = '128MB';   -- the HNSW rebuild inside CLUSTER builds in memory
+set local maintenance_work_mem = '64MB';            -- HNSW graph for ~12k 384-dim vectors needs ~25 MB
+set local max_parallel_maintenance_workers = 0;     -- serial index builds: see MEMORY below
 
 -- PART 0 ----------------------------------------------------------------------
 lock table public.claim in access exclusive mode;

@@ -130,6 +130,9 @@ def rollback_block() -> str:
 
 def apply(label: str) -> tuple[bool, list[str], float]:
     text, _ = dashboard_text()
+    # Plan as prod does: prod's claim heap (14 MB) is above min_parallel_table_scan_size (8 MB) and the twin's (5 MB) is
+    # not, so without this the twin never takes the parallel index-build path that failed the first prod paste.
+    text = "set min_parallel_table_scan_size = 0;\n" + text
     t = time.time()
     p = r30.psql([], stdin=text, check=False)
     dt = time.time() - t
