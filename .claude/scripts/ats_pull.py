@@ -67,11 +67,14 @@ COMP_LINE = re.compile(r"[^.\n]*\$\s*\d[\d,]*(?:\.\d+)?\s*[kK]?[^.\n]*")
 # Location default = NYC + Remote (US) (SKILL Inputs). Multi-location strings pass when ANY part matches;
 # an empty location passes (unknown is not a reject). --any-location turns the filter off.
 LOC_US = re.compile(r"New York|\bNYC\b|Brooklyn|Manhattan|United States|North America|Americas", re.I)
-LOC_US_CASE = re.compile(r"\bNY\b|\bUSA?\b")            # case-sensitive: never the word "us"
+LOC_US_CASE = re.compile(r"\bNY\b|\bUSA?\b|\bU\.S\.(?:A\.)?")            # case-sensitive: never the word "us"
 REMOTE = re.compile(r"Remote|Anywhere", re.I)
 NON_US = re.compile(r"Europe|\bEU\b|EMEA|APAC|LATAM|\bUK\b|United Kingdom|London|Germany|Berlin|France|Paris|"
                     r"Spain|Ireland|Dublin|Netherlands|Amsterdam|Poland|Israel|India|Canada|Toronto|Mexico|Brazil|"
-                    r"Australia|Japan|Tokyo|Singapore|Korea|Seoul", re.I)
+                    r"Australia|Japan|Tokyo|Singapore|Korea|Seoul|Austria|Italy|Milan|Rome|Portugal|Lisbon|Denmark|Copenhagen|"
+                    r"Sweden|Stockholm|Norway|Finland|Switzerland|Zurich|Belgium|Czech|Prague|Romania|\bDACH\b|"
+                    r"Nordics|New Zealand|Bangalore|Bengaluru|Pune|Hyderabad|Asia|Africa|Argentina|Colombia|Chile|"
+                    r"Philippines|China|Hong Kong|Taiwan|Indonesia|Vietnam|Vancouver|Montreal|Sydney|Melbourne", re.I)
 # A JD sentence counts as comp only when it talks about pay, and not about customers' money.
 COMP_KW = re.compile(r"salary|\bpay\b|compensation|\bOTE\b|on[- ]target|\bbase\b|earnings|commission", re.I)
 NOT_COMP = re.compile(r"\bspend\b|revenue|\bARR\b|funding|raised|valuation|deal size|contract value|\bACV\b|budget", re.I)
@@ -97,16 +100,20 @@ def parse_registry(md: str) -> list[dict]:
 
 
 def keep_location(loc: str) -> bool:
-    """NYC + Remote (US). Multi-location strings pass when ANY part passes; remote passes unless it names a
-    non-US region ("Remote - Germany" drops); empty = unknown, passes."""
+    """NYC + Remote (US). `loc` may join several locations with "|" (primary + secondaries, YED-650).
+    1. Any part naming NYC or the US passes.
+    2. Otherwise a posting that names a non-US place anywhere drops, so "London | Remote" and
+       "Remote, Austria" drop: a bare "Remote" tag next to a foreign office is not a US-remote role.
+    3. Otherwise any remote part passes ("Remote-Friendly (Travel Required) | San Francisco, CA",
+       "Texas Remote"). Empty = unknown, passes."""
     if not loc.strip():
         return True
-    for part in re.split(r"[|;/]| or ", loc):
-        if LOC_US.search(part) or LOC_US_CASE.search(part):
-            return True
-        if REMOTE.search(part) and not NON_US.search(part):
-            return True
-    return False
+    parts = re.split(r"[|;/]| or ", loc)
+    if any(LOC_US.search(p) or LOC_US_CASE.search(p) for p in parts):
+        return True
+    if NON_US.search(loc):
+        return False
+    return any(REMOTE.search(p) for p in parts)
 
 
 def keep_title(title: str) -> bool:
@@ -130,13 +137,32 @@ def _plain(s: str | None) -> str:
     return re.sub(r"[ \t]+", " ", re.sub(r"<[^>]+>", " ", s)).strip()
 
 
+def _locations(primary, extra) -> str:
+    """Primary location plus every secondary one, " | "-joined and de-duplicated in order (YED-650).
+    keep_location splits on "|", so a role listed "San Francisco" first and "New York City" second
+    passes. Before this, every vendor kept only the primary, which hid NYC-eligible roles at companies
+    that list SF first (Perplexity: 9 of 11 GTM roles, 2026-12-20)."""
+    if not isinstance(extra, (list, tuple)):
+        extra = [extra]
+    seen, out = set(), []
+    for loc in [primary, *extra]:
+        for part in (loc.split("|") if isinstance(loc, str) else []):
+            part = part.strip()
+            if part and part.lower() not in seen:
+                seen.add(part.lower())
+                out.append(part)
+    return " | ".join(out)
+
+
 def project(vendor: str, data) -> list[dict]:
     """Raw board JSON → [{id,title,url,location,posted,updated,remote,jd,comp_src}]."""
     rows = []
     if vendor == "greenhouse":
         for j in data.get("jobs", []):
             rows.append({"id": j.get("id"), "title": j.get("title", ""), "url": j.get("absolute_url", ""),
-                         "location": (j.get("location") or {}).get("name", ""), "posted": "",
+                         "location": _locations((j.get("location") or {}).get("name", ""),
+                                                  [o.get("name") for o in j.get("offices") or [] if isinstance(o, dict)]),
+                         "posted": "",
                          "updated": (j.get("updated_at") or "")[:10], "remote": "", "jd": _plain(j.get("content")),
                          "comp_src": ""})
     elif vendor == "ashby":
@@ -145,7 +171,9 @@ def project(vendor: str, data) -> list[dict]:
                 continue
             comp = (j.get("compensation") or {}).get("compensationTierSummary") or ""
             rows.append({"id": j.get("id"), "title": j.get("title", ""), "url": j.get("jobUrl", ""),
-                         "location": j.get("location") or "", "posted": (j.get("publishedAt") or "")[:10],
+                         "location": _locations(j.get("location"), [s.get("location") for s in j.get("secondaryLocations") or []
+                                                                    if isinstance(s, dict)]),
+                         "posted": (j.get("publishedAt") or "")[:10],
                          "updated": "", "remote": str(bool(j.get("isRemote"))).lower(),
                          "jd": j.get("descriptionPlain") or _plain(j.get("descriptionHtml")), "comp_src": comp})
     elif vendor == "lever":
@@ -156,13 +184,17 @@ def project(vendor: str, data) -> list[dict]:
             usd_year = rng.get("currency", "USD") == "USD" and rng.get("interval", "per-year-salary") == "per-year-salary"
             comp = f"${rng['min']:,} - ${rng['max']:,}" if usd_year and rng.get("min") and rng.get("max") else ""
             rows.append({"id": j.get("id"), "title": j.get("text", ""), "url": j.get("hostedUrl", ""),
-                         "location": (j.get("categories") or {}).get("location", ""), "posted": posted,
+                         "location": _locations((j.get("categories") or {}).get("location", ""),
+                                                  (j.get("categories") or {}).get("allLocations") or []),
+                         "posted": posted,
                          "updated": "", "remote": "", "jd": j.get("descriptionPlain") or _plain(j.get("description")),
                          "comp_src": comp})
     elif vendor == "workable":
         for j in data.get("jobs", []):
             rows.append({"id": j.get("shortcode"), "title": j.get("title", ""), "url": j.get("shortlink", ""),
-                         "location": f"{j.get('city') or ''} {j.get('country') or ''}".strip(),
+                         "location": _locations(f"{j.get('city') or ''} {j.get('country') or ''}".strip(),
+                                                  [f"{x.get('city') or ''} {x.get('country') or ''}".strip()
+                                                   for x in j.get("locations") or [] if isinstance(x, dict)]),
                          "posted": j.get("published_on") or "", "updated": "",
                          "remote": str(bool(j.get("telecommuting"))).lower(), "jd": _plain(j.get("description")),
                          "comp_src": ""})
@@ -279,7 +311,15 @@ def selftest() -> int:
     lv = project("lever", [{"id": "a", "text": "AM", "hostedUrl": "u", "createdAt": 1790000000000, "categories": {}}])
     for loc, want in [("San Francisco, CA | New York City, NY", True), ("Remote - US", True), ("London, UK", False),
                       ("", True), ("Berlin", False), ("Remote - Germany", False), ("Remote, EU", False),
-                      ("Remote", True), ("Join us in Austin", False)]:
+                      ("Remote", True), ("Join us in Austin", False),
+                      # YED-650: real secondary-location strings (Higgsfield, Verkada boards, 2026-12-20)
+                      ("Remote, Austria", False), ("Portugal, remote", False), ("Denmark Remote", False),
+                      ("New Zealand Remote", False), ("US - Remote", True), ("Remote - Canada | Remote - US", True),
+                      ("Fully Remote", True), ("U.S. (Remote)", True),
+                      # review of YED-650 (live strings): must keep / must drop
+                      ("Remote-Friendly (Travel Required) | San Francisco, CA", True), ("Texas Remote", True),
+                      ("Remote (Austin, TX)", True), ("100% Remote", True), ("London | Remote", False),
+                      ("Pune or Bangalore, India | Remote", False), ("Amsterdam | Remote", False)]:
         check(f"location filter: {loc!r} → {'keep' if want else 'drop'}", keep_location(loc) == want)
     gh2 = project("greenhouse", {"jobs": [{"id": 8, "title": "CSM", "absolute_url": "u", "location": {"name": "NYC"},
                   "content": "&lt;p&gt;Annual Salary: $121,840 &amp;mdash; $165,000 USD&lt;/p&gt;"}]})
@@ -298,6 +338,26 @@ def selftest() -> int:
     ab = project("ashby", {"jobs": [{"id": "x", "title": "AE", "isListed": False}, {"id": "y", "title": "AE", "jobUrl": "u",
                                      "publishedAt": "2026-09-28T10:00:00Z", "compensation": {"compensationTierSummary": "$210K – $250K • Offers Commission"}}]})
     check("ashby: unlisted jobs skipped, structured comp used", len(ab) == 1 and comp_text(ab[0]).startswith("$210K"))
+    # YED-650 golden case: Perplexity's Ashby board (2026-12-20) lists NYC roles as SECONDARY locations.
+    ab2 = project("ashby", {"jobs": [{"id": "p1", "title": "Enterprise Account Manager", "location": "San Francisco",
+                                      "secondaryLocations": [{"location": "Austin"}, {"location": "New York City"}]},
+                                     {"id": "p2", "title": "Founding Account Executive, EMEA", "location": "London",
+                                      "secondaryLocations": []}]})
+    check("ashby: secondary locations joined", ab2[0]["location"] == "San Francisco | Austin | New York City")
+    check("ashby: SF-first role with NYC secondary passes the location filter", keep_location(ab2[0]["location"]))
+    check("ashby: London-only role still drops", not keep_location(ab2[1]["location"]))
+    gh3 = project("greenhouse", {"jobs": [{"id": 10, "title": "AE", "absolute_url": "u", "location": {"name": "San Francisco, CA"},
+                  "offices": [{"name": "San Francisco, CA"}, {"name": "New York City, NY"}]}]})
+    check("greenhouse: office list joined, duplicates dropped", gh3[0]["location"] == "San Francisco, CA | New York City, NY")
+    lv3 = project("lever", [{"id": "c", "text": "AE", "hostedUrl": "u",
+                             "categories": {"location": "San Francisco", "allLocations": ["San Francisco", "New York"]}}])
+    check("locations: duplicate parts inside a joined primary are dropped",
+          _locations("Remote-Friendly | San Francisco, CA", ["San Francisco, CA"]) == "Remote-Friendly | San Francisco, CA")
+    check("locations: a non-list extra is one location, not characters", _locations("SF", "New York") == "SF | New York")
+    wk2 = project("workable", {"jobs": [{"shortcode": "W2", "title": "AE", "city": "Paris", "country": "France",
+                                         "locations": [{"city": "New York", "country": "United States"}]}]})
+    check("workable: locations[] joined", wk2[0]["location"] == "Paris France | New York United States")
+    check("lever: allLocations joined", lv3[0]["location"] == "San Francisco | New York" and keep_location(lv3[0]["location"]))
     print(f"selftest: {ok}/{n} ats_pull cases pass")
     return 0 if ok == n else 1
 
