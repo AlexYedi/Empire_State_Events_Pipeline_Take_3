@@ -290,8 +290,40 @@ PYEOF
     "$PY" ops/mini-runner/parity_check.py
     RC=$?
     ;;
+  build-dispatch)
+    # YED-564 (M3): the factory dispatcher. Picks up Linear issues labelled factory:build, runs the read-only builder as
+    # the unprivileged user claugemdex (sudoers rule; the wrapper is root-owned in /usr/local/factory), and opens a PR as
+    # alexyedi-agent. All of that is alex-factory's factory_dispatch.py; this job only schedules it.
+    # Code: its own clone of alex-factory on core-v0 (a public repo, and launchd can't read ~/Documents under TCC),
+    # fast-forwarded every run, so it runs exactly what Alex merged there. Secrets: esep-private/factory-builder.env,
+    # read by the dispatcher itself, never by this script. State: esep-private/factory/ (runs.sqlite, lock, STOP).
+    # Stop switch: touch ~/Developer/esep-private/factory/STOP. One tick at a time (the dispatcher holds a flock).
+    AF="$HOME/Developer/alex-factory"
+    if [[ ! -d "$AF/.git" ]]; then
+      git clone -q --branch core-v0 https://github.com/AlexYedi/alex-factory.git "$AF" || { echo "FAIL: clone alex-factory"; RC=13; }
+    fi
+    if [[ -z "${RC:-}" ]]; then
+      AFB="$(git -C "$AF" branch --show-current)"
+      if [[ "$AFB" != "core-v0" ]]; then echo "FAIL: $AF is on '$AFB', not core-v0; refusing to run"; RC=3
+      else
+        git -C "$AF" pull --ff-only -q origin core-v0 || echo "WARN: alex-factory pull failed; running on $(git -C "$AF" log -1 --format=%h)"
+        echo "alex-factory $(git -C "$AF" log -1 --format='%h %s')"
+        ESEP_PRIVATE="$PRIVATE" /usr/bin/python3 "$AF/factory/factory_dispatch.py" tick
+        RC=$?
+        # Exit 12 = GitHub or Linear gave no clear answer this tick; the dispatcher retries next tick and escalates a
+        # stuck run to needs-human on its own. One blip is not worth an alert: alert only after 3 in a row (30 min).
+        STREAK="$PRIVATE/factory/.retry-streak"
+        if [[ $RC -eq 12 ]]; then
+          N=$(( $(cat "$STREAK" 2>/dev/null || echo 0) + 1 )); echo $N > "$STREAK"
+          (( N < 3 )) && { echo "build-dispatch: retry $N in a row; alerting at 3"; RC=0; }
+        else
+          rm -f "$STREAK"
+        fi
+      fi
+    fi
+    ;;
   *)
-    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, export, brief, parity)"; RC=64 ;;
+    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, build-dispatch, export, brief, parity)"; RC=64 ;;
 esac
 echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
 # Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus a notification and ALERTS.txt; once per job per day),

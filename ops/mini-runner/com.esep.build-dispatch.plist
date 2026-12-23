@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- YED-564 (M3): factory dispatcher. Every 10 minutes, around the clock: picks up Linear issues labelled factory:build,
+     builds them with the read-only builder (user claugemdex) and opens a PR for Alex. launchd never starts a second copy
+     while one is running, and the dispatcher holds its own lock. Stop: touch ~/Developer/esep-private/factory/STOP. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.esep.build-dispatch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>/Users/sameoldexpressions/Developer/Empire_State_Events_Pipeline_Take_3/ops/mini-runner/run-job.sh</string>
+    <string>build-dispatch</string>
+  </array>
+  <key>StartInterval</key><integer>600</integer>
+  <key>RunAtLoad</key><false/>
+  <key>StandardOutPath</key><string>/Users/sameoldexpressions/Library/Logs/esep-runner/launchd-build-dispatch.log</string>
+  <key>StandardErrorPath</key><string>/Users/sameoldexpressions/Library/Logs/esep-runner/launchd-build-dispatch.log</string>
+</dict>
+</plist>
