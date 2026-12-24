@@ -176,6 +176,51 @@ def fetch_claims(ids: list[str]) -> list[dict]:
     return out
 
 
+# YED-520: claims the page judge could not stand behind. 'unsupported' = the source page does not say it;
+# 'abstain' = the page could not be read, so nobody checked. Neither RPC returns judge_verdict, so one batched GET
+# looks it up for whatever a pack is about to use. The rule is the verdict, not a list of ids, so claims judged later
+# are covered too. Reversible: nothing is written, and --include-doubtful puts them back, labelled.
+DOUBTFUL_VERDICTS = ("abstain", "unsupported")
+NOT_DOUBTFUL = f"(judge_verdict.is.null,judge_verdict.not.in.({','.join(DOUBTFUL_VERDICTS)}))"     # PostgREST or=
+
+
+def doubt_verdicts(ids) -> tuple[dict[str, str], set[str]]:
+    """Network. ({claim id: verdict} for the doubtful ones, ids whose lookup failed)."""
+    ids = sorted({str(i) for i in ids if i})
+    doubt: dict[str, str] = {}
+    unchecked: set[str] = set()
+    for i in range(0, len(ids), 80):
+        chunk = ids[i:i + 80]
+        try:
+            rows = get(f"/claim?id=in.({','.join(chunk)})&judge_verdict=in.({','.join(DOUBTFUL_VERDICTS)})"
+                       f"&select=id,judge_verdict")
+        except Exception as e:                      # spine_client raises after its own transient retries
+            sys.stderr.write(f"retrieve: judge_verdict lookup -> {type(e).__name__}\n")
+            rows = None
+        if rows is None:
+            unchecked |= set(chunk)
+        else:
+            doubt.update({str(r["id"]): r["judge_verdict"] for r in rows})
+    return doubt, unchecked
+
+
+def hold_doubtful(claims: list[dict], include: bool = False) -> tuple[list[dict], int, str]:
+    """Drop the doubtful claims (or, with include, keep them marked `_doubt` so they render '⚠ unverified').
+    A failed lookup never passes as clean: those claims stay, marked, and the token turns on the pack banner.
+    Returns (claims, held count, audit token)."""
+    doubt, unchecked = doubt_verdicts(c["id"] for c in claims)
+    out = []
+    for c in claims:
+        cid = str(c["id"])
+        if cid in doubt and not include:
+            continue
+        out.append({**c, "_doubt": True} if cid in doubt or cid in unchecked else c)
+    held = len(claims) - len(out)
+    if unchecked:
+        return out, held, f"doubtful: CHECK FAILED ({len(unchecked)} claims unchecked, labelled unverified), {held} held"
+    return out, held, f"doubtful: {len(doubt)} included, labelled" if include else f"doubtful: {held} held"
+
+
 def name_pattern(name: str) -> re.Pattern:
     """PRD §9 (common-word names): a company name matches as whole words only, case-insensitive,
     whitespace-normalized — 'Seek' matches 'what Seek announced', never 'seeking' or 'Seekr'."""
@@ -299,7 +344,7 @@ def semantic_audit(attempts: list[tuple[str, object]], rows: list | None) -> str
 def degraded_banner(tokens_: list[str]) -> str | None:
     """Pure. The pack's first line when any semantic pull FAILED (dense-only fallback or nothing). RETRIED is not
     degraded: the keyword half still ran. Exit code is unchanged; the banner is the signal."""
-    bad = [t for t in tokens_ if t.startswith("semantic: FAILED")]
+    bad = [t for t in tokens_ if t.startswith(("semantic: FAILED", "doubtful: CHECK FAILED"))]
     return f"> ⚠ Graph search degraded: {'; '.join(bad)}. Treat this pack as partial." if bad else None
 
 
@@ -363,7 +408,7 @@ def hiring_lines(hiring: list[dict]) -> list[str]:
     return out
 
 
-def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
+def build_pack(seed: dict, lens: str, budget: int, include_doubtful: bool = False) -> tuple[str, dict, int]:
     w = LENSES[lens]
     found, missing = resolve(seed.get("entities", []))
     ids = [f["id"] for f in found]
@@ -386,7 +431,8 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
         for r, c in enumerate(sem_rows, 1):
             claims.setdefault(c["id"], c)["_sem_rank"] = r     # its own hybrid rank, kept on a neighbourhood claim too
     nb_ev = {e["id"] for e in nb["events"]}
-    ranked = score_claims(list(claims.values()), set(ids), nb_ev, w)
+    usable, held, doubt_line = hold_doubtful(list(claims.values()), include_doubtful)     # YED-520
+    ranked = score_claims(usable, set(ids), nb_ev, w)
     if lens == "company":                          # PRD §4: company-specific first, room context after
         ranked = prioritize_company(ranked, company_specific)
     ev_by_id = {e["id"]: e for e in nb["events"]}
@@ -432,6 +478,7 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
     used = sum(tokens("\n".join(s)) for s in (ledger, cards, tcards, hire))
     def render(c: dict) -> str:
         flag = ((" ⚠ do-not-publish" if (c.get("metadata") or {}).get("do_not_publish") else "")
+                + (" ⚠ unverified" if c.get("_doubt") else "")
                 + public_tiers.private_tag(c.get("provenance_tier")))
         ev = ev_by_id.get(c.get("event_id"))
         where = f" — {ev['title'][:40]}" if ev else ""
@@ -474,14 +521,14 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
              "edges": len(nb["edges"]), "claims_candidates": len(ranked), "claims_kept": len(kept),
              "claims_cut": len(cut), "tokens": used, "budget": budget,
              "hiring_companies": len(hiring), "job_lens_filter": job_path, "kept_claim_ids": kept_ids,
-             "semantic": sem_line}
+             "semantic": sem_line, "doubtful_held": held, "doubtful": doubt_line}
     if lens == "company":
         audit["company_specific"] = len(company_specific)
         audit["company_people"] = len(company_people)
     audit_line = (f"AUDIT · lens={lens} · seeds={len(found)} resolved/{len(missing)} unresolved · "
                   f"events={audit['events']} · claims {len(kept)} kept/{len(cut)} cut · docs={len(nb.get('documents', []))} · "
                   f"tokens {used}/{budget} · graph={mode} · claims-layer={audit['claims_layer']} · "
-                  f"job-lens filter={job_path} · {sem_line}")
+                  f"job-lens filter={job_path} · {sem_line} · {doubt_line}")
     if lens == "company":
         audit_line += f" · company-specific={len(company_specific)} · company-people={len(company_people)}"
     lines += [f"_{audit_line}_", ""]
@@ -493,16 +540,22 @@ def build_pack(seed: dict, lens: str, budget: int) -> tuple[str, dict, int]:
     rc = 0
     if live and ids and not kept:
         ev_ids = list(nb_ev)
+        # Probe for claims the pack should have kept: with the filter on, a doubtful claim is not one of them (YED-520)
+        ev_f, ent_f = (("", "claim_id") if include_doubtful else
+                       (f"&or={NOT_DOUBTFUL}", f"claim_id,claim!inner(id)&claim.or={NOT_DOUBTFUL}"))
         has = 0
         if ev_ids:
-            has += len(get(f"/claim?event_id=in.({','.join(ev_ids)})&status=neq.rejected&select=id&limit=1") or [])
-        has += len(get(f"/claim_entity?entity_id=in.({','.join(ids)})&select=claim_id&limit=1") or [])
+            has += len(get(f"/claim?event_id=in.({','.join(ev_ids)})&status=neq.rejected{ev_f}&select=id&limit=1") or [])
+        has += len(get(f"/claim_entity?entity_id=in.({','.join(ids)})&select={ent_f}&limit=1") or [])
         if has:
             rc = 5
             lines.insert(2, "> ⚠️ **RETRIEVAL FAILURE** — the graph holds claims for these entities but this pack "
                             "kept none. Do not proceed as if there were no prior knowledge; investigate "
                             "(embedding model mismatch? RPC error? budget too small?).\n")
-    banner = degraded_banner([sem_line])
+        elif held:
+            lines += [f"_All {held} graph claims retrieved for these entities are unverified, so none is shown "
+                      f"(YED-520)._", ""]
+    banner = degraded_banner([sem_line, doubt_line])
     if banner:
         lines[:0] = [banner, ""]
     return "\n".join(lines), {**audit, "audit_line": audit_line}, rc
@@ -572,6 +625,7 @@ def claim_flags(c: dict) -> list[str]:
     """Pure. The same markers the pack renderer uses: metadata.do_not_publish and the ADR-16 private tier tag.
     visibility is not flagged: every claim is 'private' today (no reader filters on it yet, spine_client ALLOW note)."""
     out = ["do-not-publish"] if (c.get("metadata") or {}).get("do_not_publish") else []
+    out += ["unverified"] if c.get("_doubt") else []
     tag = public_tiers.private_tag(c.get("provenance_tier")).strip()
     return out + ([tag.strip("[]")] if tag else [])
 
@@ -585,7 +639,8 @@ def chunked_get(table: str, col: str, ids, select: str, extra: str = "") -> list
 
 
 def ask_search(question: str, before: str | None, exclude_events: set[str],
-               exclude_docs: frozenset[str] | set[str] = frozenset()) -> tuple[list[dict], dict, dict]:
+               exclude_docs: frozenset[str] | set[str] = frozenset(),
+               include_doubtful: bool = False) -> tuple[list[dict], dict, dict]:
     """Network. Pull, filter, retry once if the room block is thin. Returns (kept rows in rank order, events by id,
     search audit). created_at + source_quote are not in the RPC's return shape, so one batched GET adds them."""
     from dockb_common import embed_query, vec_literal
@@ -606,13 +661,15 @@ def ask_search(question: str, before: str | None, exclude_events: set[str],
         rows = [{**h, **extra.get(h["id"], {}), "_sem_rank": i} for i, h in enumerate(hits, 1)]
         job = {i for i, e in events.items() if e.get("kind") in JOB_LENS_KINDS}
         kept, drops = ask_filter(rows, before, exclude_events, job, exclude_docs)
+        kept, drops["doubtful"], doubt_line = hold_doubtful(kept, include_doubtful)     # before the cuts (YED-520)
         room_c, web_c = partition(kept)
         room_c, drops["cut_room"] = relevance_cut(room_c, ASK_TOP_ROOM)
         web_c, drops["cut_web"] = relevance_cut(web_c, ASK_TOP_WEB)
         kept = sorted(room_c + web_c, key=lambda c: c["_sem_rank"])
         room = len(room_c)                                 # the retry counts room claims after the room cut
         tries.append({"match_count": n, "rpc_status": st, "hits": len(hits), "room": room, "drops": drops,
-                      "rpc_attempts": [list(a) for a in attempts], "semantic": semantic_audit(attempts, body)})
+                      "rpc_attempts": [list(a) for a in attempts], "semantic": semantic_audit(attempts, body),
+                      "doubtful": doubt_line})
         if room >= ASK_MIN_ROOM or st != 200:
             break
     return kept, events, {"tries": tries}
@@ -728,12 +785,13 @@ def render_ask(question: str, filt: dict, room: list[dict], web: list[dict], cov
 
 
 def ask(question: str, before: str | None, exclude_events: list[str], budget: int,
-        exclude_documents: list[str] = (), usage: tuple[str, str] | None = None) -> tuple[str, dict]:
+        exclude_documents: list[str] = (), usage: tuple[str, str] | None = None,
+        include_doubtful: bool = False) -> tuple[str, dict]:
     """usage = (consumer, documents.uuid): log the room claims this call printed as claim_usage (YED-567 wiring).
     Web-block claims are never logged: the workflows hand only the room block on."""
     excl = {str(e) for e in exclude_events}
     excl_d = frozenset(str(d) for d in exclude_documents)
-    rows, events, srch = ask_search(question, before, excl, excl_d)
+    rows, events, srch = ask_search(question, before, excl, excl_d, include_doubtful)
     room_all, web_all = partition(hydrate(rows, events))      # hydrate first: line length sets the budget fill
     room, web, cut = ask_fill(room_all, web_all, budget)
     cov = coverage(room)
@@ -743,10 +801,10 @@ def ask(question: str, before: str | None, exclude_events: list[str], budget: in
     usage_res = log_usage([h["id"] for h in room], usage[1], usage[0]) if usage else None
     audit_line = (f"AUDIT · mode=ask · room hits " + ", ".join(f"{x['room']}@{x['match_count']}" for x in t)
                   + f" (stopped at match_count={t[-1]['match_count']}, {t[-1]['hits']} hits, rpc {t[-1]['rpc_status']})"
-                  + " · " + "; ".join(f"@{x['match_count']} {x['semantic']}" for x in t)
+                  + " · " + "; ".join(f"@{x['match_count']} {x['semantic']}" for x in t) + f" · {t[-1].get('doubtful', 'doubtful: n/a')}"
                   + f" · dropped: {drops['not_before']} not-before, {drops['excluded_event']} excluded-event, "
                   f"{drops['excluded_document']} excluded-document, "
-                  f"{drops['job_lens']} job-lens, {drops['rejected']} rejected, {drops['cut_room']} room beyond top-{ASK_TOP_ROOM}, {drops['cut_web']} web beyond top-{ASK_TOP_WEB} · kept {len(room)} room/{len(web)} web, "
+                  f"{drops['job_lens']} job-lens, {drops['rejected']} rejected, {drops.get('doubtful', 0)} doubtful, {drops['cut_room']} room beyond top-{ASK_TOP_ROOM}, {drops['cut_web']} web beyond top-{ASK_TOP_WEB} · kept {len(room)} room/{len(web)} web, "
                   f"{cut} cut · tokens {used}/{budget} · recency weight 0 · "
                   + (f"usage={usage_res} (consumer {usage[0]}, room claims only)" if usage
                      else "read-only (no usage logged)"))
@@ -756,7 +814,7 @@ def ask(question: str, before: str | None, exclude_events: list[str], budget: in
             "audit": {"tries": t, "kept_room": len(room), "kept_web": len(web), "cut": cut, "tokens": used,
                       "budget": budget, "usage": usage_res, "audit_line": audit_line}}
     md = render_ask(question, filt, room, web, cov, audit_line)
-    banner = degraded_banner([x["semantic"] for x in t])
+    banner = degraded_banner([x["semantic"] for x in t] + [t[-1].get("doubtful", "")])
     return (f"{banner}\n\n{md}" if banner else md), data
 
 
@@ -832,7 +890,7 @@ def _main_sidecar_check() -> tuple[str, bool]:
     seed, out = os.path.join(tmp, "seed.json"), os.path.join(tmp, "demo-night.context-pack.md")
     with open(seed, "w", encoding="utf-8") as f:
         json.dump({"entities": [], "text": "x", "event": "demo-night"}, f)
-    g["build_pack"] = lambda s, lens, budget: ("# pack\n- Soxton raised $4M c:00000000", {
+    g["build_pack"] = lambda s, lens, budget, **k: ("# pack\n- Soxton raised $4M c:00000000", {
         "kept_claim_ids": ["00000000-0000-4000-9000-000000000001"], "audit_line": "AUDIT"}, 0)
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -847,6 +905,100 @@ def _main_sidecar_check() -> tuple[str, bool]:
             and side["claim_ids"] == ["00000000-0000-4000-9000-000000000001"] and side["lens"] == "event"
             and side["event"] == "demo-night" and "Soxton" not in json.dumps(side))
     return ("main --out: the sidecar written has exactly {claim_ids, lens, event, generated_at}, ids only", good)
+
+
+def _doubtful_checks() -> list[tuple[str, bool]]:
+    """YED-520 exclusion test: the event lens, the company lens (person hop + text pull included) and --ask, end to
+    end over a stubbed network. Every flagged id stays out, every control stays in; then the two ways back in."""
+    def row(i: str, tier: str) -> dict:
+        return {"id": f"{i}0000000-0", "claim_text": f"Acme claim {i}", "claim_type": "fact", "provenance_tier": tier,
+                "confidence": .7, "asserted_at": "2026-11-01T00:00:00Z", "event_id": "e1", "document_id": f"doc-{i}",
+                "status": "approved", "metadata": {}}
+    # a/b arrive by neighbourhood, c/d/1/2 by semantic search, e/f by the person hop, 3/4 only by the text pull
+    rows = {i: row(i, "first_hand" if i in "1234" else "web_verified") for i in "abcdef1234"}
+    verdict = {"b": "abstain", "d": "unsupported", "f": "unsupported", "2": "abstain", "4": "abstain", "a": "supported"}
+    good, bad = {"a", "c", "e", "1", "3"}, {"b", "d", "f", "2", "4"}
+
+    def run(fn, lookup_ok=True, only=None, missed=False):
+        import types
+        have = {i: r for i, r in rows.items() if only is None or i in only}
+
+        def pick(ids: str) -> list[dict]:
+            return [have[i] for i in ids if i in have]
+
+        def flagged(path: str) -> list[dict]:
+            return [{"id": rows[i]["id"], "judge_verdict": v} for i, v in verdict.items()
+                    if v in DOUBTFUL_VERDICTS and rows[i]["id"] in path]
+        routes = [                     # (substring of the path, reply); first match wins
+            ("/rpc/entity_neighborhood", lambda p: {
+                "events": [{"id": "e1", "kind": "attended", "title": "Demo", "event_date": "2026-11-01"}],
+                "edges": [], "documents": [], "claims": pick("ab"), "hiring": []}),
+            ("/rpc/match_claims_hybrid", lambda p: pick("cd12")),
+            ("judge_verdict=in.", flagged),
+            ("/company?name", lambda p: [{"id": "co1", "name": "Acme", "metadata": {}}]),
+            ("/person?company_id", lambda p: [{"id": "p1", "name": "Ana", "title": "CTO"}]),
+            ("entity_type=eq.person&role=in", lambda p: [{"claim_id": r["id"]} for r in pick("ef")]),
+            ("/claim?claim_text=ilike", lambda p: pick("34")),
+            # the empty-pack probes: unfiltered they always find the doubtful claims, filtered only a `missed` one
+            ("/claim?event_id=in", lambda p: [{"id": "z"}] if missed or NOT_DOUBTFUL not in p else []),
+            ("/claim_entity?entity_id=in", lambda p: [{"claim_id": "z"}] if missed or NOT_DOUBTFUL not in p else []),
+            ("select=id,claim_text", lambda p: pick("ef")),
+        ]
+
+        def fake_req(method, path, body=None, **kw):
+            if "judge_verdict=in." in path and not lookup_ok:
+                return 500, None
+            return 200, next((reply(path) for key, reply in routes if key in path), [])
+        g, real_req, real_dc = globals(), req, sys.modules.get("dockb_common")
+        sys.modules["dockb_common"] = types.SimpleNamespace(embed_query=lambda t: [0.0], vec_literal=lambda v: "[0]")
+        g["req"] = fake_req
+        try:
+            return fn()
+        finally:
+            g["req"] = real_req
+            sys.modules.pop("dockb_common", None)
+            if real_dc is not None:
+                sys.modules["dockb_common"] = real_dc
+    seed = {"entities": [{"type": "company", "name": "Acme"}], "text": "acme agents"}
+
+    def shown(text: str) -> set[str]:
+        return {i for i in rows if f"Acme claim {i}" in text}
+
+    def labelled(text: str) -> set[str]:
+        return shown("\n".join(ln for ln in text.splitlines() if "⚠ unverified" in ln))
+
+    def pack(lens: str, **k):
+        return lambda: build_pack(seed, lens, 6000, **k)
+    ev, ev_a, _ = run(pack("event"))
+    co, co_a, _ = run(pack("company"))
+    ak, ak_d = run(lambda: ask("acme agents", None, [], 6000))
+    inc, _, _ = run(pack("company", include_doubtful=True))
+    ak_inc, _ = run(lambda: ask("acme agents", None, [], 6000, include_doubtful=True))
+    down, down_a, _ = run(pack("event"), lookup_ok=False)
+    ak_down, ak_down_d = run(lambda: ask("acme agents", None, [], 6000), lookup_ok=False)
+    only_bad, _, rc_bad = run(pack("event"), only=bad)
+    miss, _, rc_miss = run(pack("event"), only={"d"}, missed=True)
+    return [
+        ("doubtful (YED-520): event lens keeps every control and no flagged claim, ids included",
+         shown(ev) == {"a", "c", "1"} and ev_a["doubtful_held"] == 3 and "doubtful: 3 held" in ev_a["audit_line"]
+         and {k[0] for k in ev_a["kept_claim_ids"]} == {"a", "c", "1"}),
+        ("doubtful: company lens too, person hop and text pull included",
+         shown(co) == good and co_a["doubtful_held"] == 5 and not labelled(co)),
+        ("doubtful: --ask too, held before the relevance cut and counted",
+         shown(ak) == {"c", "1"} and "2 doubtful" in ak_d["audit"]["audit_line"]),
+        ("doubtful: --include-doubtful puts exactly the flagged claims back, each labelled unverified",
+         shown(inc) == good | bad and labelled(inc) == bad and labelled(ak_inc) == {"d", "2"}),
+        ("doubtful: a failed verdict lookup is loud: claims stay, all labelled, partial-pack banner on",
+         shown(down) == {"a", "b", "c", "d", "1", "2"} == labelled(down) and "CHECK FAILED" in down.splitlines()[0]
+         and "CHECK FAILED" in down_a["doubtful"]),
+        ("doubtful: the same failure on --ask reaches the markdown banner and the audit line that --json and stderr carry",
+         "CHECK FAILED (4 claims unchecked" in ak_down.splitlines()[0]
+         and "CHECK FAILED (4 claims unchecked" in ak_down_d["audit"]["audit_line"] and labelled(ak_down) == set("cd12")),
+        ("doubtful: a pack left empty only by this filter says so and is not a retrieval failure",
+         rc_bad == 0 and "are unverified, so none is shown" in only_bad and "RETRIEVAL FAILURE" not in only_bad),
+        ("doubtful: one doubtful hit does not hide a real retrieval failure (a sound claim exists but was not pulled)",
+         rc_miss == 5 and "RETRIEVAL FAILURE" in miss and "so none is shown" not in miss),
+    ]
 
 
 def selftest() -> bool:
@@ -946,12 +1098,13 @@ def selftest() -> bool:
     cut_kept, cut_n = relevance_cut(cut_rows, top=3)
     def fake_search(hits, exclude_docs=frozenset()):
         """ask_search on a fake RPC (same hits at every match_count) and no hydration GETs. -> (kept, srch)."""
-        g, saved = globals(), {k: globals()[k] for k in ("rpc", "chunked_get")}
+        g, saved = globals(), {k: globals()[k] for k in ("rpc", "chunked_get", "doubt_verdicts")}
         import types
         fake_dc = types.SimpleNamespace(embed_query=lambda t: [0.0], vec_literal=lambda v: "[0]")
         real_dc = sys.modules.get("dockb_common")
         sys.modules["dockb_common"] = fake_dc
         g["rpc"], g["chunked_get"] = (lambda name, args: (200, hits)), (lambda *a, **k: [])
+        g["doubt_verdicts"] = lambda ids: ({}, set())
         try:
             kept_, _, srch = ask_search("q", None, set(), exclude_docs)
         finally:
@@ -1124,7 +1277,7 @@ def selftest() -> bool:
          and degraded_banner([semantic_audit(a1, r1), "semantic: ok (rpc kw12→200) n=30"]) is None
          and degraded_banner(["semantic: skipped (no seed text)"]) is None),
     ]
-    checks += [_main_sidecar_check()]
+    checks += [_main_sidecar_check()] + _doubtful_checks()
     for name, good in checks:
         print(f"  {'✓' if good else '✗'} {name}")
     fail = sum(1 for _, g in checks if not g)
@@ -1144,6 +1297,8 @@ def main(argv: list[str]) -> int:
                     help="--ask: drop claims from this documents.uuid (a staged pre-event brief has no event row)")
     ap.add_argument("--before", type=lambda s: dt.date.fromisoformat(s).isoformat(),
                     help="--ask: only claims said before YYYY-MM-DD (asserted_at, else created_at)")
+    ap.add_argument("--include-doubtful", action="store_true",
+                    help="put back claims the page judge marked unsupported or abstain, labelled unverified (YED-520)")
     ap.add_argument("--budget-tokens", type=int)
     ap.add_argument("--out")
     ap.add_argument("--json", action="store_true")
@@ -1159,7 +1314,8 @@ def main(argv: list[str]) -> int:
         if a.seed or a.out:
             ap.error("--ask takes no --seed or --out (prints to stdout)")
         md, data = ask(a.ask, a.before, a.exclude_event, a.budget_tokens or LENSES["event"]["budget"],
-                       a.exclude_document, (a.log_usage, a.usage_document) if a.log_usage else None)
+                       a.exclude_document, (a.log_usage, a.usage_document) if a.log_usage else None,
+                       include_doubtful=a.include_doubtful)
         print(json.dumps(data, indent=1) if a.json else md)
         print(data["audit"]["audit_line"], file=sys.stderr)
         return 0
@@ -1168,7 +1324,8 @@ def main(argv: list[str]) -> int:
     if not a.seed:
         ap.error("--seed is required (or use --ask \"<question>\")")
     seed = json.load(open(a.seed, encoding="utf-8"))
-    pack, audit, rc = build_pack(seed, a.lens, a.budget_tokens or LENSES[a.lens]["budget"])
+    pack, audit, rc = build_pack(seed, a.lens, a.budget_tokens or LENSES[a.lens]["budget"],
+                                 include_doubtful=a.include_doubtful)
     if a.log_usage:
         audit["usage"] = log_usage(audit["kept_claim_ids"], a.usage_document, a.log_usage)
         audit["audit_line"] += f" · usage={audit['usage']}"
