@@ -28,7 +28,7 @@ database gains, renames or drops a property, `notion-fetch` its schema and updat
   when the property is empty (dual-path resolution).
 - **People** (11 props): Name (title), Current Title (text), Email (email), Phone Number (phone),
   LinkedIn URL (url), Known POV / Bio (text), Notes (text), Role Context (multi-select:
-  speaker/host/organizer/attendee/contact), Last Researched (date),
+  speaker/host/organizer/attendee/contact/judge; judge added 2026-12-24, YED-518, for hackathon judges), Last Researched (date),
   relations to Events/Company/Content Drafts
 - **Companies** (9 props): Company Name (title), Description (text — `Value prop: …` once the record has a
   Value Frame; the frame itself is the first `## Value Frame` body section, YED-233; no separate property), Website (url), Industry / Space
