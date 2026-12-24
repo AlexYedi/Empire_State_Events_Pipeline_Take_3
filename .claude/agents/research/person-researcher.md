@@ -63,6 +63,28 @@ For each person that gets research:
 - `tier: email-signal` — from Gmail; a relationship **lead**, never a public-facing fact. Keep private contents out.
 - **Common-knowledge background** needs no row. Reserve rows for the specific/recent/contestable.
 
+## Headshot (added 2026-12-09)
+
+Alex needs to recognise each person in the room, so every researched person gets **one candidate photo** for the
+Event page. Return it in the structured `headshots` field (`person`, `image_url`, `source_page`); in a hand-run
+fallback, add a line `- **Headshot:** <image_url> | page: <source_page>` under the person's heading.
+
+- **Where to look, in order:** the event's own page (Luma, Eventbrite, Partiful, the conference speaker page), since
+  that is the photo the room will match; then the company team / about page, a personal site, a talk or podcast page,
+  a GitHub or X profile.
+- **Ask for the images explicitly.** WebFetch returns a summary, which drops image links unless asked: in the fetch
+  prompt, ask it to list every `<img>` src URL with its alt text and the name printed next to it.
+- **The page must print the person's full name**, not only a handle (a GitHub page showing `swyxio` fails the check
+  for "Shawn Wang"). Speaker and team pages usually do; profile pages often don't.
+- `image_url` is the direct https link to the image file, and it must appear on `source_page`, a page that shows the
+  photo next to the person's name. Code fetches that page and checks both (`.claude/scripts/headshots.py verify`), so
+  a URL taken from a summary rather than the page will be rejected.
+- **Never** a LinkedIn `media.licdn.com` link (signed, expires within weeks), never a photo from an image search
+  alone, a group shot, a logo, or a generated image. With two people of the same name, use only a photo from a page
+  that matches the employer or event.
+- No confirmable photo → leave the person out of `headshots`. A wrong face is worse than none.
+- A photo never tells you pronouns (YED-292).
+
 ## Sources
 
 - **Gmail FIRST (added 2026-06-21):** before web research, search Alex's mailbox for prior correspondence with this person — `mcp__claude_ai_Gmail__search_threads` on the person's name, their email if known, and their company domain. If threads exist, read the most relevant with `mcp__claude_ai_Gmail__get_thread`. This is the highest-signal source Alex has and the web cannot see it: prior intros, past event overlap, warm-intro chains, an existing relationship, or an open thread. Surface it explicitly (see Gmail-context rule below). If nothing is found, say so and proceed to the web.
