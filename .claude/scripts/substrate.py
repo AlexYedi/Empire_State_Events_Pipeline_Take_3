@@ -126,7 +126,7 @@ EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 
 ROLE_MAP = {  # manifest role -> the graph's existing vocabulary
     "person": {"speaker": "speaker", "host": "host", "organizer": "host", "attendee": "attendee",
-               "panelist": "speaker", "moderator": "host"},
+               "panelist": "speaker", "moderator": "host", "judge": "speaker"},
     "topic": {"topic": "tagged_topic", "tagged_topic": "tagged_topic", "subject": "tagged_topic"},
     "company": {"host": "subject", "sponsor": "subject", "subject": "subject", "mentioned": "subject"},
 }
