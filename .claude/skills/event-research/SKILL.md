@@ -196,7 +196,8 @@ URLs here breaks citations three stages downstream.
   Claims, every claim line tagged `c:<8>` for traceability. Unresolved seed names are reported in
   the pack, never guessed; the pack's AUDIT line (stderr, or `--json` for machine reading) is the
   `graph:` entry of the mandatory audit below. The claims layer is live (S1a shipped) — expect real
-  returns. **Best-effort, non-blocking (v1.1, YED-132, now YED-261):** on ANY non-2xx, timeout,
+  returns. Claims the page judge marked unsupported or could not check are held out and counted on the AUDIT line
+  (`doubtful: N held`, YED-520); a `⚠ unverified` claim is never stated as fact in a brief. **Best-effort, non-blocking (v1.1, YED-132, now YED-261):** on ANY non-2xx, timeout,
   script failure, or empty pack, record `graph: no signals (<reason>)` in the audit line and
   **continue immediately** — never retry-loop, never let the graph read gate the run. The graph is
   the lowest-priority source; a from-scratch pass is the correct fallback when it's empty or
