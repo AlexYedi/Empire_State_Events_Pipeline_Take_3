@@ -181,6 +181,7 @@ def fetch_claims(ids: list[str]) -> list[dict]:
 # looks it up for whatever a pack is about to use. The rule is the verdict, not a list of ids, so claims judged later
 # are covered too. Reversible: nothing is written, and --include-doubtful puts them back, labelled.
 DOUBTFUL_VERDICTS = ("abstain", "unsupported")
+NOT_DOUBTFUL = f"(judge_verdict.is.null,judge_verdict.not.in.({','.join(DOUBTFUL_VERDICTS)}))"     # PostgREST or=
 
 
 def doubt_verdicts(ids) -> tuple[dict[str, str], set[str]]:
@@ -537,19 +538,23 @@ def build_pack(seed: dict, lens: str, budget: int, include_doubtful: bool = Fals
 
     # ---- loud failure (review finding 6) --------------------------------------------------------
     rc = 0
-    if live and ids and not kept and held and not ranked:
-        lines += [f"_Every graph claim for these entities ({held}) is unverified, so none is shown (YED-520)._", ""]
-    elif live and ids and not kept:
+    if live and ids and not kept:
         ev_ids = list(nb_ev)
+        # Probe for claims the pack should have kept: with the filter on, a doubtful claim is not one of them (YED-520)
+        ev_f, ent_f = (("", "claim_id") if include_doubtful else
+                       (f"&or={NOT_DOUBTFUL}", f"claim_id,claim!inner(id)&claim.or={NOT_DOUBTFUL}"))
         has = 0
         if ev_ids:
-            has += len(get(f"/claim?event_id=in.({','.join(ev_ids)})&status=neq.rejected&select=id&limit=1") or [])
-        has += len(get(f"/claim_entity?entity_id=in.({','.join(ids)})&select=claim_id&limit=1") or [])
+            has += len(get(f"/claim?event_id=in.({','.join(ev_ids)})&status=neq.rejected{ev_f}&select=id&limit=1") or [])
+        has += len(get(f"/claim_entity?entity_id=in.({','.join(ids)})&select={ent_f}&limit=1") or [])
         if has:
             rc = 5
             lines.insert(2, "> ⚠️ **RETRIEVAL FAILURE** — the graph holds claims for these entities but this pack "
                             "kept none. Do not proceed as if there were no prior knowledge; investigate "
                             "(embedding model mismatch? RPC error? budget too small?).\n")
+        elif held:
+            lines += [f"_All {held} graph claims retrieved for these entities are unverified, so none is shown "
+                      f"(YED-520)._", ""]
     banner = degraded_banner([sem_line, doubt_line])
     if banner:
         lines[:0] = [banner, ""]
@@ -796,7 +801,7 @@ def ask(question: str, before: str | None, exclude_events: list[str], budget: in
     usage_res = log_usage([h["id"] for h in room], usage[1], usage[0]) if usage else None
     audit_line = (f"AUDIT · mode=ask · room hits " + ", ".join(f"{x['room']}@{x['match_count']}" for x in t)
                   + f" (stopped at match_count={t[-1]['match_count']}, {t[-1]['hits']} hits, rpc {t[-1]['rpc_status']})"
-                  + " · " + "; ".join(f"@{x['match_count']} {x['semantic']}" for x in t)
+                  + " · " + "; ".join(f"@{x['match_count']} {x['semantic']}" for x in t) + f" · {t[-1].get('doubtful', 'doubtful: n/a')}"
                   + f" · dropped: {drops['not_before']} not-before, {drops['excluded_event']} excluded-event, "
                   f"{drops['excluded_document']} excluded-document, "
                   f"{drops['job_lens']} job-lens, {drops['rejected']} rejected, {drops.get('doubtful', 0)} doubtful, {drops['cut_room']} room beyond top-{ASK_TOP_ROOM}, {drops['cut_web']} web beyond top-{ASK_TOP_WEB} · kept {len(room)} room/{len(web)} web, "
@@ -909,12 +914,12 @@ def _doubtful_checks() -> list[tuple[str, bool]]:
         return {"id": f"{i}0000000-0", "claim_text": f"Acme claim {i}", "claim_type": "fact", "provenance_tier": tier,
                 "confidence": .7, "asserted_at": "2026-11-01T00:00:00Z", "event_id": "e1", "document_id": f"doc-{i}",
                 "status": "approved", "metadata": {}}
-    # a/b arrive by neighbourhood, c/d by semantic search, e/f by the person hop, 1/2 by the text pull
-    rows = {i: row(i, "first_hand" if i in "12" else "web_verified") for i in "abcdef12"}
-    verdict = {"b": "abstain", "d": "unsupported", "f": "unsupported", "2": "abstain", "a": "supported"}
-    good, bad = {"a", "c", "e", "1"}, {"b", "d", "f", "2"}
+    # a/b arrive by neighbourhood, c/d/1/2 by semantic search, e/f by the person hop, 3/4 only by the text pull
+    rows = {i: row(i, "first_hand" if i in "1234" else "web_verified") for i in "abcdef1234"}
+    verdict = {"b": "abstain", "d": "unsupported", "f": "unsupported", "2": "abstain", "4": "abstain", "a": "supported"}
+    good, bad = {"a", "c", "e", "1", "3"}, {"b", "d", "f", "2", "4"}
 
-    def run(fn, lookup_ok=True, only=None):
+    def run(fn, lookup_ok=True, only=None, missed=False):
         import types
         have = {i: r for i, r in rows.items() if only is None or i in only}
 
@@ -933,7 +938,10 @@ def _doubtful_checks() -> list[tuple[str, bool]]:
             ("/company?name", lambda p: [{"id": "co1", "name": "Acme", "metadata": {}}]),
             ("/person?company_id", lambda p: [{"id": "p1", "name": "Ana", "title": "CTO"}]),
             ("entity_type=eq.person&role=in", lambda p: [{"claim_id": r["id"]} for r in pick("ef")]),
-            ("/claim?claim_text=ilike", lambda p: pick("12")),
+            ("/claim?claim_text=ilike", lambda p: pick("34")),
+            # the empty-pack probes: unfiltered they always find the doubtful claims, filtered only a `missed` one
+            ("/claim?event_id=in", lambda p: [{"id": "z"}] if missed or NOT_DOUBTFUL not in p else []),
+            ("/claim_entity?entity_id=in", lambda p: [{"claim_id": "z"}] if missed or NOT_DOUBTFUL not in p else []),
             ("select=id,claim_text", lambda p: pick("ef")),
         ]
 
@@ -967,13 +975,15 @@ def _doubtful_checks() -> list[tuple[str, bool]]:
     inc, _, _ = run(pack("company", include_doubtful=True))
     ak_inc, _ = run(lambda: ask("acme agents", None, [], 6000, include_doubtful=True))
     down, down_a, _ = run(pack("event"), lookup_ok=False)
+    ak_down, ak_down_d = run(lambda: ask("acme agents", None, [], 6000), lookup_ok=False)
     only_bad, _, rc_bad = run(pack("event"), only=bad)
+    miss, _, rc_miss = run(pack("event"), only={"d"}, missed=True)
     return [
         ("doubtful (YED-520): event lens keeps every control and no flagged claim, ids included",
          shown(ev) == {"a", "c", "1"} and ev_a["doubtful_held"] == 3 and "doubtful: 3 held" in ev_a["audit_line"]
          and {k[0] for k in ev_a["kept_claim_ids"]} == {"a", "c", "1"}),
         ("doubtful: company lens too, person hop and text pull included",
-         shown(co) == good and co_a["doubtful_held"] == 4 and not labelled(co)),
+         shown(co) == good and co_a["doubtful_held"] == 5 and not labelled(co)),
         ("doubtful: --ask too, held before the relevance cut and counted",
          shown(ak) == {"c", "1"} and "2 doubtful" in ak_d["audit"]["audit_line"]),
         ("doubtful: --include-doubtful puts exactly the flagged claims back, each labelled unverified",
@@ -981,8 +991,13 @@ def _doubtful_checks() -> list[tuple[str, bool]]:
         ("doubtful: a failed verdict lookup is loud: claims stay, all labelled, partial-pack banner on",
          shown(down) == {"a", "b", "c", "d", "1", "2"} == labelled(down) and "CHECK FAILED" in down.splitlines()[0]
          and "CHECK FAILED" in down_a["doubtful"]),
+        ("doubtful: the same failure on --ask reaches the markdown banner and the audit line that --json and stderr carry",
+         "CHECK FAILED (4 claims unchecked" in ak_down.splitlines()[0]
+         and "CHECK FAILED (4 claims unchecked" in ak_down_d["audit"]["audit_line"] and labelled(ak_down) == set("cd12")),
         ("doubtful: a pack left empty only by this filter says so and is not a retrieval failure",
-         rc_bad == 0 and "is unverified, so none is shown" in only_bad and "RETRIEVAL FAILURE" not in only_bad),
+         rc_bad == 0 and "are unverified, so none is shown" in only_bad and "RETRIEVAL FAILURE" not in only_bad),
+        ("doubtful: one doubtful hit does not hide a real retrieval failure (a sound claim exists but was not pulled)",
+         rc_miss == 5 and "RETRIEVAL FAILURE" in miss and "so none is shown" not in miss),
     ]
 
 
