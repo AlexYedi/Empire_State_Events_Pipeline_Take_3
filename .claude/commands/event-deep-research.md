@@ -53,7 +53,7 @@ Run **Steps 1, 1.5 of `.claude/skills/event-research/SKILL.md`** in this convers
 
 1. Parse the invite into entities (Event, People, Companies, Topics)
 2. Confirm entities with Alex
-3. Run dedup search against Notion (5 DBs) per the canonicalization rules
+3. Run dedup search against Notion (5 DBs) per the canonicalization rules. For each People hit, note its page `icon` if it is an image URL (Step 2.6 reuses it as that person's headshot)
 4. Classify each entity: NEW / REFRESH-light / REFRESH-full / SKIP / APPEND-CURRENT-EVENTS-ONLY
 5. Present triage plan to Alex for approval. **At the same moment, start the three-model review of
    the plan in the background** (seat copy via `seat_prep.py`, `--prelim` first) (`research-triage`, both seats, see `three-model-review.md` § In the pipeline). It runs while Alex
@@ -126,6 +126,26 @@ The synthesizer:
 
 The synthesizer returns **two blocks** (Scan head + Evidence Set) as text. **No Notion / HubSpot writes happen yet.** Hold the Evidence Set for Step 4.5 — preserve its URLs.
 
+## Step 2.6 — Verify speaker headshots (this conversation, code)
+
+Alex wants a face beside every name on the Event page so he can spot people in the room (2026-12-09). The workflow
+returns `headshots`, person-researcher's candidate photos (hand-run fallback: the `- **Headshot:**` lines in its
+return). Build `<scratch>/<event-slug>.headshots.json` with **record icons first**: for every person whose People page
+already has an image icon (captured in Step 1.5b), `{"person", "image_url": <icon URL>, "source_page": <page URL>,
+"from_record": true}`; then the workflow's candidates. First pass wins per person, so the Event page and the People
+page show the same face; a later candidate for that person lands in `superseded`, not `rejected`. Then:
+
+`python3 .claude/scripts/headshots.py verify <scratch>/<event-slug>.headshots.json --out <scratch>/<event-slug>.headshots.verified.json`
+
+It keeps a photo only if the image is https, not a signed or expiring link (LinkedIn), loads as a photo (not SVG or
+icon), is not shared with another person, and sits on a page that prints the person's full name **in the image's
+alt text or right beside it** (code fetches the page; a record icon skips this test but must still load). SKIP people
+without an icon are not researched, so they have no candidate; they are listed as `no photo` like any rejection.
+
+**At Step 3, show both lists with the Scan head:** `photo: <name> — <source page>` (`(from record)` when reused) and
+`no photo: <name> — <why>`. Alex can veto any photo there ("drop X's photo"): remove it from the verified file before
+Step 4. A vetoed or dead record icon is the one case a refresh replaces the People page icon (wave 2).
+
 ## Step 3 — Present brief for Alex review
 
 **Three-model review of the Scan head (YED-517).** As soon as the synthesizer returns, write Claude's own read of
@@ -181,9 +201,9 @@ Inputs: approved brief + triage plan + raw invite text + today's date + Google C
 |---|---|---|
 | 1 | Companies (4b) + Topics (4c): NEW → `create`; REFRESH / FRAME-ONLY / APPEND-CURRENT-EVENTS-ONLY → `update` (+ `content_updates` before `⟦/research-log⟧` for the dated body section); SKIP → no operation | none |
 | — | **Before wave 2, seed every SKIP entity** (all types) into the manifest as `"<type>:<slug>": {"page_id", "url", "op": "skip", "at"}` from the Step 1.5b hits (a local file write by the parent; no Notion call) | |
-| 2 | People (4d), same mapping | `Company` ← wave 1 + seeded SKIP URLs |
-| 3 | Event (4e): `create` with the markers above, body = Scan head + `## Deep Read` (pending) + `## Prior Snapshots` (the 4b audit-trail blocks) + `## Prior-Context Pack` mirror. Re-run of an existing Event → `update` with `content_updates` on the `research_brief` markers (4f re-run path) | `People` / `Companies` / `Topics` ← every created, refreshed **and** SKIP URL |
-| 4 | `research_brief` Content Draft (4f) `create` (re-run → `update` with `content_updates`) + the Step 1.7c `prior_context_pack` relink (`update`, properties only) | `Event` ← wave 3 |
+| 2 | People (4d), same mapping. Set `icon` to the person's verified headshot URL (Step 2.6): always on a create; on a refresh only when the page has no image icon yet (fill-if-empty, like `LinkedIn URL`), or when Alex vetoed the record icon at Step 3 or it failed to load | `Company` ← wave 1 + seeded SKIP URLs |
+| 3 | Event (4e): `create` with the markers above, body = Scan head **with headshots** (run `headshots.py insert <approved scan head> <verified.json> --out …` on the head Alex approved; it puts `![Name](url)` under each person's line in People at-a-glance and lists any name it could not place) + `## Deep Read` (pending) + `## Prior Snapshots` (the 4b audit-trail blocks) + `## Prior-Context Pack` mirror. Re-run of an existing Event → `update` with `content_updates` on the `research_brief` markers (4f re-run path) | `People` / `Companies` / `Topics` ← every created, refreshed **and** SKIP URL |
+| 4 | `research_brief` Content Draft (4f) `create` (same headshot-bearing Scan head as wave 3) (re-run → `update` with `content_updates`) + the Step 1.7c `prior_context_pack` relink (`update`, properties only) | `Event` ← wave 3 |
 
 1. **Build the payload** at `<scratchpad>/notion-payload-<event-slug>-w<N>.json` (shape in `.claude/scripts/notion_payload.py`):
    - `run`: the event name · `manifest`: `.claude/.state/notion-manifests/<event-slug>.json` (gitignored; one per event, shared by Step 1.7c, all four waves and Step 4.5, so a rerun of any of them is safe)
@@ -279,6 +299,8 @@ Present the Step 6 summary block from event-research SKILL.md (Notion + HubSpot 
   is itself a defect to report.
 - `rooms:` the Step 1.7a rooms audit entry (questions, room claims, identity holds, `ok` / `graph pull degraded` /
   `skipped (--no-graph)`) and the `rooms usage:` line from Step 4.2.
+- `Headshots:` `<n> of <people> on the Event page`, then each person without one and why (Step 2.6 rejection, or
+  not placed by `insert`), so Alex knows whose face to look up himself.
 
 ## Step 6.1 — Watch card for the event-day inbox refresh (YED-530, ADR-17)
 
