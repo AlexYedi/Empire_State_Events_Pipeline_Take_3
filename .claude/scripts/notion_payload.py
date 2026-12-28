@@ -18,7 +18,7 @@ Payload shape (JSON):
       "parent": {"data_source_id": "<one of the 8 DBs>"} | {"page_id": "<known uuid>"} | null,  # create only; null = private page
       "page_id": "<bare uuid>",                # update only; must be in the manifest or allowed_page_ids
       "dedup": {"query": "<search text>", "match_title": "<exact title>"},  # create into a data source: required
-                # a Roles create also needs "match_property": {"name": "Content Hash", "value": "<vendor:job_id>"}:
+                # a Roles create also needs "match_property": {"name": "Content Hash", "value": "<its Content Hash>"}:
                 # role titles repeat across companies, so there a title match alone is not a duplicate (YED-650)
       "properties": { ... },                   # Notion MCP property format (see notion-write-gotchas.md)
       "content": "<markdown body>",            # optional; create only, or update with "replace_content": true
@@ -116,7 +116,8 @@ def text_property_values(props):
             if not isinstance(arr, list):
                 continue
             for item in arr:
-                content = item.get("text", {}).get("content") if isinstance(item, dict) else None
+                text = item.get("text") if isinstance(item, dict) else None
+                content = text.get("content") if isinstance(text, dict) else None
                 if isinstance(content, str) and content.strip():
                     yield name, content
 
@@ -244,7 +245,9 @@ def property_name_problems(tag, o, ds, schema):
 def plain_value(v):
     """A text property's plain string, from either the bare-string or the rich_text form."""
     if isinstance(v, dict):
-        v = "".join((t.get("text") or {}).get("content", "") for t in v.get("rich_text") or [] if isinstance(t, dict))
+        items = v.get("rich_text") if isinstance(v.get("rich_text"), list) else []
+        texts = [t["text"] for t in items if isinstance(t, dict) and isinstance(t.get("text"), dict)]
+        v = "".join(t["content"] for t in texts if isinstance(t.get("content"), str))
     return v if isinstance(v, str) else ""
 
 
@@ -452,6 +455,15 @@ def match_property_checks(ck, hits, pay, create_op):
     good = {"name": "Content Hash", "value": key}
     ck("roles: Content Hash dedup accepted", problems(role(good)) == [])
     ck("roles: rich_text form accepted", problems(role(good, {"rich_text": [{"text": {"content": key}}]})) == [])
+    ck("roles: malformed rich_text is a mismatch, not a crash",
+       hits(role(good, {"rich_text": [{"text": "x"}, {"text": {"content": None}}, "y"]}), "differs from"))
+    fallback = f"{title}|Selftest Co"
+    ck("roles: non-ATS title|company fallback key accepted",
+       problems(role({"name": "Content Hash", "value": fallback}, fallback)) == [])
+    both = role(good)
+    other = role({"name": "Content Hash", "value": "ashby:selftest-2"}, "ashby:selftest-2")["operations"][0]
+    both["operations"].append(dict(other, key="role:selftest-2"))
+    ck("roles: two roles sharing a title are both valid creates", problems(both) == [])
     ck("roles: title-only dedup rejected", hits(role(None), "titles repeat in this database"))
     ck("roles: dedup on another property rejected",
        hits(role({"name": "Company", "value": "Selftest Co"}), "must be on 'Content Hash'"))
