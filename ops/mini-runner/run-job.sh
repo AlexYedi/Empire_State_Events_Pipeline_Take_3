@@ -220,6 +220,20 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     "$PY" ops/mini-runner/gate_watch.py check --state "$HOME/Library/Logs/esep-runner/.gate-watch.json"
     RC=$?
     ;;
+  factory-digest)
+    # YED-564: the factory's 05:30 Slack DM (alex-factory factory_report.py digest): the session status block's
+    # report plus the last 24 h from runs.sqlite. No model, no repo writes; SLACK_WEBHOOK_URL and LINEAR_API_KEY are
+    # read by the script itself. Uses the alex-factory clone the build-dispatch job keeps fresh.
+    AF="$HOME/Developer/alex-factory"
+    if [[ ! -f "$AF/factory/factory_report.py" ]]; then
+      echo "FAIL: no $AF/factory/factory_report.py (build-dispatch clones it on its first run)"; RC=13
+    else
+      git -C "$AF" pull --ff-only -q origin core-v0 || echo "WARN: alex-factory pull failed"
+      ESEP_PRIVATE="$PRIVATE" /usr/bin/python3 "$AF/factory/factory_report.py" digest \
+        --out "$REAL/.claude/.state/sweeps/factory-$(date +%F).json"
+      RC=$?
+    fi
+    ;;
   export)
     # YED-384 plan B3: incremental Notion export of brief bodies from the last run's cursor. Read-only against Notion
     # (notion_export.py only GETs); writes only the gitignored OUT folder and notion-export.watermark.json.
@@ -323,7 +337,7 @@ PYEOF
     fi
     ;;
   *)
-    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, build-dispatch, export, brief, parity)"; RC=64 ;;
+    echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, build-dispatch, factory-digest, export, brief, parity)"; RC=64 ;;
 esac
 echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
 # Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus a notification and ALERTS.txt; once per job per day),
