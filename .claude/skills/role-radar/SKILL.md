@@ -351,6 +351,7 @@ End with: **"Add which roles to the Roles DB? (A-tier / all / numbers / none)"**
 
 ## Step 5 — Write approved roles to Notion
 - For each approved role: dedupe-confirm (Step 2), then `notion-create-pages` into the Roles DB with `Status = new`, the computed `ICP Score`/`Tier`, `Content Hash`, `Date Found = today`, both URLs.
+- **Through `notion-writer`, dedup on the natural key, not the title (YED-650).** Set `dedup.query` to `<title> <company>`, `dedup.match_title` to the title, and `dedup.match_property` to `{"name": "Content Hash", "value": "<vendor:job_id>"}`. Titles repeat across companies, so `notion_payload.py` refuses a Roles create without it.
 - **`Source`: write the ATS vendor that produced the row** — the same token used in the `Content Hash` natural key (`{ats_vendor}:{id}`), so the two can never disagree. One of the eight select options above.
 - **`Posted Date`: write it for Ashby, Lever and Workable rows. Leave it EMPTY for every Greenhouse row** — `updated_at` is last-modified, and writing it here launders a wrong date into the DB (Step 1 caveat, restated here because this is the line that actually performs the write).
 - **A HELD role (Step 4's Held bucket) is written with `ICP Tier` left BLANK** — the `A / B / C / drop` select intentionally gets no value — plus an `ICP Score` if mechanism alone yields one, and a `Notes` line naming the undefined case and the Linear issue that owes the ruling. Blank tier is the durable signal that the row is unresolved; never coerce it into `drop` or into a tier.

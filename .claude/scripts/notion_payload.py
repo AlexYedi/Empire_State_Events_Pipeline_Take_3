@@ -18,6 +18,8 @@ Payload shape (JSON):
       "parent": {"data_source_id": "<one of the 8 DBs>"} | {"page_id": "<known uuid>"} | null,  # create only; null = private page
       "page_id": "<bare uuid>",                # update only; must be in the manifest or allowed_page_ids
       "dedup": {"query": "<search text>", "match_title": "<exact title>"},  # create into a data source: required
+                # a Roles create also needs "match_property": {"name": "Content Hash", "value": "<vendor:job_id>"}:
+                # role titles repeat across companies, so there a title match alone is not a duplicate (YED-650)
       "properties": { ... },                   # Notion MCP property format (see notion-write-gotchas.md)
       "content": "<markdown body>",            # optional; create only, or update with "replace_content": true
       "content_updates": [{"old_str": "<exact stored text>", "new_str": "<replacement>"}],
@@ -72,6 +74,8 @@ DATA_SOURCES = {  # CLAUDE.md §3
     "1cd6d576-8a9e-4332-bb81-13a28b55f151": "To-dos",
 }
 PEOPLE_DS = "4a1af67f-9141-4ba5-aa9d-88b07dcd5f86"
+ROLES_DS = "3a174257-e90b-48be-b4bb-097ba5dc4231"
+NATURAL_KEYS = {ROLES_DS: "Content Hash"}  # databases where a title match alone is not a duplicate (YED-650)
 DRAFTS_DS = "6c24c9f5-66c9-4eed-a61d-3f9b87c3f775"
 PII_PROPS = {"Email", "Phone", "Phone Number"}
 COPY_TYPE_PREFIX = "linkedin_"   # Content Drafts copy Alex reviews by inline comment (gotcha p)
@@ -237,6 +241,31 @@ def property_name_problems(tag, o, ds, schema):
     return out
 
 
+def plain_value(v):
+    """A text property's plain string, from either the bare-string or the rich_text form."""
+    if isinstance(v, dict):
+        v = "".join((t.get("text") or {}).get("content", "") for t in v.get("rich_text") or [] if isinstance(t, dict))
+    return v if isinstance(v, str) else ""
+
+
+def match_property_problems(tag, o, ds):
+    """dedup.match_property (YED-650): the natural key for databases whose titles repeat. It must be the
+    value the create itself writes, or the writer would compare against a key the new page never carries."""
+    d = o.get("dedup") if isinstance(o.get("dedup"), dict) else {}
+    m = d.get("match_property")
+    need = NATURAL_KEYS.get(ds)
+    if m is None:
+        return [f"{tag} create needs dedup.match_property on '{need}': titles repeat in this database"] if need else []
+    if not isinstance(m, dict) or not all(isinstance(m.get(k), str) and m[k].strip() for k in ("name", "value")):
+        return [f"{tag} dedup.match_property needs a non-empty 'name' and 'value'"]
+    if need and m["name"] != need:
+        return [f"{tag} dedup.match_property must be on '{need}' in this database"]
+    props = o.get("properties") if isinstance(o.get("properties"), dict) else {}
+    if plain_value(props.get(m["name"])) != m["value"]:
+        return [f"{tag} dedup.match_property value differs from the '{m['name']}' this create writes"]
+    return []
+
+
 def last_heading(s):
     lines = [ln for ln in s.rstrip().splitlines() if ln.strip()]
     return lines[-1] if lines and lines[-1].startswith("## ") else None
@@ -372,6 +401,7 @@ def problems(p):
                 d = o.get("dedup") or {}
                 if not d.get("query") or not d.get("match_title"):
                     out.append(f"{tag} create into a data source needs dedup.query and dedup.match_title (invariant 8)")
+                out += match_property_problems(tag, o, ds)
             elif isinstance(parent, dict) and "page_id" in parent:
                 if norm(parent["page_id"]) not in known_ids:
                     out.append(f"{tag} parent page_id is not in the manifest or allowed_page_ids")
@@ -408,6 +438,29 @@ def problems(p):
 # ---------------------------------------------------------------------------
 # selftest — pin every rejection branch + one valid payload (E-07)
 # ---------------------------------------------------------------------------
+def match_property_checks(ck, hits, pay, create_op):
+    """YED-650: a role is the same role only when its Content Hash matches, never on title alone."""
+    title, key = "Enterprise Account Executive (NYC)", "ashby:selftest-1"
+
+    def role(match, stored=key):
+        dedup = {"query": f"{title} Selftest Co", "match_title": title}
+        if match is not None:
+            dedup["match_property"] = match
+        return pay([create_op(key="role:selftest", parent={"data_source_id": ROLES_DS}, dedup=dedup,
+                              properties={"Role Title": title, "Content Hash": stored})])
+
+    good = {"name": "Content Hash", "value": key}
+    ck("roles: Content Hash dedup accepted", problems(role(good)) == [])
+    ck("roles: rich_text form accepted", problems(role(good, {"rich_text": [{"text": {"content": key}}]})) == [])
+    ck("roles: title-only dedup rejected", hits(role(None), "titles repeat in this database"))
+    ck("roles: dedup on another property rejected",
+       hits(role({"name": "Company", "value": "Selftest Co"}), "must be on 'Content Hash'"))
+    ck("roles: key differing from the written value rejected",
+       hits(role({"name": "Content Hash", "value": "ashby:other"}), "differs from the 'Content Hash'"))
+    ck("roles: blank or malformed match_property rejected",
+       hits(role({"name": "Content Hash", "value": " "}), "non-empty") and hits(role("x"), "non-empty"))
+
+
 def selftest():
     """--selftest: at least one case per rejection branch of problems()/body_problems()/
     anchor_problems(), plus one valid payload end-to-end through main(). Fixtures are
@@ -482,6 +535,7 @@ def selftest():
     del p["operations"][0]["dedup"]
     ck("create: missing dedup rejected",
        bool(hits(p, "needs dedup.query and dedup.match_title")))
+    match_property_checks(ck, hits, pay, create_op)
     ck("create: parent page_id outside the manifest/allowlist rejected",
        bool(hits(pay([create_op(parent={"page_id": good_uuid})]),
                  "parent page_id is not in the manifest or allowed_page_ids")))
