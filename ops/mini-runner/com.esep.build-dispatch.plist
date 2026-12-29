@@ -4,7 +4,7 @@
      builds them with the read-only builder (user claugemdex) and opens a PR for Alex. launchd never starts a second copy
      while one is running, and the dispatcher holds its own lock. Stop: touch ~/Developer/esep-private/factory/STOP.
      Calendar minutes, not StartInterval (YED-661): on 21 Dec 2026 launchd silently stopped starting the interval jobs
-     for days ("pended nondemand spawn = interval") while every calendar job kept running. -->
+     for days ("pended nondemand spawn = interval") while every calendar job kept running. Minutes end in 7 so no other job pulls the same checkouts at the same second. -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.esep.build-dispatch</string>
@@ -16,12 +16,12 @@
   </array>
   <key>StartCalendarInterval</key>
   <array>
-    <dict><key>Minute</key><integer>0</integer></dict>
-    <dict><key>Minute</key><integer>10</integer></dict>
-    <dict><key>Minute</key><integer>20</integer></dict>
-    <dict><key>Minute</key><integer>30</integer></dict>
-    <dict><key>Minute</key><integer>40</integer></dict>
-    <dict><key>Minute</key><integer>50</integer></dict>
+    <dict><key>Minute</key><integer>7</integer></dict>
+    <dict><key>Minute</key><integer>17</integer></dict>
+    <dict><key>Minute</key><integer>27</integer></dict>
+    <dict><key>Minute</key><integer>37</integer></dict>
+    <dict><key>Minute</key><integer>47</integer></dict>
+    <dict><key>Minute</key><integer>57</integer></dict>
   </array>
   <key>RunAtLoad</key><false/>
   <key>StandardOutPath</key><string>/Users/sameoldexpressions/Library/Logs/esep-runner/launchd-build-dispatch.log</string>
