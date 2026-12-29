@@ -51,7 +51,10 @@ def quiet(fn, *args):
 
 # --- 1. The corpus passes, run the way a person runs it ---------------------------------
 run = subprocess.run([sys.executable, CHECK], capture_output=True, text=True)
-ck("the corpus check exits 0", run.returncode == 0, run.stdout[-600:] + run.stderr[-300:])
+# On failure, report numbers only: the checker's own output names rows, and CI publishes this log.
+ck("the corpus check exits 0", run.returncode == 0,
+   f"exit {run.returncode}, {run.stdout.count('MISMATCH')} mismatch line(s), {len(run.stderr.splitlines())} stderr line(s); "
+   "run check_pii_corpus.py locally to see them")
 ratios = [(int(a), int(b)) for a, b in re.findall(r"(\d+)/(\d+) match", run.stdout)]
 ck("it reports both layers (guard and backstop model), every row matching",
    len(ratios) == 2 and all(a == b and b > 0 for a, b in ratios), str(ratios))
@@ -72,11 +75,21 @@ ck(f"hand-written rows the guard must allow: {allow} (floor {MIN_HAND_ALLOW})", 
 ck(f"generated rows: {len(gen)} (floor {MIN_GENERATED})", len(gen) >= MIN_GENERATED)
 ck(f"generated rows skipped on this Python (Unicode {__import__('unicodedata').unidata_version}): "
    f"{len(skipped)}, under 1 in 10", len(skipped) * 10 < max(len(gen), 1))
+live = [r for r in rows if r not in skipped] if skipped else rows
+in_contract = sum(r["expect_db"] != "out_of_contract" for r in live)
 ck("the guard layer checked every row that was not skipped",
-   bool(ratios) and ratios[0][1] == len(rows) - len(skipped), f"{ratios[:1]} vs {len(rows) - len(skipped)}")
+   len(ratios) == 2 and ratios[0][1] == len(live), f"{ratios[:1]} vs {len(live)}")
+ck(f"the backstop model checked every in-contract row that was not skipped ({in_contract})",
+   len(ratios) == 2 and ratios[1][1] == in_contract, f"{ratios[1:]} vs {in_contract}")
+ck("every generated row is labelled refuse for both layers",
+   all(r["expect_py"] == "refuse" and r["expect_db"] == "refuse" for r in gen))
 
 # --- 3. The check can fail ---------------------------------------------------------------
 ck("unchanged rows pass when checked in process", quiet(cpc.check, rows) == 0)
+real_model = cpc.l3_model
+cpc.l3_model = lambda text: "allow"                  # a backstop model that refuses nothing
+ck("a backstop model that refuses nothing is reported", quiet(cpc.check, rows) == 1)
+cpc.l3_model = real_model
 for want in ("refuse", "allow"):
     i = next(i for i, r in enumerate(rows) if r["expect_py"] == want and r["expect_db"] == want)
     flipped = [dict(r) for r in rows]
