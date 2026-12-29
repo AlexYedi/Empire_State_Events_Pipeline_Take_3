@@ -2338,8 +2338,10 @@ def no_fetch_selftest(check) -> None:
     still does. Git and the seats are faked: no network."""
     global call_seat, LOG
     tmp = tempfile.mkdtemp(prefix="nofetch-selftest-")
-    art = os.path.join(tmp, "a.md"); open(art, "w").write("visibility: public\n# A plan\nShip it.\n")
-    pre = os.path.join(tmp, "p.md"); open(pre, "w").write("Stub prelim.")
+    art = os.path.join(tmp, "a.md")
+    open(art, "w").write("visibility: public\n# A plan\nShip it.\n")
+    pre = os.path.join(tmp, "p.md")
+    open(pre, "w").write("Stub prelim.")
     fake_pin, calls, have_main = "a" * 40, [], True
 
     def fake_git(repo, *args, text=False):
@@ -2376,7 +2378,8 @@ def no_fetch_selftest(check) -> None:
               "fetch" not in calls and r["pin"] is None and "no pin" in r["pin_note"]
               and [q["status"] for q in recs] == ["denied"] and "no pin" in recs[0]["reason"] and verify(rd, quiet=True))
         try:
-            go(repo_context=False, attach=[art]); refused = False
+            go(repo_context=False, attach=[art])
+            refused = False
         except so.Refused:
             refused = True
         check("no local origin/main: --attach is refused", refused)
