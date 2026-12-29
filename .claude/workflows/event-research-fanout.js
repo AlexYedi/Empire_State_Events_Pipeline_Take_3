@@ -207,13 +207,17 @@ if (!synth) throw new Error('event-research-fanout: the synthesizer returned not
 
 const dropped = done.flatMap(x => x.dropped.map(d => `${x.s.label} · ${d.row.entity} · ${d.why}: ${d.row.claim}`))
 
-// YED-480: a deterministic net under the pronoun rule. Lists every gendered pronoun in the Scan head and specialist
-// prose with context, so the parent checks each against a pronoun ledger row instead of finding them at review time.
-// It flags, it does not rewrite (a quote or a reference to Alex is legitimate).
-const pronounFlags = [['scan_head', synth.scan_head], ...done.map(x => [x.s.label, x.report])].flatMap(([where, t]) =>
-  [...String(t || '').matchAll(/\b(he|his|him|himself|she|her|hers|herself)\b/gi)].map(m =>
-    `${where} · …${String(t).slice(Math.max(0, m.index - 70), m.index + 30).replace(/\s+/g, ' ')}…`)).slice(0, 60)
-if (pronounFlags.length) log(`${pronounFlags.length} gendered pronouns to check against pronoun ledger rows (audit.pronoun_flags)`)
+// YED-480, YED-679: a deterministic net under the pronoun rule (names and they/them in all brief prose). Lists every
+// gendered pronoun in the Scan head and specialist prose with context, so the parent rewrites each to the name or
+// they/them now, not at review time. `Pronouns:` lines and pronoun ledger rows are skipped: those are where a
+// sourced pronoun belongs. It flags, it does not rewrite (a quote or a reference to Alex is legitimate).
+const pronounHome = /^\s*(?:[-*]\s*)?\**Pronouns:|^\s*-\s*claim:.*\bpronouns\b/i
+const pronounFlags = [['scan_head', synth.scan_head], ...done.map(x => [x.s.label, x.report])].flatMap(([where, t]) => {
+  const prose = String(t || '').split('\n').map(l => pronounHome.test(l) ? '' : l).join('\n')
+  return [...prose.matchAll(/\b(he|his|him|himself|she|her|hers|herself)\b/gi)].map(m =>
+    `${where} · …${prose.slice(Math.max(0, m.index - 70), m.index + 30).replace(/\s+/g, ' ')}…`)
+}).slice(0, 60)
+if (pronounFlags.length) log(`${pronounFlags.length} gendered pronouns in brief prose to rewrite as the name or they/them, unless quoted (audit.pronoun_flags)`)
 if (dropped.length) log(`${dropped.length} ledger rows dropped as inadmissible (listed in audit.dropped)`)
 
 return {

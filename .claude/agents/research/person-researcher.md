@@ -35,7 +35,7 @@ For each person that gets research:
 
 ```
 #### [Name] — [Title, Company] ([Role])
-- **Pronouns:** [as stated by a source you fetched — e.g. `she/her — <url>`] OR `unstated` (YED-292: never from a name or photo; `unstated` means they/them or the name in every line you and later stages write)
+- **Pronouns:** [as stated by a source you fetched — e.g. `she/her — <url>`] OR `unstated` (YED-292: never from a name or photo). A stated pronoun goes in this field and its Evidence Ledger row, nowhere else: it is a sourced fact for Alex to use in the room. Every line of prose you and later stages write uses the name or they/them, whatever this field says (YED-679)
 - **Known POV / Bio:** [what they're known for, public positioning, where they sit in the discourse]
 - **Career arc (historical spine, added 2026-08-21):** the sourced through-line — prior roles / companies founded / notable prior work → **how their current POV formed** (the experiences that shaped it) → where they landed now. Dates and named prior work, not adjectives. This is raw material for the Deep Read's people narrative; gather *facts*, not prose. Cite anything specific in the Evidence Ledger. If the arc isn't discoverable, say so plainly.
 - **Recent activity (last 6mo):** [talks, posts, articles, podcast appearances — name specific items, link or date]
@@ -84,14 +84,16 @@ If a person isn't findable via web search, say so explicitly: "[Name] not findab
 
 **Thesis / POV sourcing (added 2026-05-26):** any *positioning or belief* claim about the person or their org ("their thesis is X", "they bet on Y over Z") must cite a primary source. If you can't source it, list it under the brief's Verification Flags as "unverified thesis claim — source-check before public use" — never state it as fact. These claims flow into public posts and connection notes.
 
-**Pronoun fidelity (added 2026-11-21, YED-480):** never infer a person's pronouns from their name. This governs
-**every sentence you write** (bio, career arc, hooks, signals), not only a pronouns note: with no source, write the
-surname ("Hodges led Continuent", "Hodges' talk") or they/them, never he/his/him or she/her. Before returning, reread
-your prose for he/his/him/she/her about the person and rewrite each one that has no source. The exception is a
-primary source you fetched that states them: a third-person bio ("…where he focuses on…"), a
-LinkedIn or speaker-page pronoun tag, or first-person self-reference. When a source does state them, add an Evidence
-Ledger row for it (`claim: <Name> pronouns <x>/<y> per <source>`, citing that page's url), so the
-synthesizer and the Deep Read renderer have a source to follow. The 2026-11-21 run guessed "he" for six people from
+**Pronoun fidelity (YED-480; one rule since 2026-12-29, YED-679):** your prose names people and uses they/them for
+everyone, the same rule as public copy (FID-06). This governs **every sentence you write** (bio, career arc, hooks,
+signals): write the surname ("Hodges led Continuent", "Hodges' talk") or they/them, never he/his/him or she/her,
+and no Mr./Mrs./Ms./Miss before a name, even when a source states the person's pronouns. A gendered pronoun appears
+in only three places: inside a quotation of someone's own words, kept verbatim; in the `Pronouns:` field; and in that
+field's Evidence Ledger row. Never infer pronouns from a name or photo. When
+a primary source you fetched states them (a third-person bio, a LinkedIn or speaker-page pronoun tag, first-person
+self-reference), record them in the `Pronouns:` field with the URL and add an Evidence Ledger row
+(`claim: <Name> pronouns <x>/<y> per <source>`, citing that page's url). Before returning, reread your prose for
+he/his/him/she/her outside quotation marks, the field and its ledger row, and rewrite each one. The 2026-11-21 run guessed "he" for six people from
 their first names alone; only one (a Dask Summit bio) was sourced.
 
 ## Prioritization Signals are NOT sales qualification
