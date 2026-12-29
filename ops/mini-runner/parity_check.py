@@ -6,6 +6,7 @@ hits them. Runs under launchd, which cannot read ~/Documents (TCC), so the hard 
 from this side: each private file in the landing folder must have link count >= 2 (1 = the ~/Documents link broke).
 
 Checks (each PASS / FAIL / SKIP with evidence):
+  sync-job     the hourly sync job started in the last 2 h (YED-661: launchd can stop starting it; not a laptop problem)
   sync-age     last good private sync (.synced-at) < 2 h when the laptop is reachable, < 36 h otherwise
   hard-links   every private file in the landing folder has >= 2 links
   private      laptop vs mini content (rsync --dry-run --checksum, read-only keys) for the 4 files + reviews/
@@ -25,6 +26,8 @@ FILES = [".claude/references/me-model.md", ".claude/references/target-companies.
          ".claude/references/inbox-denylist.md", ".claude/references/inbox-allowlist.md"]
 MEMSLUG = "-Users-sameoldexpressions-Documents-GitHub-Empire-State-Events-Pipeline-Take-3"
 MINI_MEM = Path(os.environ.get("ESEP_MINI_MEM", HOME / f".claude/projects/{MEMSLUG}/memory"))
+LOGS = Path(os.environ.get("ESEP_RUNNER_LOGS", HOME / "Library/Logs/esep-runner"))
+SYNC_START_LIMIT_H = 2
 results = []
 
 
@@ -47,9 +50,47 @@ def dry(key, srcs, dest, extra=()):
     return [l.split(" ", 1)[1] for l in p.stdout.splitlines() if l[:2] in (">f", "<f", "cf") or l.startswith(">f")]
 
 
+def sync_job_status(names, now):
+    """(status, evidence) from the sync-<UTC>.log file names: run-job.sh creates one the moment the job starts, whether
+    or not the laptop answers. So an old newest log means the job was never started, not that the laptop was away."""
+    starts = []
+    for n in names:
+        try:
+            starts.append(datetime.strptime(n, "sync-%Y%m%dT%H%M%SZ.log").replace(tzinfo=timezone.utc))
+        except ValueError:
+            continue
+    fix = "launchd is not starting com.esep.sync-inputs; this is not a laptop problem (YED-661)"
+    if not starts:
+        return "FAIL", f"no sync run on record: {fix}"
+    last = max(starts)
+    age_h = (now - last).total_seconds() / 3600
+    if age_h < SYNC_START_LIMIT_H:
+        return "PASS", f"last started {last:%Y-%m-%d %H:%MZ} ({age_h:.1f} h ago)"
+    return "FAIL", f"has not started since {last:%Y-%m-%d %H:%MZ} ({age_h:.1f} h ago; limit {SYNC_START_LIMIT_H} h): {fix}"
+
+
+def selftest():
+    now = datetime(2026, 12, 23, 11, 15, tzinfo=timezone.utc)
+    cases = [
+        ("started within the hour", ["sync-20261223T100200Z.log", "sync-20261221T055100Z.log"], "PASS"),
+        ("21 Dec stall", ["sync-20261221T055100Z.log", "sync-20261221T045100Z.log"], "FAIL"),
+        ("exactly at the limit", ["sync-20261223T091500Z.log"], "FAIL"),
+        ("no logs", [], "FAIL"),
+        ("other files ignored", ["sweep-20261223T100200Z.log", "sync-junk.log"], "FAIL"),
+    ]
+    bad = [c[0] for c in cases if sync_job_status(c[1], now)[0] != c[2]]
+    if "not a laptop problem" not in sync_job_status(cases[1][1], now)[1]:
+        bad.append("evidence names the cause")
+    print(f"parity_check selftest: {len(cases) + 1 - len(bad)}/{len(cases) + 1}" + (f" FAILED: {bad}" if bad else " passed"))
+    return 1 if bad else 0
+
+
 def main():
     reachable = subprocess.run(["ssh", "-i", f"{HOME}/.ssh/esep_sync", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
                                 "-o", "IdentitiesOnly=yes", LAPTOP, "true"], capture_output=True).returncode != 255
+    # sync-job: did launchd start it at all?
+    names = [p.name for p in LOGS.glob("sync-*.log")] if LOGS.is_dir() else []
+    rec("sync-job", *sync_job_status(names, datetime.now(timezone.utc)))
     # sync-age
     try:
         last = datetime.fromisoformat((PRIVATE / ".synced-at").read_text().strip().replace("Z", "+00:00"))
@@ -108,4 +149,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(selftest() if "--selftest" in sys.argv[1:] else main())
