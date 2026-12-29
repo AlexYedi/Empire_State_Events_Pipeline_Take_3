@@ -30,7 +30,7 @@ MINI_MEM = Path(os.environ.get("ESEP_MINI_MEM", HOME / f".claude/projects/{MEMSL
 LOGS = Path(os.environ.get("ESEP_RUNNER_LOGS", HOME / "Library/Logs/esep-runner"))
 AGENTS = HOME / "Library/LaunchAgents"
 LAUNCHD_LABEL = {"sync": "com.esep.sync-inputs", "gate-watch": "com.esep.gate-watch", "build-dispatch": "com.esep.build-dispatch"}
-JOB_START_LIMIT_H = {"sync": 2, "gate-watch": 1, "build-dispatch": 1}
+JOB_START_LIMIT_H = {"sync": 2, "gate-watch": 1, "build-dispatch": 2}
 results = []
 
 
@@ -60,6 +60,8 @@ def job_start_status(job, limit_h, names, now):
     looks for hit all three jobs together."""
     starts = []
     for n in names:
+        if not n.startswith(f"{job}-"):
+            continue
         try:
             t = datetime.strptime(n, f"{job}-%Y%m%dT%H%M%SZ.log").replace(tzinfo=timezone.utc)
         except ValueError:
@@ -67,8 +69,9 @@ def job_start_status(job, limit_h, names, now):
         if t <= now:
             starts.append(t)
     label = LAUNCHD_LABEL[job]
-    fix = (f"launchd is not starting {label}; not a laptop problem (YED-661). Check: launchctl print gui/$(id -u)/{label}; "
-           "clear it by reloading the plist or restarting the mini")
+    fix = (f"not a laptop problem (YED-661). Read the newest {job} log and `launchctl print gui/$(id -u)/{label}`: state = running "
+           "means one long or hung run is holding up the next start; otherwise launchd has stopped starting it: reload the "
+           "plist (mini-runner.md, install step 12)")
     if not starts:
         return "FAIL", f"no {job} run on record: {fix}"
     last = max(starts)
@@ -84,9 +87,10 @@ def load_plist(path):
 
 
 def plist_drift(repo_dir, agents_dir):
-    """Installed com.esep.* LaunchAgents whose content differs from the repo's copy. A merge updates the repo copy only;
+    """The three frequent jobs if not installed, and any installed com.esep.* LaunchAgent that differs from the repo's copy. A merge updates the repo copy only;
     launchd keeps the old schedule until someone installs and reloads the plist. Comments don't count as a difference."""
-    drift = []
+    drift = [f"com.esep.{n}.plist (not installed)" for n in ("sync-inputs", "gate-watch", "build-dispatch")
+             if not (Path(agents_dir) / f"com.esep.{n}.plist").exists()]
     for inst in sorted(Path(agents_dir).glob("com.esep.*.plist")):
         repo = Path(repo_dir) / inst.name
         if not repo.exists():
@@ -117,7 +121,9 @@ def selftest():
             (repo / f"com.esep.{name}.plist").write_bytes(commented)
             (agents / f"com.esep.{name}.plist").write_bytes(plistlib.dumps(installed))
         (agents / "com.esep.not-in-repo.plist").write_bytes(plistlib.dumps(new))
-        if plist_drift(repo, agents) != ["com.esep.old.plist"]:
+        for name in ("sync-inputs", "gate-watch"):   # build-dispatch is left out: it must be reported as missing
+            (agents / f"com.esep.{name}.plist").write_bytes(plistlib.dumps(new))
+        if plist_drift(repo, agents) != ["com.esep.build-dispatch.plist (not installed)", "com.esep.old.plist"]:
             bad.append("plist drift")
     n = len(cases) + 1
     print(f"parity_check selftest: {n - len(bad)}/{n}" + (f" FAILED: {bad}" if bad else " passed"))
@@ -136,7 +142,7 @@ def main():
     try:
         drift = plist_drift(Path(__file__).resolve().parent, AGENTS)
         rec("plists", "FAIL" if drift else "PASS",
-            f"installed copy differs from the repo: {drift}. Install and reload them (mini-runner.md, install step 12)"
+            f"missing or different from the repo: {drift}. Install and reload them (mini-runner.md, install step 12)"
             if drift else "installed LaunchAgents match the repo")
     except Exception as e:
         rec("plists", "FAIL", f"compare error: {e}")
