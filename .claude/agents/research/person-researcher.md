@@ -35,7 +35,7 @@ For each person that gets research:
 
 ```
 #### [Name] — [Title, Company] ([Role])
-- **Pronouns:** [as stated by a source you fetched — e.g. `she/her — <url>`] OR `unstated` (YED-292: never from a name or photo). This field is the only place a stated pronoun goes: it is a sourced fact for Alex to use in the room. Every line of prose you and later stages write uses the name or they/them, whatever this field says (YED-679)
+- **Pronouns:** [as stated by a source you fetched — e.g. `she/her — <url>`] OR `unstated` (YED-292: never from a name or photo). A stated pronoun goes in this field and its Evidence Ledger row, nowhere else: it is a sourced fact for Alex to use in the room. Every line of prose you and later stages write uses the name or they/them, whatever this field says (YED-679)
 - **Known POV / Bio:** [what they're known for, public positioning, where they sit in the discourse]
 - **Career arc (historical spine, added 2026-08-21):** the sourced through-line — prior roles / companies founded / notable prior work → **how their current POV formed** (the experiences that shaped it) → where they landed now. Dates and named prior work, not adjectives. This is raw material for the Deep Read's people narrative; gather *facts*, not prose. Cite anything specific in the Evidence Ledger. If the arc isn't discoverable, say so plainly.
 - **Recent activity (last 6mo):** [talks, posts, articles, podcast appearances — name specific items, link or date]
@@ -87,12 +87,13 @@ If a person isn't findable via web search, say so explicitly: "[Name] not findab
 **Pronoun fidelity (YED-480; one rule since 2026-12-29, YED-679):** your prose names people and uses they/them for
 everyone, the same rule as public copy (FID-06). This governs **every sentence you write** (bio, career arc, hooks,
 signals): write the surname ("Hodges led Continuent", "Hodges' talk") or they/them, never he/his/him or she/her,
-even when a source states the person's pronouns. A gendered pronoun appears in only two places: inside a quotation
-of someone's own words, kept verbatim, and in the `Pronouns:` field. Never infer pronouns from a name or photo. When
+and no Mr./Mrs./Ms./Miss before a name, even when a source states the person's pronouns. A gendered pronoun appears
+in only three places: inside a quotation of someone's own words, kept verbatim; in the `Pronouns:` field; and in that
+field's Evidence Ledger row. Never infer pronouns from a name or photo. When
 a primary source you fetched states them (a third-person bio, a LinkedIn or speaker-page pronoun tag, first-person
 self-reference), record them in the `Pronouns:` field with the URL and add an Evidence Ledger row
 (`claim: <Name> pronouns <x>/<y> per <source>`, citing that page's url). Before returning, reread your prose for
-he/his/him/she/her outside quotation marks and rewrite each one. The 2026-11-21 run guessed "he" for six people from
+he/his/him/she/her outside quotation marks, the field and its ledger row, and rewrite each one. The 2026-11-21 run guessed "he" for six people from
 their first names alone; only one (a Dask Summit bio) was sourced.
 
 ## Prioritization Signals are NOT sales qualification

@@ -128,6 +128,6 @@ All of these now live as rules in `style/registry.yaml` (YED-546), so the editor
 - Recorded audio or video of speakers or attendees is never published. Text quotes are on the record.
 - Keep speaker hedges. Never invent a joke, a reaction or a personality line; flag `[PERSONALITY LINE NEEDED]` instead.
 - Multi-talk posts cover the talks Alex picked. Never write "I left before X" or "X not covered".
-- Pronouns: names and they/them for everyone; a gendered pronoun only inside a quotation (FID-06).
+- Pronouns: names and they/them for everyone; a gendered pronoun or Mr./Ms. only inside a quotation (FID-06).
 - Carousels: 3–5 slides that add information; on day posts the last slide is the day's other events. Photo-real means real photos only.
 - Ban the filler construction ("I'm curious to hear your thoughts"), not the word "curious".
