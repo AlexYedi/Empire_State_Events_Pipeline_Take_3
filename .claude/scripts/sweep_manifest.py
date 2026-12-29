@@ -13,7 +13,8 @@ social handle in a field, an oversize field, a duplicate URL, any other per-item
 that item and counts it under `dropped: {reason: count}`; the rest of the batch survives. Structural
 errors still fail the whole manifest: unknown or missing top-level keys, window or theme_id mismatch,
 cap exceeded, unparseable JSON, depth or file-size limits, and PII or a bad field anywhere outside
-`items` (top level, new_entities, audit). Zero surviving items is a failure too.
+`items` (top level, new_entities, audit). A non-empty `items` list with zero survivors is a failure too.
+A submitted `items: []` is a quiet window and valid, unless `audit.searches` is 0 (a broken run).
 
 Never echoes attacker text. Errors name a schema path and a rule; a key the schema does not know
 prints as `<unknown key #n>`; the summary counts only valid kinds. The manifest is page-derived, and
@@ -31,9 +32,9 @@ Usage:
   python3 sweep_manifest.py validate MANIFEST.json --window FROM TO --theme-id UUID|null --cap N
                             [--known KNOWN.json] [--out NORMALIZED.json]
   python3 sweep_manifest.py --selftest
-Exit: 0 valid with >= 1 surviving item · 2 structural violation or zero survivors (incl. unparseable /
-too deep / too big) · 1 bad
-invocation or unreadable known-entities file. Stdlib only (CI runs it with plain python3).
+Exit: 0 valid (>= 1 surviving item, or a quiet window: `items: []` with audit.searches >= 1) · 2 structural
+violation, every item dropped, or `items: []` with zero searches (incl. unparseable / too deep / too big) ·
+1 bad invocation or unreadable known-entities file. Stdlib only (CI runs it with plain python3).
 
 Manifest schema (strict: unknown keys are a violation, so a stray contact field cannot ride along):
   {
@@ -479,11 +480,13 @@ def _validate(r: Report, m, known, cap, window, theme_id) -> tuple[Report, dict]
             r.err("audit.source_mix", f"object of {sorted(SOURCE_KINDS)} -> int 0..{AUDIT_INT_MAX}")
         if isinstance(a.get("searches"), int) and a["searches"] < MIN_SEARCHES:
             r.warn("audit.searches", f"fewer than {MIN_SEARCHES} searches")
+        if m.get("items") == [] and a.get("searches") == 0:
+            r.err("audit.searches", "empty items with zero searches is a broken run, not a quiet window")
 
     # Self-consistency: the graph mapping must only ever produce values the live CHECKs accept.
     assert all(ek in GRAPH_EVENT_KINDS and st in GRAPH_SIGNAL_TYPES for ek, st in KIND_MAP.values())
 
-    # A quiet window (the agent returned items: []) is a valid result: the nightly lane must not alarm on it.
+    # A quiet window (the agent searched, then returned items: []) is valid: the nightly lane must not alarm on it.
     # A batch where every item was dropped is a failure: the agent produced only bad records.
     if not r.errors and not norm_items and items:
         r.err("items", "every item was dropped")
@@ -508,7 +511,8 @@ def summary(r: Report, normalized: dict) -> str:
         k = it.get("kind") if it.get("kind") in KIND_MAP else "invalid"
         kinds[k] = kinds.get(k, 0) + 1
     overrides = sum(1 for it in items if isinstance(it.get("agent_novel"), bool) and it["agent_novel"] != it["novel"])
-    lines = [f"sweep_manifest: {'VALID' if not r.errors else 'INVALID'} · items {len(items)} · "
+    quiet = " (quiet window)" if not r.errors and not items else ""    # valid + none kept = none submitted
+    lines = [f"sweep_manifest: {'VALID' if not r.errors else 'INVALID'} · items {len(items)}{quiet} · "
              f"novel {sum(1 for it in items if it.get('novel'))}/{len(items)} (agent flag overridden {overrides}) · "
              f"new_entities {len(ents)} (novel {sum(1 for e in ents if e.get('novel'))}) · "
              f"kinds {json.dumps(kinds, sort_keys=True)} · "
@@ -633,6 +637,14 @@ def selftest() -> bool:
           not r.errors and r.dropped == {"own_content": 1} and len(n["items"]) == 2)
     r, _ = run(mut(lambda m: m.__setitem__("items", [])))
     check("empty items (quiet window) -> valid, nothing to stage", not r.errors and _["items"] == [])
+    check("quiet window is named in the summary line",
+          summary(r, _).startswith("sweep_manifest: VALID · items 0 (quiet window) · "))
+    r, n = run(mut(lambda m: (m.__setitem__("items", []), m["audit"].__setitem__("searches", 0))))
+    check("empty items with zero searches -> invalid, not a quiet window",
+          any(e.startswith("audit.searches:") for e in r.errors) and "quiet window)" not in summary(r, n).split("\n")[0])
+    r, n = run(mut(lambda m: [it.__setitem__("kind", "blog") for it in m["items"]]))
+    check("non-empty items all dropped -> still invalid, not a quiet window",
+          r.errors == ["items: every item was dropped"] and "quiet window" not in summary(r, n))
     r, n = run(mut(lambda m: (m["window"].__setitem__("to", "2026-11-30"), m["items"][0].__setitem__("kind", "blog"))))
     check("window mismatch still fails everything", any("parent's --window" in e for e in r.errors))
     r, _ = run(mut(lambda m: (m.__setitem__("bogus", 1), m["items"][0].__setitem__("kind", "blog"))))
