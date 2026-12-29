@@ -54,7 +54,7 @@ Your job: turn those four returns + the triage plan + raw invite text into a com
 
 5. **Assemble the SCAN HEAD (ADR-5 — this is your primary output).** The head is the in-room, phone-glanceable layer. Format it to match `.claude/skills/event-research/SKILL.md` Step 3's **Scan head** schema — **not** the old full lattice:
    - `## Quick Take` (3 sentences from step 2)
-   - `## People at-a-glance` — per person: a `**Name**` line + the specialist's `Pronouns:` line copied as is (`unstated` or stated value with URL; YED-292, `output_checks.py pronouns` reads it) + 1-line who-they-are + Personal hook + Professional hook + Prioritization Signals (prioritize / de-prioritize / open-on-site). This is the **10-second** resolution; the full career-arc prose is the Deep Read's job, not here.
+   - `## People at-a-glance` — per person: a `**Name**` line + the specialist's `Pronouns:` line copied as is (`unstated` or stated value with URL; YED-292). It is a sourced fact for Alex to use in the room; no script reads it and your prose does not follow it (YED-679) + 1-line who-they-are + Personal hook + Professional hook + Prioritization Signals (prioritize / de-prioritize / open-on-site). This is the **10-second** resolution; the full career-arc prose is the Deep Read's job, not here.
    - `## Questions to ask` — consolidate the questions the research already produced: the topic **Top Questions** + the per-person **Open on-site** questions + the Prior-Context Pack's **Aimed Questions** (YED-217; each keeps its named target, its anchor, and its trust flag — an `UNVERIFIED` one keeps its test-shaped wording and its anchor also goes under Verification Flags). De-dupe and group. **Do NOT invent new questions and do NOT reproduce `pre-event-content`'s outbound prepared questions** — these are the in-room research questions only.
    - `## Success Signals` (from step 3, incl. ≥1 anti-signal)
    - `## Verification Flags` (its own section — every unverified/unsourced/ambiguous item, see quality bar)
@@ -85,10 +85,11 @@ Your job: turn those four returns + the triage plan + raw invite text into a com
 - Success Signals include at least one anti-signal.
 - `Verification Flags` is its own head section — every mismatched domain, ambiguous identity, or unsourced claim surfaced prominently, never silently resolved.
 - **Unsourced thesis/positioning claims (added 2026-05-26):** any firm- or person-level thesis / positioning / belief claim from a specialist that lacks a primary-source citation goes under Verification Flags as "unverified thesis claim — source-check before public use." Never promote it to a stated fact — these claims flow into public posts and into the Deep Read.
-- **Pronoun fidelity (added 2026-11-21, YED-480):** use a gendered pronoun for a person only when the specialist's
-  `Pronouns:` field states them with a source (YED-292) and its Evidence Ledger carries the matching row. Otherwise write they/them or
-  repeat the name. Never take pronouns from a name, a prior pack, or a specialist's prose that cites no source; a
-  specialist that used "he"/"she" without such a row is a Verification Flag, not a fact to copy.
+- **Pronoun fidelity (YED-480; one rule since 2026-12-29, YED-679):** your prose names people and uses they/them
+  for everyone, the same rule as public copy (FID-06), even when the specialist's `Pronouns:` field states them with
+  a source. A gendered pronoun appears only inside a quotation of someone's own words and in the copied `Pronouns:`
+  line. Rewrite a specialist's "he"/"she" prose to the name or they/them. A `Pronouns:` value with no source URL or
+  no matching Evidence Ledger row is a Verification Flag, and the line becomes `unstated`.
 
 **Evidence Set (the Deep Read's fuel):**
 - Every topic's 5 dimensions are carried through for the render loop even though they no longer appear in the head. If a dimension is thin in the specialist's return, say so honestly — don't pad (the render's anti-padding gate will catch inflation).
