@@ -43,9 +43,9 @@ checkout, 2026-10-30. Python 3.13 stdlib unless a run line says otherwise.
 
 ## CI
 
-`factory-tests` (every PR) runs `tests_command` from `.github/factory-tiers.json`: every `--selftest` above and every
-`test_*.py`, plus `.claude/evals`, `supabase/scripts` and the `ops/mini-runner` selftests (YED-672).
-`.github/workflows/selftests.yml` (pushes to `main` that touch this directory) runs every `--selftest` above,
+`factory-tests` (every PR) and `.github/workflows/selftests.yml` (every push to `main`, and by hand on a branch)
+run `tests_command` from `.github/factory-tiers.json`: every `--selftest` above and every `test_*.py`, plus
+`.claude/evals`, `supabase/scripts` and the `ops/mini-runner` selftests (YED-672),
 except `inbox_boundary.py` (its 2 live-file cases need gitignored private inputs that never exist
 in CI). `lint_agent_tools` also runs from `.github/workflows/agent-tools-lint.yml`; gitleaks from
 `secret-scan.yml`.

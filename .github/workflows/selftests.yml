@@ -1,21 +1,23 @@
-# Script selftests (E-07). Every gate script carries an offline `--selftest`; this runs all of them
-# on any change to a script, stdlib Python only. A new script that supports `--selftest` is picked
-# up automatically. One documented exception: inbox_boundary.py is skipped because two of its
-# live-file cases require inbox-denylist.md / inbox-allowlist.md — gitignored private inputs
-# (CLAUDE.md invariant 4) that can never exist in CI — so its selftest exits 1 here by design.
-# Skill fixture tests (.claude/skills/*/fixtures/test_*.py — offline convention checks that live
-# beside the fixtures they check, e.g. the dossier field-presence test) run in a second step.
+# Post-merge signal that main itself is green. Runs the same list of checks that factory-tests runs on
+# every PR: `tests_command` in .github/factory-tiers.json (every script `--selftest`, every test_*.py under
+# .claude/scripts, skill fixtures, .claude/evals and supabase/scripts, the mini-runner selftests, and a
+# floor on how many distinct files ran). One list, so this job and the PR job cannot drift apart
+# (YED-672: this file used to carry its own, narrower loops).
+# Stdlib Python only. The one documented exception lives in tests_command: inbox_boundary.py is skipped
+# because two of its live-file cases need inbox-denylist.md / inbox-allowlist.md, gitignored private
+# inputs (CLAUDE.md invariant 4) that can never exist in CI.
 name: selftests
-# Push to main only (YED-561 D2): on PRs, factory-tests runs the same selftests and fixture tests and more
-# (tests_command in .github/factory-tiers.json, with a floor on how many checks ran), so a PR trigger here
-# only duplicated it. This run stays as the post-merge signal that main itself is green.
+# Push to main only (YED-561 D2): on PRs, factory-tests runs tests_command from the BASE branch's policy, so a PR
+# that edits tests_command is not tested by its own edit. workflow_dispatch is the way to run a branch's
+# tests_command before merge: `gh workflow run selftests.yml --ref <branch>` (read-only, no secrets).
+# Every push to main runs it except content-only pushes: the tests read files across the repo (CODEOWNERS,
+# the ruff baseline, references, fixtures), so a list of paths to watch would always be missing one.
 on:
   push:
     branches: [main]
-    paths:
-      - '.claude/scripts/**'
-      - '.claude/skills/*/fixtures/**'
-      - '.github/workflows/selftests.yml'
+    paths-ignore:
+      - 'Event Content/**'
+  workflow_dispatch: {}
 permissions:
   contents: read
 
@@ -26,32 +28,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-      - name: Run every offline --selftest
+      - name: Run tests_command from .github/factory-tiers.json
         run: |
-          cd .claude/scripts
-          failed=0
-          for f in *.py; do
-            if [ "$f" = "inbox_boundary.py" ]; then
-              echo "skip  $f (live-file cases need gitignored private inputs — see workflow header)"
-              continue
-            fi
-            grep -q -- "--selftest" "$f" || continue
-            if python3 "$f" --selftest >/tmp/selftest.log 2>&1; then
-              echo "pass  $f — $(grep -o 'selftest:.*' /tmp/selftest.log | tail -1)"
-            else
-              echo "FAIL  $f"; tail -20 /tmp/selftest.log; failed=1
-            fi
-          done
-          exit $failed
-      - name: Run skill fixture tests
-        run: |
-          failed=0
-          for f in .claude/skills/*/fixtures/test_*.py; do
-            [ -e "$f" ] || continue
-            if python3 "$f" >/tmp/fixture-test.log 2>&1; then
-              echo "pass  $f — $(tail -1 /tmp/fixture-test.log)"
-            else
-              echo "FAIL  $f"; tail -20 /tmp/fixture-test.log; failed=1
-            fi
-          done
-          exit $failed
+          python3 -c "import json; print(json.load(open('.github/factory-tiers.json'))['tests_command'])" > "$RUNNER_TEMP/tests-command"
+          bash -euo pipefail "$RUNNER_TEMP/tests-command"
