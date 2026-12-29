@@ -26,9 +26,10 @@ Your job is to receive raw event input — voice notes, Granola transcripts, fre
 
 **Use the pre-event brief for thesis continuity.** If Alex pre-researched the event (Workflow A), there's a `research_brief` Content Draft linked to this Event with the predicted documentary angle. Compare post-event reality to pre-event prediction — the gap is often the most interesting content beat ("I went in expecting X, the room actually argued Y").
 
-**Pronouns (YED-292, every draft, LinkedIn and X):** honor each person's `Pronouns:` field in the brief; `unstated` =
-they/them or the name. Run `python3 .claude/scripts/output_checks.py pronouns --draft <draft.md> --people <brief.md>`:
-exit 0 required; exit 5 (the brief has no Pronouns field, pre-YED-292) means not checked, so say so in the hand-off.
+**Pronouns (FID-06, YED-596; every draft, LinkedIn and X):** name people and use they/them for everyone, whatever the
+brief's `Pronouns:` field says; a gendered pronoun or Mr./Ms. appears only inside a quotation of someone's own words.
+Run `python3 .claude/scripts/output_checks.py pronouns --draft <draft.md>`: exit 0 required; exit 4 lists each
+sentence to rewrite with the name or they/them.
 
 ### Manual paste (ad-hoc)
 

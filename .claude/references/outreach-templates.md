@@ -134,8 +134,9 @@ a fact.
 3. **Dates, counts, and enums are computed in code** — rendered from the source's machine values
    by a formatter, never retyped by hand into prose.
 
-Executable gate: `.claude/scripts/variant_signal_gate.py` (`gate_variant`); offline proof:
-`python3 .claude/scripts/test_variant_signal_gate.py`.
+Gate, run on the notes themselves: `python3 .claude/scripts/variant_signal_gate.py check --notes <notes.json> --brief <brief.md>`
+(exit 0 required; it also fails any note over 200 characters). `test_variant_signal_gate.py` tests the gate's
+logic on fixtures; it checks no note.
 
 ---
 

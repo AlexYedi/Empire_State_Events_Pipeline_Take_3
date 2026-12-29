@@ -129,6 +129,70 @@ try:
 except ValueError:
     ck("an Evidence-Set row without a URL raises", True)
 
+# --- The check CLI: the gate run on a notes file against a brief file (YED-671) ----------
+import json          # noqa: E402
+import subprocess    # noqa: E402
+import tempfile      # noqa: E402
+
+GATE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "variant_signal_gate.py")
+BRIEF = ("# Brief\n\n## Evidence Set\n\n### Dana Okafor\n"
+         "- T1 [SignalFest keynote abstract](https://example.com/dana-agent-keynote)\n"
+         "- T1 LinkedIn post: https://example.com/dana-pilots-post.\n")
+NOTE_A = "Your SignalFest keynote on evaluation-driven agent rollouts: does the bar survive production?"
+
+
+def run_check(notes, brief=BRIEF, extra=()):
+    with tempfile.TemporaryDirectory() as td:
+        nf, bf = os.path.join(td, "notes.json"), os.path.join(td, "brief.md")
+        with open(nf, "w", encoding="utf-8") as f:
+            f.write(notes if isinstance(notes, str) else json.dumps(notes))
+        with open(bf, "w", encoding="utf-8") as f:
+            f.write(brief)
+        r = subprocess.run([sys.executable, GATE, "check", "--notes", nf, "--brief", bf, *extra],
+                           capture_output=True, text=True)
+    return r.returncode, (json.loads(r.stdout) if r.stdout.strip().startswith("{") else None)
+
+
+def note(text, url, field="Dana Okafor / A"):
+    return {"field": field, "text": text, "source_url": url}
+
+
+KEY, POST = "https://example.com/dana-agent-keynote", "https://example.com/dana-pilots-post"
+code, out = run_check([note(NOTE_A, KEY), note("", None, "Dana Okafor / B")])
+ck("check: one cited note and one empty abstain exit 0",
+   code == 0 and out["summary"] == {"notes": 2, "ship": 1, "abstain": 1, "fail": 0, "brief_urls": 2}, str(out))
+ck("check: the character count is reported per note", out["results"][0]["chars"] == len(NOTE_A))
+code, out = run_check([note(NOTE_A, "https://example.com/not-in-brief")])
+ck("check: a citation that is not in the brief exits 4", code == 4 and out["summary"]["fail"] == 1, str(out))
+code, out = run_check([note(NOTE_A, None)])
+ck("check: prose with no citation exits 4", code == 4, str(out))
+code, out = run_check([note("N/A", None)])
+ck("check: a hedge in place of an empty field exits 4", code == 4, str(out))
+code, out = run_check([note("a" * 200, KEY)])
+ck("check: exactly 200 characters exits 0", code == 0, str(out))
+code, out = run_check([note("a" * 201, KEY)])
+ck("check: 201 characters exits 4 and names the overrun",
+   code == 4 and "1 over the 200-character cap" in out["results"][0]["reason"], str(out))
+code, out = run_check([note("a" * 201, KEY)], extra=("--cap", "300"))
+ck("check: --cap 300 lets a 201-character note through", code == 0, str(out))
+code, out = run_check([note("a" * 201, "https://example.com/not-in-brief")])
+ck("check: an over-length note with an invented citation reports both reasons",
+   code == 4 and "cap" in out["results"][0]["reason"] and "Evidence-Set" in out["results"][0]["reason"], str(out))
+code, out = run_check([note(NOTE_A, POST + "/")])
+ck("check: a trailing slash on the citation, a full stop in the brief, still match", code == 0, str(out))
+code, out = run_check([note(NOTE_A, KEY), note("a" * 250, KEY, "Dana Okafor / B")])
+ck("check: one bad note fails the run even when another ships",
+   code == 4 and out["summary"]["ship"] == 1 and out["summary"]["fail"] == 1, str(out))
+code, out = run_check([note(NOTE_A, KEY)], brief="A brief with no links at all.")
+ck("check: a brief with no URLs fails every cited note", code == 4, str(out))
+ck("check: malformed JSON exits 2", run_check("{not json")[0] == 2)
+ck("check: an empty list exits 2 (nothing was checked)", run_check([])[0] == 2)
+ck("check: a note without source_url exits 2", run_check([{"field": "x", "text": "hi"}])[0] == 2)
+ck("check: a non-string text exits 2", run_check([{"field": "x", "text": 5, "source_url": None}])[0] == 2)
+r = subprocess.run([sys.executable, GATE, "check", "--notes", "/nonexistent.json", "--brief", "/nonexistent.md"],
+                   capture_output=True, text=True)
+ck("check: a missing file exits 2", r.returncode == 2)
+
 # --- Privacy: fixture content is fictional, no private-input references -----------------
 fixture_blob = repr(EVIDENCE) + repr(zero_run)
 for forbidden in ("me-model", "target-companies", "@", "github.com/AlexYedi"):

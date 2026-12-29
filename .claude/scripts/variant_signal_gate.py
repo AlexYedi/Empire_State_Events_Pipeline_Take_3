@@ -17,10 +17,24 @@ Source: docs/archive/notes/eric-coldoutboundskills-harvest-2026-09-24.md §3 row
 row ids to Evidence-Set URLs per Alex's PR #243 second-look review (briefs are Notion
 pages with sections, not rows with ids — a row-id scheme would force invented citations).
 
-Offline proof: python3 .claude/scripts/test_variant_signal_gate.py
+The gate for real notes (YED-671):
+  python3 .claude/scripts/variant_signal_gate.py check --notes NOTES.json --brief BRIEF.md [--cap 200]
+NOTES.json is a list of the notes about to be written, one per variant field:
+  [{"field": "Dana Okafor / A", "text": "<the note>", "source_url": "<Evidence-Set URL>"},
+   {"field": "Dana Okafor / B", "text": "", "source_url": null}]
+BRIEF.md is the research brief as saved (Scan head + Evidence Set). Every http(s) URL in it counts as
+citable, so the check proves the cited URL is in the brief, not that it sits under the right person.
+Each note must pass `gate_variant` and be at most --cap characters (200: the LinkedIn free-plan
+connection-note limit). Prints JSON. Exit 0 = every note ships or abstains; exit 4 = at least one
+fails (nothing is written to Notion until it is fixed or emptied); exit 2 = unreadable input.
+
+Regression tests (fixtures only; they prove the gate's logic, not a note):
+               python3 .claude/scripts/test_variant_signal_gate.py
 Selftest:      python3 .claude/scripts/variant_signal_gate.py --selftest
 """
+import argparse
 import datetime
+import json
 import re
 import sys
 
@@ -165,6 +179,70 @@ def _is_decimal(tok):
     return "." in tok
 
 
+# --- check: the gate run on the real notes (YED-671) ------------------------
+
+NOTE_CAP = 200          # LinkedIn free-plan connection-request note limit (outreach-templates.md)
+_URL_RE = re.compile(r"https?://[^\s<>\"'`\]]+")
+
+
+def _norm_url(url):
+    """Trailing punctuation and a trailing slash are not part of a citation's identity."""
+    return url.rstrip(".,;:!?)*_").rstrip("/")
+
+
+def brief_urls(brief_text):
+    """Every http(s) URL in the brief text, normalized. A markdown link [text](url) yields url."""
+    return {_norm_url(u) for u in _URL_RE.findall(brief_text)}
+
+
+def check_notes(notes, brief_text, cap=NOTE_CAP):
+    """Gate every note against the brief it was built from, and against the character cap.
+
+    notes: [{field, text, source_url}]. Returns {"results": [...], "summary": {...}}; a result
+    fails when gate_variant fails or the text is longer than cap. Length is counted on the text
+    as given, spaces and punctuation included, in UTF-16 units (the stricter count)."""
+    evidence = [{"url": u} for u in brief_urls(brief_text)]
+    results = []
+    for i, note in enumerate(notes):
+        if not isinstance(note, dict) or "text" not in note or "source_url" not in note:
+            raise ValueError(f"note {i}: each note is an object with field, text and source_url")
+        text, url = note["text"], note["source_url"]
+        if text is not None and not isinstance(text, str):
+            raise ValueError(f"note {i}: text must be a string (the empty string to abstain)")
+        if url is not None and not isinstance(url, str):
+            raise ValueError(f"note {i}: source_url must be a string or null")
+        res = gate_variant(text, _norm_url(url) if url else None, evidence)
+        chars = len((text or "").encode("utf-16-le")) // 2      # UTF-16 units: an emoji counts as 2, as in LinkedIn's box
+        reasons = [] if res["verdict"] != "fail" else [res["reason"]]
+        if chars > cap:
+            reasons.append(f"{chars} characters, {chars - cap} over the {cap}-character cap")
+        verdict = "fail" if reasons else res["verdict"]
+        results.append({"field": note.get("field", f"note {i}"), "source_url": url, "chars": chars,
+                        "verdict": verdict, "reason": "; ".join(reasons) or res["reason"]})
+    count = lambda v: sum(r["verdict"] == v for r in results)      # noqa: E731
+    return {"check": "connection_notes", "cap": cap, "results": results,
+            "summary": {"notes": len(results), "ship": count("ship"), "abstain": count("abstain"),
+                        "fail": count("fail"), "brief_urls": len(evidence)}}
+
+
+def cmd_check(argv):
+    p = argparse.ArgumentParser(prog="variant_signal_gate.py check")
+    p.add_argument("--notes", required=True, help="JSON list of {field, text, source_url}")
+    p.add_argument("--brief", required=True, help="the research brief as saved (markdown or text)")
+    p.add_argument("--cap", type=int, default=NOTE_CAP)
+    a = p.parse_args(argv)
+    try:
+        notes = json.load(open(a.notes, encoding="utf-8"))
+        if not isinstance(notes, list) or not notes:
+            raise ValueError("--notes must be a non-empty JSON list")
+        out = check_notes(notes, open(a.brief, encoding="utf-8", errors="ignore").read(), a.cap)
+    except (OSError, ValueError) as e:      # json.JSONDecodeError is a ValueError
+        print(f"variant_signal_gate check: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(out | {"notes_file": a.notes, "brief": a.brief}, indent=1, ensure_ascii=False))
+    return 4 if out["summary"]["fail"] else 0
+
+
 # --- selftest -------------------------------------------------------------
 
 def _selftest():
@@ -212,6 +290,23 @@ def _selftest():
                                               "fact": "no digits in this fact"})),
         ("is_hedge catches TBD", True, is_hedge("TBD")),
     ]
+    brief = ("## Evidence Set\n- [Keynote abstract](https://example.com/dana-agent-keynote).\n"
+             "- https://example.com/dana-pilots-post/ (LinkedIn post)\n")
+    v = lambda text, url: check_notes([{"field": "x", "text": text, "source_url": url}], brief)["results"][0]["verdict"]  # noqa: E731
+    cases += [
+        ("check: a cited note of 200 characters ships", "ship",
+         v("a" * 200, "https://example.com/dana-agent-keynote")),
+        ("check: a cited note of 201 characters fails", "fail",
+         v("a" * 201, "https://example.com/dana-agent-keynote")),
+        ("check: a URL that is not in the brief fails", "fail",
+         v("Your keynote on agent rollouts", "https://example.com/not-in-brief")),
+        ("check: a trailing slash or full stop does not change the citation", "ship",
+         v("Your post on agent pilots", "https://example.com/dana-pilots-post")),
+        ("check: an empty note with no citation abstains", "abstain", v("", None)),
+        ("check: 199 letters plus one emoji is 201 and fails", "fail",
+         v("a" * 199 + "\U0001F680", "https://example.com/dana-agent-keynote")),
+        ("check: brief_urls reads markdown links and bare URLs", 2, len(brief_urls(brief))),
+    ]
     ok = 0
     for name, want, got in cases:
         passed = want == got
@@ -224,5 +319,7 @@ def _selftest():
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(0 if _selftest() else 1)
+    if len(sys.argv) > 1 and sys.argv[1] == "check":
+        sys.exit(cmd_check(sys.argv[2:]))
     print(__doc__)
     sys.exit(2)

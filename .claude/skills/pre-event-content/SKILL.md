@@ -416,7 +416,7 @@ Every variant is built **from a cited Evidence-Set source** in the research brie
 1. Each variant records `Source: [evidence-set URL] — [person/topic block]` in the presentation block — the Evidence-Set source it was built from (event-research Step 3 / ADR-5; briefs are pages with sections, not rows with ids). The gate checks the cited URL against the brief's Evidence Set, so an invented citation fails exactly like a missing one. No cited source, no variant.
 2. **No cited Evidence-Set source → the variant field is the EMPTY string and nothing ships.** Not "N/A", not "unknown", not "TBD", not a dash, not a hedge sentence — empty. (The "Variant B — skipped" line in the presentation block is presentation metadata; the field itself is `""`.)
 3. **Dates, counts, and enums are computed in code** from the source's machine values, never retyped as prose.
-4. Executable gate: `.claude/scripts/variant_signal_gate.py` (`gate_variant`) — offline proof: `python3 .claude/scripts/test_variant_signal_gate.py`.
+4. **Gate, run on the notes themselves (YED-671):** write every variant about to ship to `notes.json` as `[{"field": "<Name> / A", "text": "<the note>", "source_url": "<Evidence-Set URL>"}, ...]` (a skipped variant is `"text": "", "source_url": null`), save the brief as fetched from Notion to `brief.md`, and run `python3 .claude/scripts/variant_signal_gate.py check --notes <notes.json> --brief <brief.md>`. Exit 0 is required before the notes are shown to Alex or written to Notion; exit 4 lists each failing note (citation not in the brief, prose with no citation, a hedge, or over 200 characters). The check proves the cited URL is in the brief; it does not prove the URL sits under that person, or that the note says what the source says. `test_variant_signal_gate.py` tests the gate's logic on fixtures and checks no note.
 
 > Source: `docs/archive/notes/eric-coldoutboundskills-harvest-2026-09-24.md` §3 row 1 (coldoutboundskills `clay-playbooks/SKILL.md` rules 2–4).
 
@@ -525,11 +525,11 @@ Suggestion: [what kind of signal would unlock this]
 - Could NOT be sent to a different person by swapping the name
 - No anti-pattern phrases (see `outreach-templates.md` anti-pattern table)
 - No CTA ("let's chat", "coffee", "would love to connect", "20 min call")
-- **Character count ≤ 200** (counted including spaces and punctuation, before submission to Alex)
+- **Character count ≤ 200** (counted including spaces and punctuation, before submission to Alex) — checked by `variant_signal_gate.py check` (below), which fails a note of 201 or more
 - Cold-email-personalization rubric score ≥80
 - Specific person-signal is cited (not just "your work at [Company]")
 - **Source-check (added 2026-05-26):** any claim about the person's or their firm's thesis/positioning is source-backed — don't assert an unverified brief claim in a note the person may read
-- **Cites its Evidence-Set source (added 2026-10-31, Eric P1):** each variant names the Evidence-Set URL + person/topic block it was built from; a variant with no cited source has an EMPTY field (never "N/A" or a hedge) and nothing ships — gate: `python3 .claude/scripts/test_variant_signal_gate.py`
+- **Cites its Evidence-Set source (added 2026-10-31, Eric P1):** each variant names the Evidence-Set URL + person/topic block it was built from; a variant with no cited source has an EMPTY field (never "N/A" or a hedge) and nothing ships — gate: `python3 .claude/scripts/variant_signal_gate.py check --notes <notes.json> --brief <brief.md>` must exit 0
 - **Fan-out discipline (added 2026-10-31, Eric P5):** multi-speaker runs go sample 1 → batch of 10 → prompt LOCKS after 2 consecutive zero-edit rounds → only then do remaining people fan out to parallel sub-agents; the first 1 + 10 always run inline (see the approval-loop section above)
 
 ---
