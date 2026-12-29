@@ -1,0 +1,40 @@
+name: mini-heartbeat
+# YED-587 (design YED-564): the dead-man's switch for the Mac mini. Every alert the mini sends runs on the mini, so
+# when it is off or waiting at the FileVault screen nothing reports it (24-29 Dec: 4.5 days, no alert). This runs in
+# the cloud instead. The mini's factory dispatcher rewrites issue HEARTBEAT_ISSUE about every 30 minutes; this reads it.
+#   - Heartbeat over 2 h old -> Slack (secret SLACK_WEBHOOK_URL) and a failed run; Slack repeats once a day.
+#   - Fail-closed: the variable unset, the issue unreadable, no heartbeat block or no webhook alert and fail too.
+#   - A run is red on every run while any of those is true. Green means a fresh heartbeat was read.
+# State is one open issue per problem ("Mini heartbeat alert: ..."), written by this workflow; it closes itself.
+# That is the only write (`issues: write`). No checkout credentials, no PR access, no secrets except the webhook.
+#
+# REQUIRED repo variable: HEARTBEAT_ISSUE (the heartbeat issue's number, 541). Without it every run alerts.
+# NOTE: scheduled workflows only fire from the default branch, so this arms once it is on main.
+# GitHub gives schedules no timing guarantee. 17-27 Dec 2026 it ran this repo's hourly crons about 4 times a day,
+# up to 10 h apart, so the alert came 2 to 12 h after a stop. It also disables schedules after 60 days with no commits.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: mini-heartbeat
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/mini-runner/heartbeat_check.py
+          sparse-checkout-cone-mode: false
+      - name: Check the mini's heartbeat
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEARTBEAT_ISSUE: ${{ vars.HEARTBEAT_ISSUE }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: python3 ops/mini-runner/heartbeat_check.py check
