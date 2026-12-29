@@ -786,6 +786,13 @@ def sidecar_event(seed: dict) -> str | None:
     return seed.get("event") or None
 
 
+def sidecar_warning(seed: dict) -> str | None:
+    """Pure. The warning main() prints when the sidecar would be bound to no event, else None."""
+    if sidecar_event(seed):
+        return None
+    return "  ⚠️ seed has no `event` — Step 4.2b will refuse this sidecar (usage NOT LOGGED)"
+
+
 def usage_sidecar(kept_ids: list[str], lens: str, now: str, event: str | None) -> dict:
     """Pure. The `<out>.usage.json` body: kept claim ids (deduped, order kept), lens, the event it was pulled
     for (the seed's `event`: the event slug or Notion page id) and a timestamp — IDS ONLY, never claim text.
@@ -914,6 +921,12 @@ def selftest() -> bool:
         ("usage sidecar (YED-498): a seed's raw event_title is slugged by the shared slugger; legacy event still works",
          sidecar_event({"event_title": "Demo & Night", "event": "ignored"}) == "demo-and-night"
          and sidecar_event({"event": "420d3699c2db81ff"}) == "420d3699c2db81ff" and sidecar_event({}) is None),
+        ("usage sidecar warning: a seed with only event_title is not warned",
+         sidecar_warning({"event_title": "Demo Night"}) is None),
+        ("usage sidecar warning: a seed with only legacy event is not warned",
+         sidecar_warning({"event": "demo-night"}) is None),
+        ("usage sidecar warning: a seed with neither is warned",
+         "seed has no `event`" in (sidecar_warning({}) or "")),
         ("usage sidecar: ids + lens + event + timestamp ONLY — no claim text, deduped in order",
          usage_sidecar(["c2", "c1", "c2"], "event", "2026-11-05T00:00:00Z", "demo-night")
          == {"claim_ids": ["c2", "c1"], "lens": "event", "event": "demo-night", "generated_at": "2026-11-05T00:00:00Z"}),
@@ -1182,8 +1195,9 @@ def main(argv: list[str]) -> int:
             with open(side, "w", encoding="utf-8") as f:
                 json.dump(usage_sidecar(audit["kept_claim_ids"], a.lens, now, sidecar_event(seed)), f)
             print(f"usage sidecar -> {side} ({len(audit['kept_claim_ids'])} claim ids)")
-            if not seed.get("event"):
-                print("  ⚠️ seed has no `event` — Step 4.2b will refuse this sidecar (usage NOT LOGGED)", file=sys.stderr)
+            warning = sidecar_warning(seed)
+            if warning:
+                print(warning, file=sys.stderr)
         except OSError as e:
             print(f"  ⚠️ usage sidecar NOT written ({e}) — Step 4.2 will report usage NOT LOGGED", file=sys.stderr)
     else:
