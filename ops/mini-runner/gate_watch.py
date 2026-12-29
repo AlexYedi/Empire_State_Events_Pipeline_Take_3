@@ -22,7 +22,9 @@ Modes:
   gate_watch.py check  [--state PATH] [--interval MIN] [--dry-run]
       Mini (every 15 min, run-job.sh `gate-watch`): pass --state; each finding alerts once, ever.
       Cloud (no state file): --interval MIN alerts only on findings that first became true in the last MIN
-      minutes, so an hourly run reports each one once. Exit 0, or 11 on a new finding with --exit-on-find;
+      minutes, so an hourly run reports each one once. In GitHub Actions the window widens to the time since the
+      previous gate-watch.yml run (at most 24 h), so a late schedule hides nothing (YED-676).
+      Exit 0, or 11 on a new finding with --exit-on-find;
       12 when GitHub can't be read (on the mini that is a job failure, so alert.py opens a Linear issue).
   gate_watch.py selftest
       Offline fixtures: check 3's window rules, plus all three checks on every watched repo (a fake GitHub).
@@ -35,7 +37,7 @@ plus a line on stdout. The message carries PR numbers, branch names, run links a
 Reads GitHub's public REST API with no token (the repo is public; ~6 calls a run), or GITHUB_TOKEN if set.
 Stdlib only. Never prints the webhook or a token.
 """
-import argparse, json, os, sys, time, urllib.error, urllib.request
+import argparse, contextlib, io, json, os, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 
 ESEP = "AlexYedi/Empire_State_Events_Pipeline_Take_3"
@@ -163,15 +165,16 @@ def silent_overrides(repo, now, window, pulls=None, verdict=None, override=None)
     return out
 
 
-def findings(now, lookback, repos=None):
+def findings(now, lookback, repos=None, override_window=None):
     """Every current finding on every watched repo as (key, became_true_at, line); keys are `<repo>:<finding>`."""
     found = []
     for repo in repos or REPOS:
-        found += [(f"{repo}:{k}", when, line) for k, when, line in repo_findings(repo, now, lookback)]
+        found += [(f"{repo}:{k}", when, line)
+                  for k, when, line in repo_findings(repo, now, lookback, override_window)]
     return found
 
 
-def repo_findings(repo, now, lookback):
+def repo_findings(repo, now, lookback, override_window=None):
     name = repo.split("/")[-1]
     found = []
     for r in startup_failures(repo, now - lookback, now + timedelta(minutes=1)):
@@ -183,7 +186,8 @@ def repo_findings(repo, now, lookback):
         found.append((f"mv-{num}-{sha[:12]}", due,
                       f"• {name} PR #{num} (`{ref}`) has no `{VERDICT}` {mins} min after its last push ({sha[:7]}): "
                       f"https://github.com/{repo}/pull/{num}"))
-    window = timedelta(minutes=OVERRIDE_WINDOW_MIN) if lookback >= timedelta(hours=24) else lookback
+    window = override_window or (
+        timedelta(minutes=OVERRIDE_WINDOW_MIN) if lookback >= timedelta(hours=24) else lookback)
     for num, ref, merged, due in silent_overrides(repo, now, window):
         found.append((f"ov-{num}", due,
                       f"• {name} PR #{num} (`{ref}`) was merged at {merged:%m-%d %H:%MZ} over a BLOCK verdict with no "
@@ -210,6 +214,7 @@ def selftest(_args=None):
              ("closed unmerged -> none", 6 not in got),
              ("no verdict on the commit -> none (check 2's job)", 7 not in got)]
     cases += multi_repo_cases(now)
+    cases += window_cases()
     for name, ok in cases:
         print(("  ok   " if ok else "  FAIL ") + name)
     bad = sum(not ok for _, ok in cases)
@@ -275,6 +280,68 @@ def multi_repo_cases(now):
     return cases
 
 
+def window_cases():
+    """YED-676: stateless check() in Actions, with a startup_failure 3 h old and a silent override 4 h old."""
+    global gh, REPOS
+    now = datetime.now(timezone.utc)
+
+    def iso(d):
+        return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def run(gap):
+        """check()'s output when the previous run was `gap` ago; gap None makes the lookup raise."""
+        def gh_fake(path):
+            if "/actions/workflows/gate-watch.yml/runs" in path:
+                if gap is None:
+                    raise OSError("lookup down")
+                return {"workflow_runs": [{"id": 2, "created_at": iso(now)},
+                                          {"id": 1, "created_at": iso(now - gap)}]}
+            if "/actions/runs" in path:
+                return {"workflow_runs": [{"id": 9, "conclusion": "startup_failure", "name": "factory-gate",
+                                           "created_at": iso(now - timedelta(hours=3)), "html_url": "u"}]}
+            if "pulls?state=open" in path:
+                return []
+            if "pulls?state=closed" in path:
+                merged = now - timedelta(hours=4, minutes=OVERRIDE_GRACE_MIN)
+                return [{"number": 7, "merged_at": iso(merged), "head": {"sha": "s", "ref": "m"}}]
+            if "/check-runs" in path:
+                return {"check_runs": [{"status": "completed", "completed_at": iso(now),
+                                        "output": {"title": "BLOCK"}}]}
+            if "/comments" in path:
+                return []
+            raise AssertionError(f"fake GitHub: unexpected read {path}")
+        global gh
+        gh = gh_fake
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            check(argparse.Namespace(state=None, interval=60, dry_run=True, exit_on_find=False))
+        return out.getvalue()
+
+    env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": ESEP, "GITHUB_RUN_ID": "2"}
+    saved = {k: os.environ.get(k) for k in env}
+    real, repos = gh, REPOS
+    os.environ.update(env)
+    REPOS = [ESEP]
+    try:
+        late, soon = run(timedelta(hours=6)), run(timedelta(minutes=50))
+        stale, down = run(timedelta(days=3)), run(None)
+    finally:
+        gh, REPOS = real, repos
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return [("previous run 6 h ago -> 3 h old finding reported",
+             "window 360 min" in late and "never started" in late),
+            ("previous run 50 min ago -> 3 h old finding not reported",
+             "window 60 min" in soon and "never started" not in soon),
+            ("previous run 3 days ago -> window clamps to 24 h", "window 1440 min" in stale),
+            ("24 h window also covers an override older than the mini's window", "PR #7" in stale),
+            ("lookup raises -> window is --interval, and says so",
+             "window 60 min" in down and "using --interval" in down and "never started" not in down)]
+
+
 def migrate_keys(keys):
     """State written before YED-644 holds bare keys (`sf-123`); they were all ESEP's."""
     return {k if ":" in k else f"{ESEP}:{k}" for k in keys}
@@ -313,10 +380,31 @@ def load_state(path):
         return set()
 
 
+def stateless_window(now, interval):
+    """How far back a stateless run looks. In GitHub Actions: the time since the previous completed gate-watch.yml
+    run, at least `interval` minutes and at most 24 h, because scheduled runs start late (YED-676)."""
+    floor = timedelta(minutes=interval)
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not repo:
+        return floor
+    try:
+        q = f"/repos/{repo}/actions/workflows/gate-watch.yml/runs?status=completed&per_page=10"
+        me = os.environ.get("GITHUB_RUN_ID")
+        last = max((ts(r["created_at"]) for r in gh(q).get("workflow_runs", []) if str(r["id"]) != me), default=None)
+        why = "no earlier completed run"
+    except Exception as e:   # the watch itself must still run
+        last, why = None, type(e).__name__
+    if last is None:
+        print(f"gate-watch: previous run lookup gave nothing ({why}); using --interval {interval} min")
+        return floor
+    return max(floor, min(now - last, timedelta(hours=24)))
+
+
 def check(args):
     now = datetime.now(timezone.utc)
-    lookback = timedelta(hours=24) if args.state else timedelta(minutes=args.interval)
-    found = findings(now, lookback)
+    window = None if args.state else stateless_window(now, args.interval)
+    lookback = timedelta(hours=24) if args.state else window
+    found = findings(now, lookback, override_window=window)
     if args.state and not os.path.exists(args.state):   # first run: record what's already there, alert on nothing
         new = []
         print(f"gate-watch: first run, seeding {len(found)} existing finding(s) as already seen")
@@ -326,10 +414,10 @@ def check(args):
         if fresh:
             print(f"gate-watch: first time watching {', '.join(fresh)}; their current findings are seeded, not alerted")
         new = new_findings(found, seen)
-    else:   # stateless: only what became true inside this run's interval
-        new = [f for f in found if f[1] > now - timedelta(minutes=args.interval)]
+    else:   # stateless: only what became true inside this run's window
+        new = [f for f in found if f[1] > now - window]
     print(f"gate-watch {now:%Y-%m-%dT%H:%MZ}: {len(REPOS)} repo(s), {len(found)} current finding(s), {len(new)} new, "
-          f"{CALLS[0]} GitHub reads")
+          f"{CALLS[0]} GitHub reads" + (f", window {int(window.total_seconds() // 60)} min" if window else ""))
     if new:
         text = (f"*Factory gate watch*: {len(new)} new\n" + "\n".join(f[2] for f in new[:MAX_LINES]) +
                 (f"\n• and {len(new) - MAX_LINES} more (full list in the runner log)" if len(new) > MAX_LINES else "") +
