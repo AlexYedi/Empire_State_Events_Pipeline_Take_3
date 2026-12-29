@@ -243,45 +243,38 @@ def check(dry=False, now=None, read=read_issue, alerts=None, send=slack):
     return settle(None, None, f"Heartbeat fresh again at {blob.get('at')}.", 0, now, dry, alerts, send)
 
 
-def selftest():
-    failed, n = [0], [0]
+class FakeAlerts:
+    """In-memory alert issues: {kind: [(key, time), ...]}; records writes."""
+    def __init__(self, state=None, readable=True, writable=True):
+        self.state, self.readable, self.writable, self.log = dict(state or {}), readable, writable, []
 
-    def ok(name, cond, detail=""):
-        n[0] += 1
-        if not cond:
-            failed[0] += 1
-            print(f"  FAIL {name} {detail}", file=sys.stderr)
+    def open(self):
+        return {k: i for i, k in enumerate(self.state, 1)} if self.readable else None
 
-    class Fake:
-        """In-memory alert issues: {kind: [(key, time), ...]}; records writes."""
-        def __init__(self, state=None, readable=True, writable=True):
-            self.state, self.readable, self.writable, self.log = dict(state or {}), readable, writable, []
+    def sent(self, number, now):
+        return list(list(self.state.values())[number - 1])
 
-        def open(self):
-            return {k: i for i, k in enumerate(self.state, 1)} if self.readable else None
+    def _w(self, entry):
+        if not self.writable:
+            raise urllib.error.URLError("no write")
+        self.log.append(entry)
 
-        def sent(self, number, now):
-            return list(list(self.state.values())[number - 1])
+    def create(self, kind, text):
+        self._w(("create", kind))
+        self.state[kind] = []
+        return len(self.state)
 
-        def _w(self, entry):
-            if not self.writable:
-                raise urllib.error.URLError("no write")
-            self.log.append(entry)
+    def comment(self, number, text):
+        self._w(("comment", list(self.state)[number - 1]))
+        m = SENT.search(text)
+        if m:
+            self.state[list(self.state)[number - 1]].append((m.group(1), parse_ts(m.group(2))))
 
-        def create(self, kind, text):
-            self._w(("create", kind))
-            self.state[kind] = []
-            return len(self.state)
+    def close(self, number, text):
+        self._w(("close", list(self.state)[number - 1]))
 
-        def comment(self, number, text):
-            self._w(("comment", list(self.state)[number - 1]))
-            m = SENT.search(text)
-            if m:
-                self.state[list(self.state)[number - 1]].append((m.group(1), parse_ts(m.group(2))))
 
-        def close(self, number, text):
-            self._w(("close", list(self.state)[number - 1]))
-
+def _pure_cases(ok):
     t = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
     h = lambda x: timedelta(hours=x)  # noqa: E731
     ok("nothing sent yet: send", due("a", t, []) is True)
@@ -302,6 +295,13 @@ def selftest():
     ok("fault message says nothing is watching", "Nothing is watching" in fault_message("x") and WORKFLOW in fault_message("x"))
     ok("every exit kind has an issue title", set(KINDS) == {"silent", "unset", "unreadable", "no-heartbeat", "no-webhook"})
 
+
+def _check_cases(ok):
+    """check() end to end against FakeAlerts. Changes HEARTBEAT_ISSUE and SLACK_WEBHOOK_URL; selftest() restores them."""
+    Fake = FakeAlerts
+    t = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+    h = lambda x: timedelta(hours=x)  # noqa: E731
+    body = 'text\n\n```json\n{"at": "2026-12-28T09:00:00Z", "open": {"pr_open": 1}, "stopped": false}\n```\n'
     posts = []
 
     def yes(text, dry):
@@ -320,80 +320,93 @@ def selftest():
     def down(_):
         raise urllib.error.URLError("x")
 
+    os.environ["SLACK_WEBHOOK_URL"] = "https://example.invalid/hook"
+    os.environ.pop("HEARTBEAT_ISSUE", None)
+    rc, f, p = run()
+    ok("variable unset: exit 3, Slack, issue opened and send recorded",
+       rc == 3 and len(p) == 1 and f.log == [("create", "unset"), ("comment", "unset")], f"{rc} {f.log}")
+    rc, f, p = run(fake=Fake({"unset": [("unset", t - h(2))]}))
+    ok("variable unset, Slack sent 2 h ago: still exit 3 (red), no second Slack", rc == 3 and p == [] and f.log == [])
+    os.environ["HEARTBEAT_ISSUE"] = " "
+    ok("variable blank: exit 3", run()[0] == 3)
+    os.environ["HEARTBEAT_ISSUE"] = "5"
+
+    rc, f, p = run()
+    ok("stale: exit 1, Slack, issue opened and send recorded",
+       rc == 1 and len(p) == 1 and "silent for 3 h" in p[0] and f.log == [("create", "silent"), ("comment", "silent")])
+    ok("stale at any run time: exit 1 (no alert window to miss)", run(now=t + timedelta(hours=7, minutes=41))[0] == 1)
+    key = "silent@2026-12-28T09:00:00Z"
+    rc, f, p = run(fake=Fake({"silent": [(key, t - timedelta(minutes=30))]}))
+    ok("stale, Slack sent 30 min ago: exit 1 (red), no second Slack", rc == 1 and p == [] and f.log == [])
+    rc, f, p = run(now=t + h(72), fake=Fake({"silent": [(key, t + h(47))]}))
+    ok("stale 3 days, last Slack 25 h ago: daily reminder", rc == 1 and len(p) == 1 and f.log == [("comment", "silent")])
+    rc, f, p = run(fake=Fake({"silent": [("silent@2026-12-27T20:00:00Z", t - h(3))]}))
+    ok("stale again after an unseen recovery (new heartbeat time): Slack", rc == 1 and len(p) == 1)
+
+    rc, f, p = run(send=no)
+    ok("Slack refused: exit 1, issue opened, send NOT recorded", rc == 1 and f.log == [("create", "silent")] and f.state["silent"] == [])
+    rc, f2, p = run(fake=f)
+    ok("next run after a refused Slack: sends again and records it", rc == 1 and len(p) == 1 and f2.state["silent"] != [])
+    rc, f, p = run(fake=Fake({"unreadable": [("unreadable", t - h(1))]}))
+    ok("unreadable alerted 1 h ago, now stale: a different problem, Slack; old issue closed",
+       rc == 1 and len(p) == 1 and ("close", "unreadable") in f.log and ("create", "silent") in f.log, str(f.log))
+    rc, f, p = run(fake=Fake(readable=False))
+    ok("stale, alert state unreadable: Slack anyway, exit 1", rc == 1 and len(p) == 1 and f.log == [])
+    rc, f, p = run(fake=Fake(writable=False))
+    ok("stale, issue writes refused: Slack anyway, exit 1", rc == 1 and len(p) == 1)
+    rc, f, p = run(dry=True)
+    ok("dry run: exit 1, nothing written", rc == 1 and f.log == [])
+
+    fresh = datetime(2026, 12, 28, 9, 30, tzinfo=timezone.utc)
+    rc, f, p = run(now=fresh)
+    ok("fresh: exit 0, no Slack, no writes", rc == 0 and p == [] and f.log == [])
+    rc, f, p = run(now=fresh, fake=Fake({"silent": [(key, t - h(30))], "unset": []}))
+    ok("fresh after an outage: closes both alert issues, says the mini is back once",
+       rc == 0 and len(p) == 1 and "is back" in p[0] and f.log == [("close", "silent"), ("close", "unset")], str(f.log))
+    rc, f, p = run(now=fresh, fake=Fake({"silent": []}), dry=True)
+    ok("fresh, dry run: closes nothing", rc == 0 and f.log == [] and p == [])
+    rc, f, p = run(now=fresh, fake=Fake(readable=False))
+    ok("fresh, alert state unreadable: still exit 0", rc == 0 and p == [])
+
+    rc, f, p = run(read=down)
+    ok("unreadable: exit 2, Slack", rc == 2 and len(p) == 1 and f.log[0] == ("create", "unreadable"))
+    rc, f, p = run(read=down, fake=Fake({"silent": [(key, t - h(1))]}))
+    ok("unreadable during an outage: the silent alert issue stays open", rc == 2 and ("close", "silent") not in f.log, str(f.log))
+    rc, f, p = run(fake=f)
+    ok("readable again, still silent: no second Slack for the same outage; unreadable issue closed",
+       rc == 1 and p == [] and ("close", "unreadable") in f.log, f"{p} {f.log}")
+    rc, f, p = run(read=lambda _: {"body": '```json\n{"at": "2026-12-28T09:00:00"}\n```'})
+    ok("heartbeat without a timezone: exit 3, Slack, no crash", rc == 3 and len(p) == 1)
+    rc, f, p = run(read=down, fake=Fake({"unreadable": [("unreadable", t - h(1))]}))
+    ok("unreadable, Slack sent 1 h ago: still exit 2 (red), no second Slack", rc == 2 and p == [])
+    ok("no body: exit 3", run(read=lambda _: {"body": None})[0] == 3)
+    rc, f, p = run(read=lambda _: {"body": "edited by hand"})
+    ok("body without a heartbeat block: exit 3, Slack", rc == 3 and len(p) == 1 and f.log[0] == ("create", "no-heartbeat"))
+    rc, f, p = run(now=t - h(27))
+    ok("heartbeat a day in the future: exit 3, not a pass", rc == 3 and "future" in p[0])
+    ok("heartbeat 5 min ahead (clock skew): fresh", run(now=datetime(2026, 12, 28, 8, 55, tzinfo=timezone.utc))[0] == 0)
+
+    os.environ.pop("SLACK_WEBHOOK_URL")
+    rc, f, p = run(now=fresh, send=slack)
+    ok("fresh but no webhook: exit 4, alert issue opened", rc == 4 and f.log == [("create", "no-webhook")], f"{rc} {f.log}")
+    ok("fresh, no webhook, dry run: exit 0", run(now=fresh, send=slack, dry=True)[0] == 0)
+
+
+def selftest():
+    failed, n = [0], [0]
+
+    def ok(name, cond, detail=""):
+        n[0] += 1
+        if not cond:
+            failed[0] += 1
+            print(f"  FAIL {name} {detail}", file=sys.stderr)
+
+    _pure_cases(ok)
     saved = {k: os.environ.get(k) for k in ("HEARTBEAT_ISSUE", "SLACK_WEBHOOK_URL")}
     out = sys.stdout
     sys.stdout = open(os.devnull, "w")
     try:
-        os.environ["SLACK_WEBHOOK_URL"] = "https://example.invalid/hook"
-        os.environ.pop("HEARTBEAT_ISSUE", None)
-        rc, f, p = run()
-        ok("variable unset: exit 3, Slack, issue opened and send recorded",
-           rc == 3 and len(p) == 1 and f.log == [("create", "unset"), ("comment", "unset")], f"{rc} {f.log}")
-        rc, f, p = run(fake=Fake({"unset": [("unset", t - h(2))]}))
-        ok("variable unset, Slack sent 2 h ago: still exit 3 (red), no second Slack", rc == 3 and p == [] and f.log == [])
-        os.environ["HEARTBEAT_ISSUE"] = " "
-        ok("variable blank: exit 3", run()[0] == 3)
-        os.environ["HEARTBEAT_ISSUE"] = "5"
-
-        rc, f, p = run()
-        ok("stale: exit 1, Slack, issue opened and send recorded",
-           rc == 1 and len(p) == 1 and "silent for 3 h" in p[0] and f.log == [("create", "silent"), ("comment", "silent")])
-        ok("stale at any run time: exit 1 (no alert window to miss)", run(now=t + timedelta(hours=7, minutes=41))[0] == 1)
-        key = "silent@2026-12-28T09:00:00Z"
-        rc, f, p = run(fake=Fake({"silent": [(key, t - timedelta(minutes=30))]}))
-        ok("stale, Slack sent 30 min ago: exit 1 (red), no second Slack", rc == 1 and p == [] and f.log == [])
-        rc, f, p = run(now=t + h(72), fake=Fake({"silent": [(key, t + h(47))]}))
-        ok("stale 3 days, last Slack 25 h ago: daily reminder", rc == 1 and len(p) == 1 and f.log == [("comment", "silent")])
-        rc, f, p = run(fake=Fake({"silent": [("silent@2026-12-27T20:00:00Z", t - h(3))]}))
-        ok("stale again after an unseen recovery (new heartbeat time): Slack", rc == 1 and len(p) == 1)
-
-        rc, f, p = run(send=no)
-        ok("Slack refused: exit 1, issue opened, send NOT recorded", rc == 1 and f.log == [("create", "silent")] and f.state["silent"] == [])
-        rc, f2, p = run(fake=f)
-        ok("next run after a refused Slack: sends again and records it", rc == 1 and len(p) == 1 and f2.state["silent"] != [])
-        rc, f, p = run(fake=Fake({"unreadable": [("unreadable", t - h(1))]}))
-        ok("unreadable alerted 1 h ago, now stale: a different problem, Slack; old issue closed",
-           rc == 1 and len(p) == 1 and ("close", "unreadable") in f.log and ("create", "silent") in f.log, str(f.log))
-        rc, f, p = run(fake=Fake(readable=False))
-        ok("stale, alert state unreadable: Slack anyway, exit 1", rc == 1 and len(p) == 1 and f.log == [])
-        rc, f, p = run(fake=Fake(writable=False))
-        ok("stale, issue writes refused: Slack anyway, exit 1", rc == 1 and len(p) == 1)
-        rc, f, p = run(dry=True)
-        ok("dry run: exit 1, nothing written", rc == 1 and f.log == [])
-
-        fresh = datetime(2026, 12, 28, 9, 30, tzinfo=timezone.utc)
-        rc, f, p = run(now=fresh)
-        ok("fresh: exit 0, no Slack, no writes", rc == 0 and p == [] and f.log == [])
-        rc, f, p = run(now=fresh, fake=Fake({"silent": [(key, t - h(30))], "unset": []}))
-        ok("fresh after an outage: closes both alert issues, says the mini is back once",
-           rc == 0 and len(p) == 1 and "is back" in p[0] and f.log == [("close", "silent"), ("close", "unset")], str(f.log))
-        rc, f, p = run(now=fresh, fake=Fake({"silent": []}), dry=True)
-        ok("fresh, dry run: closes nothing", rc == 0 and f.log == [] and p == [])
-        rc, f, p = run(now=fresh, fake=Fake(readable=False))
-        ok("fresh, alert state unreadable: still exit 0", rc == 0 and p == [])
-
-        rc, f, p = run(read=down)
-        ok("unreadable: exit 2, Slack", rc == 2 and len(p) == 1 and f.log[0] == ("create", "unreadable"))
-        rc, f, p = run(read=down, fake=Fake({"silent": [(key, t - h(1))]}))
-        ok("unreadable during an outage: the silent alert issue stays open", rc == 2 and ("close", "silent") not in f.log, str(f.log))
-        rc, f, p = run(fake=f)
-        ok("readable again, still silent: no second Slack for the same outage; unreadable issue closed",
-           rc == 1 and p == [] and ("close", "unreadable") in f.log, f"{p} {f.log}")
-        rc, f, p = run(read=lambda _: {"body": '```json\n{"at": "2026-12-28T09:00:00"}\n```'})
-        ok("heartbeat without a timezone: exit 3, Slack, no crash", rc == 3 and len(p) == 1)
-        rc, f, p = run(read=down, fake=Fake({"unreadable": [("unreadable", t - h(1))]}))
-        ok("unreadable, Slack sent 1 h ago: still exit 2 (red), no second Slack", rc == 2 and p == [])
-        ok("no body: exit 3", run(read=lambda _: {"body": None})[0] == 3)
-        rc, f, p = run(read=lambda _: {"body": "edited by hand"})
-        ok("body without a heartbeat block: exit 3, Slack", rc == 3 and len(p) == 1 and f.log[0] == ("create", "no-heartbeat"))
-        rc, f, p = run(now=t - h(27))
-        ok("heartbeat a day in the future: exit 3, not a pass", rc == 3 and "future" in p[0])
-        ok("heartbeat 5 min ahead (clock skew): fresh", run(now=datetime(2026, 12, 28, 8, 55, tzinfo=timezone.utc))[0] == 0)
-
-        os.environ.pop("SLACK_WEBHOOK_URL")
-        rc, f, p = run(now=fresh, send=slack)
-        ok("fresh but no webhook: exit 4, alert issue opened", rc == 4 and f.log == [("create", "no-webhook")], f"{rc} {f.log}")
-        ok("fresh, no webhook, dry run: exit 0", run(now=fresh, send=slack, dry=True)[0] == 0)
+        _check_cases(ok)
     finally:
         sys.stdout.close()
         sys.stdout = out
