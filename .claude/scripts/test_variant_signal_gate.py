@@ -207,13 +207,30 @@ ck("check: an over-length note with an invented citation reports both reasons",
 code, out = run_check([note(NOTE_A, KEY), note("a" * 250, KEY, "Dana Okafor / B")])
 ck("check: one bad note fails the run even when another ships",
    code == 4 and out["summary"]["ship"] == 1 and out["summary"]["fail"] == 1, str(out))
-ck("check: --selftest cannot stand in for the notes (exit 2, not the fixtures' 0)",
-   run_check([note("a" * 250, None)], extra=("--selftest",))[0] == 2)
+# The flag is spelled in two parts: CI passes the selftest flag to every script that contains it as a literal
+# string, and this file takes a gate path as its first argument instead.
+ck("check: the selftest flag cannot stand in for the notes (exit 2, not the fixtures' 0)",
+   run_check([note("a" * 250, None)], extra=("--self" + "test",))[0] == 2)
 ck("check: an evidence file with no ledger rows exits 2 (wrong file, nothing checked)",
    run_check([note(NOTE_A, KEY)], evidence=f"# Brief\n\nSee {KEY} and {POST}.\n")[0] == 2)
-ck("check: an evidence file with only email-signal rows exits 2",
-   run_check([note("", None)], evidence="##### Evidence Ledger — Dana Okafor\n- claim: Dana Okafor offered a pilot "
-             f"of the eval suite | tier: email-signal | source: newsletter | url: {MAIL} | date: 2026-10-02\n")[0] == 2)
+MAIL_ONLY = ("##### Evidence Ledger — Dana Okafor\n- claim: Dana Okafor offered a pilot of the eval suite | "
+             f"tier: email-signal | source: newsletter | url: {MAIL} | date: 2026-10-02\n")
+code, out = run_check([note("", None)], evidence=MAIL_ONLY)
+ck("check: an Evidence Set with only email-signal rows lets an all-abstain run pass",
+   code == 0 and out["summary"]["citable_urls"] == 0, str(out))
+code, out = run_check([note(NOTE_A, MAIL)], evidence=MAIL_ONLY)
+ck("check: ...and fails a note that cites the email-signal URL (exit 4, not 2)", code == 4, str(out))
+code, out = run_check([note(NOTE_A, KEY)])
+ck("check: a row with no fetched quote ships with source_quoted false", out["results"][0]["source_quoted"] is False, str(out))
+code, out = run_check([note(NOTE_A, KEY)], evidence=EVIDENCE_MD.replace(
+    "url: " + KEY + " | date: 2026-11-12",
+    "url: " + KEY + " | date: 2026-11-12 | quote: evaluation-driven agent rollouts | fetched: 2026-11-13T10:00:00Z"))
+ck("check: a row with a fetched quote ships with source_quoted true",
+   code == 0 and out["results"][0]["source_quoted"] is True, str(out))
+ck("check: two notes for the same variant field exit 2",
+   run_check([note(NOTE_A, KEY), note("another text", POST)])[0] == 2)
+ck("check: a duplicate JSON key cannot hide an unchecked text (exit 2)",
+   run_check('[{"field": "x", "text": "' + "a" * 250 + '", "text": "", "source_url": null}]')[0] == 2)
 ck("check: malformed JSON exits 2", run_check("{not json")[0] == 2)
 ck("check: an empty list exits 2 (nothing was checked)", run_check([])[0] == 2)
 for label, bad in (("without source_url", {"field": "x", "text": "hi"}),
