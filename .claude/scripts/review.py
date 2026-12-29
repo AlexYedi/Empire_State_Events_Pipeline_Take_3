@@ -60,7 +60,8 @@ The rules the script enforces, so nobody has to remember them:
   substring is kept as a diagnostic and never applied, and each valid one is pre-checked against the ledger
   (content_ledger.py). `rank` gives each judge its own shuffled labels and no history; Claude's ballot comes from a
   fresh `claude -p`; Claude never breaks a tie; a failed judge leaves a visible two-judge result.
-* Context without the disk (YED-534, seat_context.py). origin/main is fetched and pinned per run. By default every
+* Context without the disk (YED-534, seat_context.py). origin/main is fetched and pinned per run (with
+  --no-repo-context nothing is fetched: the local origin/main is pinned, or the receipt says there is no pin). By default every
   seat also gets the file manifest at the pin and the diff pin...HEAD, computed here (Claude doesn't choose it);
   `--attach` adds tracked repo files. Each piece is gated, then the assembled prompt is gated. A seat may list up to
   5 repo paths in its `requests` field; the broker serves them from git objects at the pin in up to 2 follow-up
@@ -310,7 +311,16 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
     if not prelim_path or not os.path.isfile(prelim_path) or not open(prelim_path).read().strip():
         raise SystemExit("--prelim is required: write Claude's own judgment of the artifact BEFORE the seats run")
     prelim = open(prelim_path, encoding="utf-8").read()
-    pin = pin or sc.pin_main()                             # fetch, then pin origin/main for the whole run
+    pin_note = None
+    if not pin and repo_context:
+        pin = sc.pin_main()                                # fetch, then pin origin/main for the whole run
+    elif not pin:                                          # no repo context: never fetch (YED-612)
+        try:
+            pin = sc.pin_main(fetch=False)
+        except SystemExit as e:
+            pin_note = f"no pin, file requests are denied: {e}"
+            if attach:
+                raise so.Refused(f"--attach needs a pinned origin/main: {e}")
     att_text, att = sc.attachments(list(attach), pin=pin, working=attach_working)
     ctx_text, ctx = sc.repo_context(pin, diff=True) if repo_context else ("", {})
     context = "\n\n".join(x for x in (ctx_text, att_text) if x)
@@ -331,6 +341,8 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                "roles": roles, "seats": {}, "findings": [], "dispositions": {}, "started_at": now(),
                "prior_run": os.path.basename(prior) if prior else None, "pin": pin, "attachments": att,
                "repo_context": ctx, "diff_coverage": coverage, "fetches": [], "outbound": []}
+    if pin_note:
+        receipt["pin_note"] = pin_note
     json.dump(receipt, open(os.path.join(rd, "receipt.json"), "w"), indent=1)   # prelim is on disk first
     schema = schema_file()
 
@@ -395,12 +407,13 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
         prompts = {}
         for s in seats:
             reqs = requested(final[s], sent[s]) if final[s]["state"] == "reviewed" else []
-            stale = [p for p in reqs if p in no_serve]
+            stale = [p for p in reqs if not pin or p in no_serve]
             if stale:
+                why = ("changed on this branch: the origin/main copy is stale; the change is in the diff" if pin
+                       else "no pin: the local origin/main is not available")
                 receipt["fetches"].append({"seat": s, "round": None, "requests": [
-                    {"path": p, "status": "denied", "reason": "changed on this branch: the origin/main copy is stale; "
-                     "the change is in the diff", "sha256": None, "bytes": None} for p in stale]})
-            reqs = [p for p in reqs if p not in no_serve]
+                    {"path": p, "status": "denied", "reason": why, "sha256": None, "bytes": None} for p in stale]})
+            reqs = [p for p in reqs if p not in stale]
             if not reqs:
                 continue
             tb = None
@@ -432,7 +445,7 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                 final[s] = dict(final[s], note=f"fetch round {k} failed ({r['state']}); earlier findings kept")
     for s in seats:                                        # still asking after the cap: logged, never served
         left = [p for p in (requested(final[s], sent[s]) if final[s]["state"] == "reviewed" else [])
-                if p not in no_serve]
+                if pin and p not in no_serve]
         if left:
             receipt["fetches"].append({"seat": s, "round": None, "requests": [
                 {"path": p, "status": "denied", "reason": "fetch-round cap reached", "sha256": None, "bytes": None}
@@ -699,6 +712,8 @@ def write_digest(rd: str):
                  "file requests: "
                  f"{sum(q['status'] == 'served' for q in reqs)} served, {sum(q['status'] != 'served' for q in reqs)} "
                  "denied (reasons in receipt.json)")
+    elif r.get("pin_note"):
+        L.append(f"- context: {r['pin_note']}")
     open(os.path.join(rd, "digest.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
 
 
@@ -758,7 +773,8 @@ def selftest() -> bool:
                   "tamper cases still run)")
         try:
             rd = run(art, "planning", pre, seats=["gemini", "codex"], swap=False,
-                     repo_context=not shallow)                                      # repo_context defaults on
+                     repo_context=not shallow,                                      # repo_context defaults on
+                     pin=sc.pin_main() if shallow else None)    # a shallow clone may have no local origin/main yet
         except so.Refused as e:
             check(f"default context path: the run must not stop at the gate ({e})", False)
             return False
@@ -2317,6 +2333,60 @@ def pr_selftest(check) -> None:
           set(mapping) == {"V1", "V2"} and "Gemini" not in body and "visibility" not in body)
 
 
+def no_fetch_selftest(check) -> None:
+    """YED-612: `run` without repo context never fetches (a broken local ref makes fetch fail); the default path
+    still does. Git and the seats are faked: no network."""
+    global call_seat, LOG
+    tmp = tempfile.mkdtemp(prefix="nofetch-selftest-")
+    art = os.path.join(tmp, "a.md")
+    open(art, "w").write("visibility: public\n# A plan\nShip it.\n")
+    pre = os.path.join(tmp, "p.md")
+    open(pre, "w").write("Stub prelim.")
+    fake_pin, calls, have_main = "a" * 40, [], True
+
+    def fake_git(repo, *args, text=False):
+        calls.append(args[0])
+        good = args[0] == "fetch" or (args[0] == "rev-parse" and have_main)
+        out = fake_pin + "\n" if good else ""
+        return sc.subprocess.CompletedProcess(args, 0 if good else 1, out if text else out.encode(),
+                                              "" if text else b"")
+
+    def stub(seat, prompt, schema, timeout_s):
+        reqs = [] if have_main else [FETCH_PATH]
+        reply = json.dumps({"checked": "stub", "requests": reqs, "findings": []})
+        return {"state": "reviewed", "reply": reply, "reply_sha256": sha(reply), "raw": {}, "seconds": 0,
+                **parse_findings(reply)}
+
+    def go(**kw):
+        calls.clear()
+        return run(art, "planning", pre, seats=["codex"], swap=False, **kw)
+
+    saved = (call_seat, so.ALT_DIR, LOG, sc._git, sc.repo_context)
+    call_seat, so.ALT_DIR, LOG = stub, tmp, os.path.join(tmp, "log.jsonl")
+    sc._git, sc.repo_context = fake_git, lambda pin, **kw: ("", {"parts": [], "withheld": []})
+    try:
+        r = load(go(repo_context=False))
+        check("no repo context: no fetch, pinned to the local origin/main",
+              "fetch" not in calls and r["pin"] == fake_pin and "pin_note" not in r)
+        go()
+        check("default path: still fetches origin main", "fetch" in calls)
+        have_main = False
+        rd = go(repo_context=False)
+        r = load(rd)
+        recs = [q for f in r["fetches"] for q in f["requests"]]
+        check("no local origin/main: the run goes on with no pin, says so, and denies file requests",
+              "fetch" not in calls and r["pin"] is None and "no pin" in r["pin_note"]
+              and [q["status"] for q in recs] == ["denied"] and "no pin" in recs[0]["reason"] and verify(rd, quiet=True))
+        try:
+            go(repo_context=False, attach=[art])
+            refused = False
+        except so.Refused:
+            refused = True
+        check("no local origin/main: --attach is refused", refused)
+    finally:
+        call_seat, so.ALT_DIR, LOG, sc._git, sc.repo_context = saved
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -2331,7 +2401,7 @@ def main(argv):
                    help="allow an --attach file whose working copy differs from origin/main, if its own first line "
                         "is `visibility: public`")
     p.add_argument("--no-repo-context", dest="repo_context", action="store_false",
-                   help="leave out the file manifest and the origin/main...HEAD diff")
+                   help="leave out the file manifest and the origin/main...HEAD diff; no git fetch")
     d = sub.add_parser("dispose"); d.add_argument("run"); d.add_argument("id"); d.add_argument("disposition")
     d.add_argument("--note", required=True); d.add_argument("--evidence"); d.add_argument("--remainder")
     d.add_argument("--same-as", help="this finding is the same issue as another seat's finding ID")
@@ -2395,7 +2465,7 @@ def main(argv):
             def check(name, cond):
                 box["ok"] &= bool(cond)
                 print(("ok  " if cond else "FAIL"), name)
-            for t in (rank_selftest, loop_selftest, round2_selftest, x9_selftest, pr_selftest):
+            for t in (rank_selftest, loop_selftest, round2_selftest, x9_selftest, pr_selftest, no_fetch_selftest):
                 t(check)
             ok &= box["ok"]
             print("selftest", "PASS" if ok else "FAIL"); return 0 if ok else 1
