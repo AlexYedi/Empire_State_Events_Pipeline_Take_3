@@ -17,10 +17,29 @@ Source: docs/archive/notes/eric-coldoutboundskills-harvest-2026-09-24.md §3 row
 row ids to Evidence-Set URLs per Alex's PR #243 second-look review (briefs are Notion
 pages with sections, not rows with ids — a row-id scheme would force invented citations).
 
-Offline proof: python3 .claude/scripts/test_variant_signal_gate.py
+The gate for real notes (YED-671):
+  python3 .claude/scripts/variant_signal_gate.py check --notes NOTES.json --evidence EVIDENCE.md
+NOTES.json is a list of the notes about to be written, one per variant field:
+  [{"field": "Dana Okafor / A", "text": "<the note>", "source_url": "<Evidence Ledger url>"},
+   {"field": "Dana Okafor / B", "text": "", "source_url": null}]
+EVIDENCE.md is the event's Evidence Set as /event-deep-research Step 4.2a saved it
+(.claude/.state/research/<slug>.evidence.md). A URL is citable only when it is the `url:` of a
+web-verified Evidence Ledger row there, read by the same parser that stages those rows as claims
+(substrate.parse_ledger). Links in the Scan head or in prose, email-signal rows and notion-prior rows
+are not citable. The match is exact. Each note must pass `gate_variant` and be at most 200 characters
+(PLAT-05). Prints JSON, naming for each shipped note the ledger(s) its URL sits in. Exit 0 = every
+note ships or abstains; exit 4 = at least one fails (nothing is written to Notion until it is fixed
+or emptied); exit 2 = unreadable input, or an evidence file with no Evidence Ledger rows at all.
+`source_quoted: false` on a shipped note means its row has no fetched quote (an unapproved candidate):
+the URL is in the ledger, the claim is not yet verified, so open the source before the note goes out.
+
+Regression tests (fixtures only; they prove the gate's logic, not a note):
+               python3 .claude/scripts/test_variant_signal_gate.py
 Selftest:      python3 .claude/scripts/variant_signal_gate.py --selftest
 """
+import argparse
 import datetime
+import json
 import re
 import sys
 
@@ -165,6 +184,92 @@ def _is_decimal(tok):
     return "." in tok
 
 
+# --- check: the gate run on the real notes (YED-671) ------------------------
+
+NOTE_CAP = 200          # PLAT-05: LinkedIn free-plan connection-request note limit. Not a flag on purpose.
+
+
+def check_notes(notes, ledger_rows, cap=NOTE_CAP):
+    """Gate every note against the Evidence Ledger rows it may cite, and against the character cap.
+
+    notes: [{field, text, source_url}]. ledger_rows: dicts with "url", "tier" and "entity" (the shape
+    substrate.parse_ledger returns); only web_verified rows are citable. Returns {"results", "summary"}.
+    A result fails when gate_variant fails or the text is longer than cap. Length is counted on the
+    text as given, spaces and punctuation included, in UTF-16 units (the stricter count: an emoji is 2).
+    Raises ValueError on a malformed note, so a record that cannot be checked is never reported as passed."""
+    citable, quoted = {}, set()
+    for r in ledger_rows:
+        if r.get("tier") == "web_verified" and r.get("url"):
+            citable.setdefault(r["url"], [])
+            if r.get("entity") and r["entity"] not in citable[r["url"]]:
+                citable[r["url"]].append(r["entity"])
+            if r.get("quote"):
+                quoted.add(r["url"])
+    evidence = [{"url": u} for u in citable]
+    results, seen = [], set()
+    for i, note in enumerate(notes):
+        if not isinstance(note, dict) or set(note) != {"field", "text", "source_url"}:
+            raise ValueError(f"note {i}: each note is an object with exactly field, text and source_url")
+        field, text, url = note["field"], note["text"], note["source_url"]
+        if not isinstance(field, str) or not field.strip():
+            raise ValueError(f"note {i}: field names the person and variant, e.g. 'Dana Okafor / A'")
+        if field.strip() in seen:
+            raise ValueError(f"note {i}: two notes are named {field.strip()!r}; one note per variant field")
+        seen.add(field.strip())
+        if not isinstance(text, str):
+            raise ValueError(f"note {i} ({field}): text must be a string (the empty string to abstain)")
+        if url is not None and (not isinstance(url, str) or not url.strip()):
+            raise ValueError(f"note {i} ({field}): source_url must be a URL, or null to abstain")
+        url = url.strip() if url else None
+        res = gate_variant(text, url, evidence)
+        chars = len(text.encode("utf-16-le")) // 2
+        reasons = [] if res["verdict"] != "fail" else [res["reason"]]
+        if chars > cap:
+            reasons.append(f"{chars} characters, {chars - cap} over the {cap}-character cap")
+        verdict = "fail" if reasons else res["verdict"]
+        results.append({"field": field.strip(), "source_url": url, "ledgers": citable.get(url, []),
+                        # False: the row has no fetched quote, so it is an unapproved candidate (Step 3.5); open the source
+                        "source_quoted": url in quoted if url in citable else None, "chars": chars,
+                        "verdict": verdict, "reason": "; ".join(reasons) or res["reason"]})
+    count = lambda v: sum(r["verdict"] == v for r in results)      # noqa: E731
+    return {"check": "connection_notes", "cap": cap, "results": results,
+            "summary": {"notes": len(results), "ship": count("ship"), "abstain": count("abstain"),
+                        "fail": count("fail"), "citable_urls": len(citable)}}
+
+
+def _no_duplicate_keys(pairs):
+    """json.load keeps the last of two equal keys; a hidden first "text" would go unchecked."""
+    keys = [k for k, _ in pairs]
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        raise ValueError(f"duplicate key(s) {dup} in one note")
+    return dict(pairs)
+
+
+def cmd_check(argv):
+    p = argparse.ArgumentParser(prog="variant_signal_gate.py check")
+    p.add_argument("--notes", required=True, help="JSON list of {field, text, source_url}")
+    p.add_argument("--evidence", required=True,
+                   help="the event's Evidence Set file (.claude/.state/research/<slug>.evidence.md)")
+    a = p.parse_args(argv)
+    try:
+        import os
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from substrate import parse_ledger      # the parser that stages these rows as claims: one reading of a ledger
+        notes = json.load(open(a.notes, encoding="utf-8"), object_pairs_hook=_no_duplicate_keys)
+        if not isinstance(notes, list) or not notes:
+            raise ValueError("--notes must be a non-empty JSON list")
+        rows, skipped = parse_ledger(open(a.evidence, encoding="utf-8").read())
+        if not rows and not skipped:        # no ledger row of any tier: the wrong file, so nothing can be checked
+            raise ValueError(f"{a.evidence} has no Evidence Ledger rows; is it the event's .evidence.md?")
+        out = check_notes(notes, rows)
+    except (OSError, ValueError) as e:      # json.JSONDecodeError and UnicodeDecodeError are ValueErrors
+        print(f"variant_signal_gate check: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(out | {"notes_file": a.notes, "evidence": a.evidence}, indent=1, ensure_ascii=False))
+    return 4 if out["summary"]["fail"] else 0
+
+
 # --- selftest -------------------------------------------------------------
 
 def _selftest():
@@ -212,6 +317,19 @@ def _selftest():
                                               "fact": "no digits in this fact"})),
         ("is_hedge catches TBD", True, is_hedge("TBD")),
     ]
+    rows = [{"url": "https://example.com/dana-agent-keynote", "tier": "web_verified", "entity": "Dana Okafor"},
+            {"url": "https://example.com/dana-thread", "tier": "email_signal", "entity": "Dana Okafor"}]
+    one = lambda text, url: check_notes([{"field": "x", "text": text, "source_url": url}], rows)["results"][0]  # noqa: E731
+    cases += [
+        ("check: a cited note of 200 characters ships", "ship", one("a" * 200, rows[0]["url"])["verdict"]),
+        ("check: a cited note of 201 characters fails", "fail", one("a" * 201, rows[0]["url"])["verdict"]),
+        ("check: 199 letters plus one emoji is 201 and fails", "fail",
+         one("a" * 199 + "\U0001F680", rows[0]["url"])["verdict"]),
+        ("check: a URL in no ledger row fails", "fail", one("Your keynote", "https://example.com/other")["verdict"]),
+        ("check: an email-signal row is not citable", "fail", one("Your note to me", rows[1]["url"])["verdict"]),
+        ("check: an empty note with no citation abstains", "abstain", one("", None)["verdict"]),
+        ("check: the result names the ledger the URL sits in", ["Dana Okafor"], one("Your keynote", rows[0]["url"])["ledgers"]),
+    ]
     ok = 0
     for name, want, got in cases:
         passed = want == got
@@ -222,7 +340,9 @@ def _selftest():
 
 
 if __name__ == "__main__":
-    if "--selftest" in sys.argv:
+    if len(sys.argv) > 1 and sys.argv[1] == "check":      # before --selftest: a check never passes on fixtures
+        sys.exit(cmd_check(sys.argv[2:]))
+    if sys.argv[1:] == ["--selftest"]:
         sys.exit(0 if _selftest() else 1)
     print(__doc__)
     sys.exit(2)

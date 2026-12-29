@@ -20,8 +20,9 @@ Rules for agents opening PRs:
 - The agent account can't push `.github/workflows/**`, by design. For a workflow change, ask Alex to
   push it; the PR can still be opened as the agent.
 - When a PR falls behind `main`, run `gh pr update-branch <n>`. An unchanged diff keeps its approval.
-- `factory-tests` runs every `--selftest` script, every `.claude/scripts/test_*.py` and every
-  skill fixture. Run the ones you touched before pushing.
+- `factory-tests` runs `tests_command` in `.github/factory-tiers.json`: every `--selftest` script and `test_*.py`
+  under `.claude/scripts`, every skill fixture test, `.claude/evals/test_*.py`, `supabase/scripts/test_*.py` and the
+  `ops/mini-runner` selftests (YED-672). Run the ones you touched before pushing.
 - A new `.claude/scripts` file that a mini job (`ops/mini-runner/`) runs must be listed in T2;
   `test_factory_tiers.py` fails otherwise. It also fails when CODEOWNERS and the tiers disagree.
 

@@ -411,12 +411,12 @@ If person-research surfaces only one Tier 1 signal (e.g., they have a talk abstr
 
 ### Fact-before-prose + abstain-empty (Eric P1 — YED-220, added 2026-10-31)
 
-Every variant is built **from a cited Evidence-Set source** in the research brief — the model only turns facts a structured source has already proven into prose; it never establishes a fact:
+Every variant is built **from a cited Evidence-Set source** — a row of an `Evidence Ledger` in the event's saved Evidence Set, `.claude/.state/research/<slug>.evidence.md` (written by `/event-deep-research` Step 4.2a; it is not in the Notion brief, so read that file before drafting) — the model only turns facts a structured source has already proven into prose; it never establishes a fact:
 
-1. Each variant records `Source: [evidence-set URL] — [person/topic block]` in the presentation block — the Evidence-Set source it was built from (event-research Step 3 / ADR-5; briefs are pages with sections, not rows with ids). The gate checks the cited URL against the brief's Evidence Set, so an invented citation fails exactly like a missing one. No cited source, no variant.
+1. Each variant records `Source: [evidence-set URL] — [person/topic block]` in the presentation block — the Evidence-Set source it was built from (event-research Step 3 / ADR-5; briefs are pages with sections, not rows with ids). The gate (item 4) checks the cited URL against the Evidence Ledger rows of the event's saved Evidence Set, so an invented citation fails exactly like a missing one. No cited source, no variant.
 2. **No cited Evidence-Set source → the variant field is the EMPTY string and nothing ships.** Not "N/A", not "unknown", not "TBD", not a dash, not a hedge sentence — empty. (The "Variant B — skipped" line in the presentation block is presentation metadata; the field itself is `""`.)
 3. **Dates, counts, and enums are computed in code** from the source's machine values, never retyped as prose.
-4. Executable gate: `.claude/scripts/variant_signal_gate.py` (`gate_variant`) — offline proof: `python3 .claude/scripts/test_variant_signal_gate.py`.
+4. **Gate, run on the notes themselves (YED-671):** write every variant about to ship to `.claude/.state/research/<slug>.notes.json` (gitignored, beside the event's Evidence Set from `/event-deep-research` Step 4.2a) as `[{"field": "<Name> / A", "text": "<the note, exactly as it will be pasted>", "source_url": "<the url of an Evidence Ledger row>"}, ...]`; a skipped variant is `"text": "", "source_url": null`. Run `python3 .claude/scripts/variant_signal_gate.py check --notes .claude/.state/research/<slug>.notes.json --evidence .claude/.state/research/<slug>.evidence.md`. Exit 0 is required before the notes are shown to Alex or written to Notion, and the text shown and written is copied from that file, not retyped. Exit 4 lists each failing note: a citation that is not the `url:` of a web-verified ledger row (a Scan-head link, a link in prose, an email-signal or notion-prior row), prose with no citation, a hedge, or more than 200 characters. Exit 2 means nothing was checked (no evidence file on this machine for this event, or a malformed notes file): say so in the hand-off and ship no note until it runs. The parent session owns the notes file: fan-out sub-agents return drafts, the parent writes and gates them, and a note edited after Alex's review goes back into the file and through `check` before the Notion write. From the JSON output, copy each shipped note's `source_url` and `ledgers` into its `Source:` line in the presentation block, and read them: a URL from another person's ledger passes the check, and so does a row with `source_quoted: false` (no fetched quote; open the source before the note goes out). The check does not prove that the note says what the source says. `test_variant_signal_gate.py` tests the gate's logic on fixtures and checks no note.
 
 > Source: `docs/archive/notes/eric-coldoutboundskills-harvest-2026-09-24.md` §3 row 1 (coldoutboundskills `clay-playbooks/SKILL.md` rules 2–4).
 
@@ -525,11 +525,11 @@ Suggestion: [what kind of signal would unlock this]
 - Could NOT be sent to a different person by swapping the name
 - No anti-pattern phrases (see `outreach-templates.md` anti-pattern table)
 - No CTA ("let's chat", "coffee", "would love to connect", "20 min call")
-- **Character count ≤ 200** (counted including spaces and punctuation, before submission to Alex)
+- **Character count ≤ 200** (counted including spaces and punctuation, before submission to Alex) — checked by `variant_signal_gate.py check` (below), which fails a note of 201 or more
 - Cold-email-personalization rubric score ≥80
 - Specific person-signal is cited (not just "your work at [Company]")
 - **Source-check (added 2026-05-26):** any claim about the person's or their firm's thesis/positioning is source-backed — don't assert an unverified brief claim in a note the person may read
-- **Cites its Evidence-Set source (added 2026-10-31, Eric P1):** each variant names the Evidence-Set URL + person/topic block it was built from; a variant with no cited source has an EMPTY field (never "N/A" or a hedge) and nothing ships — gate: `python3 .claude/scripts/test_variant_signal_gate.py`
+- **Cites its Evidence-Set source (added 2026-10-31, Eric P1):** each variant names the Evidence-Set URL + person/topic block it was built from; a variant with no cited source has an EMPTY field (never "N/A" or a hedge) and nothing ships — gate: `python3 .claude/scripts/variant_signal_gate.py check --notes .claude/.state/research/<slug>.notes.json --evidence .claude/.state/research/<slug>.evidence.md` must exit 0
 - **Fan-out discipline (added 2026-10-31, Eric P5):** multi-speaker runs go sample 1 → batch of 10 → prompt LOCKS after 2 consecutive zero-edit rounds → only then do remaining people fan out to parallel sub-agents; the first 1 + 10 always run inline (see the approval-loop section above)
 
 ---
