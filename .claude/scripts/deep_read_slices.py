@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """deep_read_slices — Step 4.5a of /event-deep-research: cut the synthesizer's Evidence Set into one evidence slice per
-Deep-Read section, and give The Frame a code-built source index (YED-476).
+Deep-Read section, and give every slice a code-built source index (YED-476, YED-600).
 
 Why the index: the synthesizer writes The Frame as a short pointer summary with no URLs, while the URLs sit in the
 Evidence Ledgers under the other sections. Rendered from its slice alone, The Frame footnoted every fact as "URL not in
@@ -8,6 +8,8 @@ pack" (Dec 8-10 2026 run: 0/22 Frame endnotes carried a URL). With every URL-car
 "Sources available" list, the same renderer cited 35/35 with a URL, all 35 present verbatim in the index, and its gap
 notes turned from plumbing noise into real findings (A/B 2026-11-21, n=3 events, one Opus render each). Code builds the
 index, so a URL that exists in any ledger always reaches the Frame renderer; no prompt has to remember to copy it.
+Every other non-empty slice gets the same index (YED-600), so no section reports "no URL" for a source that another
+section cites.
 
   python3 .claude/scripts/deep_read_slices.py --evidence <slug>.evidence.md --out-dir <scratch>/<slug>.slices
       writes one file per section (01-the-frame.md ... 05-cross-event-threads.md) and prints sizes;
@@ -67,7 +69,8 @@ def source_index(evidence: str) -> list[str]:
 
 def section_slices(evidence: str) -> dict[str, str]:
     """Split on the exact '### <Section>' headings. Raises SliceError if any of the five is missing or repeated.
-    A section whose body is empty or EMPTY comes back as '' (the renderer skips it)."""
+    A section whose body is empty or EMPTY comes back as '' (the renderer skips it); The Frame is the exception
+    when there is a source index to carry."""
     lines = evidence.splitlines(keepends=True)
     starts = [(i, line[4:].strip()) for i, line in enumerate(lines) if line.startswith("### ") and line[4:].strip() in SECTIONS]
     names = [n for _, n in starts]
@@ -83,9 +86,11 @@ def section_slices(evidence: str) -> dict[str, str]:
         out[name] = "" if body in ("", EMPTY) else f"### {name}\n{body}"
     idx = source_index(evidence)
     if idx:
-        out["The Frame"] = (out["The Frame"] or "### The Frame") + (
+        block = (
             "\n\n#### Sources available (every URL-carrying Evidence Ledger row in this event's Evidence Set; cite from these)\n"
             + "\n".join(idx))
+        out["The Frame"] = out["The Frame"] or "### The Frame"
+        out = {name: body + block if body else "" for name, body in out.items()}
     return {name: out[name] for name in SECTIONS}
 
 
@@ -102,7 +107,10 @@ def selftest() -> bool:
         ("index: URL rows only, de-duplicated", source_index(ev) == [
             "- [X] X grew — Blog · 2026-11-01 · https://x.example/a",
             "- [Acme] Acme raised $4M — TC · 2026-10-01 · https://tc.example/b"]),
-        ("Frame slice carries the index", "https://tc.example/b" in s["The Frame"] and "Sources available" in s["The Frame"]),
+        ("every non-empty slice carries the index", all(
+            text in s[name]
+            for name in SECTIONS if name != "People"
+            for text in ("Sources available", "https://x.example/a", "https://tc.example/b"))),
         ("an unrelated ### heading stays with the section it follows", "noise" in s["Companies"] and "noise" not in s["People"]),
         ("an empty section comes back empty", s["People"] == ""),
     ]
