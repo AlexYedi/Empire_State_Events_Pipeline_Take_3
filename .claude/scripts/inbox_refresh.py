@@ -407,6 +407,23 @@ def cmd_hits(a) -> int:
 
 # ---------- header gate (code reads the RAW message; the model's claim plays no part) ----------
 
+# Copied from single_sender() in email_channel.py; keep the two rules the same.
+def single_sender(raw: str) -> tuple[str, str]:
+    """(display name, address) only when From names exactly one well-formed address, else ("", "").
+
+    parseaddr alone differs by interpreter: CVE-2023-27043-patched builds return ("", "") for
+    "a@x, b@y", older ones return the first address. getaddresses() splits the list on every version;
+    we accept one entry with one "@" and nothing else."""
+    pairs = [(n, a) for n, a in email.utils.getaddresses([raw or ""]) if n or a]
+    if len(pairs) != 1:
+        return "", ""
+    name, addr = pairs[0]
+    local, at, domain = (addr or "").strip().partition("@")
+    if not at or not local or not domain or "@" in domain or any(c.isspace() for c in addr.strip()):
+        return "", ""
+    return name, addr.strip()
+
+
 def parse_raw(out: str, want_id: str) -> dict | None:
     d = tool_json(out)
     if not d or str(d.get("id")) != want_id or not d.get("raw"):
@@ -416,7 +433,7 @@ def parse_raw(out: str, want_id: str) -> dict | None:
         msg = email.message_from_bytes(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)), policy=email.policy.default)
     except Exception:
         return None
-    name, addr = email.utils.parseaddr(str(msg.get("From", "")))
+    name, addr = single_sender(str(msg.get("From", "")))
     list_id = str(msg.get("List-Id", "") or "")
     lid = re.search(r"<([^>]+)>", list_id)
     post = re.search(r"<(https?://[^>]+)>", str(msg.get("List-Post", "") or ""))
@@ -722,6 +739,14 @@ def selftest() -> bool:
     ck("gate: RAW for a different message id is ignored", parse_raw(raw_msg("M9", "List-Id: <x.y>\r\n"), "M1") is None)
     ck("gate: no list headers → private", not (lambda r: r["has_list_id"] or r["has_list_unsubscribe"])(
         parse_raw(raw_msg("M1", "X-Other: 1\r\n"), "M1")))
+
+    def publisher_of(sender):
+        b = f"From: {sender}\r\nSubject: s\r\n\r\nx\r\n".encode()
+        return parse_raw(json.dumps({"id": "M1", "raw": base64.urlsafe_b64encode(b).decode()}), "M1")["publisher"]
+
+    ck("from: a normal single address parses", publisher_of("Example News <news@x.example>") == "Example News")
+    ck("from: two addresses give no sender", publisher_of("a@x.example, b@y.example") == "")
+    ck("from: no @ gives no sender", publisher_of("newsletter") == "")
     prompt = open(os.path.join(run, "resolve.prompt.txt")).read()
     ck("resolver input carries no body text and no address", "body text" not in prompt and "@substack" not in prompt)
 
