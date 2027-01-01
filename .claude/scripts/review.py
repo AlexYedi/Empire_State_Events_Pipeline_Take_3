@@ -2420,7 +2420,10 @@ def main(argv):
     q.add_argument("--attach", action="append", default=[]); q.add_argument("--attach-working", action="store_true")
     b = sub.add_parser("bundle"); b.add_argument("variants", nargs="+"); b.add_argument("--out", required=True)
     u = sub.add_parser("usage"); u.add_argument("--days", type=float, default=7)
-    ck = sub.add_parser("choose"); ck.add_argument("run"); ck.add_argument("label"); ck.add_argument("--note")
+    ck = sub.add_parser("choose")
+    ck.add_argument("run")
+    ck.add_argument("label")
+    ck.add_argument("--note")
     e = sub.add_parser("edit"); e.add_argument("drafts"); e.add_argument("--ledger", required=True)
     e.add_argument("--sources", required=True); e.add_argument("--label", default="post")
     e.add_argument("--seats", default="gemini,codex"); e.add_argument("--timeout", type=int, default=600)
@@ -2484,7 +2487,8 @@ def main(argv):
             try:
                 print(json.dumps(choose(a.run, a.label, a.note), ensure_ascii=False, indent=1))
             except (OSError, ValueError) as e:
-                print(f"choose: {e}", file=sys.stderr); return 2
+                print(f"choose: {e}", file=sys.stderr)
+                return 2
         elif a.cmd == "edit":
             rd = edit(a.drafts, a.ledger, a.sources, a.label, tuple(a.seats.split(",")), a.timeout, a.format,
                       a.channel, a.x_mode, a.with_rank)
