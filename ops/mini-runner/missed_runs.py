@@ -14,8 +14,11 @@ Two checks, from files that already exist (the schedules in ~/Library/LaunchAgen
 Jobs that run many times a day are not checked for "missed": email has its own heartbeat, and build-dispatch feeds the
 cloud one. Runs every 15 min inside the gate-watch job. If that job stops too, this check is silent.
 
-Sends one Slack DM per batch of new findings. A missed run alerts once; a stuck one once a day. --state remembers what was
-sent, and only after Slack took it. --at replays a past moment (always a dry run). It starts, stops and repairs nothing.
+Sends new findings together as a Slack DM from the ESEP bot (alert.slack_dm: slack.json and slack-bot-token in
+esep-private, not SLACK_WEBHOOK_URL). A missed run alerts once; a stuck one once a day. --state remembers what was sent,
+and only after Slack took it. --at replays a past moment (always a dry run). It starts, stops and repairs nothing.
+A schedule's file date is trusted as its install date only for a job that has never run, so copying a plist again hides
+nothing; moving a job to a later time of day can cause one false "missed" that day.
 Exit 0; 14 when the check itself could not work, which alert.py turns into a Linear issue. Stdlib only.
 """
 import argparse
@@ -35,6 +38,7 @@ AGENTS = Path.home() / "Library/LaunchAgents"
 LOGS = Path.home() / "Library/Logs/esep-runner"
 GRACE_MIN = 60
 STUCK_H = 2
+SLACK_CHARS = 2800   # alert.slack_dm cuts a message at 3,000
 EARLY = timedelta(minutes=2)   # a log may be stamped just before the due minute
 KEYS = {"Hour", "Minute", "Weekday"}
 
@@ -93,12 +97,13 @@ def check_job(info, logs, now):
         age = now - start
         if age >= timedelta(hours=STUCK_H) and (end is None or end > now):
             return (f"{job}:stuck:{name}:{age.days}",
-                    f"{job} started {say(start)} and has not finished. New runs wait behind it if it is still going. "
-                    f"Read {name}, then to stop it and start again: launchctl kickstart -k gui/$(id -u)/{label}")
+                    f"{job} started {say(start)} and its log has no end line. If it is still going, new runs wait behind it. "
+                    f"Log: {logs / name}. Is it running? launchctl print gui/$(id -u)/{label} | grep state. If it is, and no "
+                    f"newer log exists, stop it and start again: launchctl kickstart -k gui/$(id -u)/{label}")
     if not info["when"]:
         return None
     due = last_due(info["when"], now - timedelta(minutes=GRACE_MIN))
-    if not due or due < info["since"] or (runs and runs[-1][0] >= due - EARLY):
+    if not due or (runs and runs[-1][0] >= due - EARLY) or (not runs and due < info["since"]):
         return None
     last = f"Last run: {say(runs[-1][0])}" if runs else "No run on record"
     return (f"{job}:missed:{due.astimezone(timezone.utc):%Y%m%dT%H%MZ}",
@@ -122,7 +127,41 @@ def survey(agents, logs, now):
             jobs.append(info)
     if not jobs:
         problems.append(f"no run-job.sh schedules in {agents}")
-    return jobs, [f for f in (check_job(j, logs, now) for j in jobs) if f], problems
+    found = []
+    for info in jobs:
+        try:
+            found.append(check_job(info, logs, now))
+        except OSError as err:   # one bad log must not hide the other jobs
+            problems.append(f"{info['job']}: log unreadable ({type(err).__name__})")
+    return jobs, [f for f in found if f], problems
+
+
+def batches(found):
+    """Split findings into messages Slack will not cut."""
+    out, size = [[]], 0
+    for item in found:
+        if out[-1] and size + len(item[1]) + 4 > SLACK_CHARS:
+            out.append([])
+            size = 0
+        out[-1].append(item)
+        size += len(item[1]) + 4
+    return out
+
+
+def deliver(new, send):
+    """(keys Slack accepted, what went wrong or None)."""
+    accepted = []
+    for batch in batches(new):
+        title = f"Mini: {len(batch)} scheduled job{'s' if len(batch) > 1 else ''} late or stuck (run commands over ssh esep-mini)"
+        try:
+            result = send(title, "\n\n".join(f"• {text}" for _, text in batch))
+        except Exception as err:
+            result = f"Slack send failed ({type(err).__name__})"
+        print(f"  alert: {result}")
+        if result != "Slack DM":
+            return accepted, result
+        accepted += [key for key, _ in batch]
+    return accepted, None
 
 
 def load_state(path):
@@ -141,23 +180,21 @@ def check(args, send=alert.slack_dm, agents=AGENTS, logs=LOGS):
     for text in [f[1] for f in new] + [f"PROBLEM {p}" for p in problems]:
         print(f"  {text}")
     if new and not (args.dry_run or args.at):
-        title = f"Mini: {len(new)} scheduled job{'s' if len(new) > 1 else ''} late or stuck"
-        try:
-            result = send(title, "\n\n".join(f"• {text}" for _, text in new) + "\n\nRun the commands on the mini (ssh esep-mini).")
-        except Exception as err:
-            result = f"Slack send failed ({type(err).__name__})"
-        print(f"  alert: {result}")
-        if result != "Slack DM":
-            problems.append(result)
-        elif args.state:
-            Path(args.state).write_text(json.dumps((sent + [f[0] for f in new])[-500:]))
+        accepted, failure = deliver(new, send)
+        if failure:
+            problems.append(failure)
+        if accepted and args.state:
+            Path(args.state).write_text(json.dumps((sent + accepted)[-500:]))
     return 14 if problems else 0
 
 
 def selftest():
     os.environ["TZ"] = "America/New_York"
     time.tzset()
-    utc = lambda text: datetime.fromisoformat(text + "+00:00")
+
+    def utc(text):
+        return datetime.fromisoformat(text + "+00:00")
+
     daily, weekly = {"Hour": 5, "Minute": 30}, {"Weekday": 1, "Hour": 6, "Minute": 0}
     old = utc("2026-11-01T00:00")
     results = []
@@ -189,7 +226,8 @@ def selftest():
         expect("29 Dec: one finding, for the latest due time", finding("sweep", "2026-12-29T13:00", daily) == "sweep:missed:20261229T1030Z")
         expect("weekly job missed on Mon 28 Dec", finding("brief", "2026-12-29T13:00", weekly) == "brief:missed:20261228T1100Z")
         expect("weekly job not due before Monday", finding("brief", "2026-12-27T13:00", weekly) is None)
-        expect("schedule installed after the due time: fine", finding("sweep", "2026-12-25T13:00", daily, utc("2026-12-25T12:00")) is None)
+        expect("never run, schedule installed after the due time: fine", finding("export", "2026-12-25T13:00", daily, utc("2026-12-25T12:00")) is None)
+        expect("copying the schedule again hides nothing", finding("brief", "2026-12-29T13:00", weekly, utc("2026-12-29T12:00")) == "brief:missed:20261228T1100Z")
         expect("11 Dec hang: stuck after two hours", finding("sweep", "2026-12-11T12:31", daily) == "sweep:stuck:sweep-20261211T103001Z.log:0")
         expect("still stuck three days on: a new daily key", finding("sweep", "2026-12-14T12:31", daily) == "sweep:stuck:sweep-20261211T103001Z.log:3")
         expect("frequent job with no end line is stuck", str(finding("email", "2026-12-24T15:00")).startswith("email:stuck"))
@@ -221,6 +259,18 @@ def selftest():
         expect("one message covers every finding", "2 scheduled jobs" in calls[1] and "email started" in calls[1])
         state.write_text("{broken")
         expect("a broken state file sends again instead of failing", run("Slack DM") == 0 and len(calls) == 3)
+        long = [(f"k{n}", "x" * 1000) for n in range(5)]
+        answers = iter(["Slack DM", "Slack error: x"])
+        expect("long batches are split, and only accepted ones are remembered",
+               [len(b) for b in batches(long)] == [2, 2, 1] and deliver(long, lambda *_: next(answers)) == (["k0", "k1"], "Slack error: x"))
+        past = argparse.Namespace(state=None, dry_run=False, at="2026-12-29T13:00Z")
+        expect("--at never sends", check(past, None, agents, logs) == 0)
+        plist("export", daily, "export")
+        (logs / "email-20261224T130000Z.log").mkdir()
+        jobs, found, problems = survey(agents, logs, utc("2026-12-29T13:00"))
+        expect("one unreadable log: named, and the other jobs still reported",
+               problems == ["email: log unreadable (IsADirectoryError)"] and [f[0].split(":")[0] for f in found] == ["sweep", "export"])
+        (logs / "email-20261224T130000Z.log").rmdir()
         (agents / "com.esep.bad.plist").write_text("not a plist")
         expect("an unreadable schedule is exit 14", run("Slack DM") == 14)
         expect("no schedules at all is exit 14", check(args, None, Path(tmp) / "none", logs) == 14)

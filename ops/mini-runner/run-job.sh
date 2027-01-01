@@ -220,9 +220,10 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     "$PY" ops/mini-runner/gate_watch.py check --state "$HOME/Library/Logs/esep-runner/.gate-watch.json"
     RC=$?
     # YED-673: same 15-minute wake, separate question: did every scheduled job run, and finish? Local files only, so it
-    # still works when GitHub doesn't. Exit 14 = the check itself failed; a gate failure keeps its own code.
+    # still works when GitHub doesn't. It alerts under its own name, so a gate failure earlier in the day can't use up
+    # its one alert, and the job's exit code stays the gate's.
     "$PY" ops/mini-runner/missed_runs.py check --state "$HOME/Library/Logs/esep-runner/.missed-runs.json"
-    MRC=$?; [[ $RC -eq 0 ]] && RC=$MRC
+    MRC=$?; [[ $MRC -ne 0 ]] && "$PY" ops/mini-runner/alert.py job missed-runs "$MRC" "$LOG"
     ;;
   factory-digest)
     # YED-564: the factory's 05:30 Slack DM (alex-factory factory_report.py digest): the session status block's
