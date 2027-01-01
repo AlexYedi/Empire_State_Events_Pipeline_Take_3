@@ -28,6 +28,7 @@ export const meta = {
 //     topic:   { entities: "...", prior: "<Topic cards>" },
 //     signal:  { entities: "<ALL companies, SKIP included>", prior: "<Graph Signals + Continuity Ledger>" }
 //   }
+//   // Mail-derived lines in any `prior` are withheld from the specialists in code (withholdMail, YED-670).
 // }
 
 const A = args || {}
@@ -100,6 +101,26 @@ function renderEvidenceSet(s) {
     ...EVIDENCE_SECTIONS.map(([k, title]) => `### ${title}\n${clean(s[k]) || EVIDENCE_EMPTY}\n`)].join('\n')
 }
 
+// <mail-withhold>
+// YED-670, ADR-21: no mail-derived text reaches an agent that holds web tools. A page such an agent fetches can
+// carry instructions, and WebFetch can put anything in its context into a URL. The conditioner writes mail facts
+// on `Relationship state (Gmail)` lines and tags every other mail-derived fact with a Gmail source, so this drops
+// those lines (and any bullet continuation under them) from a specialist's slice. The synthesizer has no web
+// tools and still gets the whole pack. test_fanout_mail_withhold.py runs this block under node.
+const MAIL_LINE = /\bgmail\b|mail\.google\.com|\bemail[- ]signal\b|\brelationship state\b|\b(?:prior )?correspondence\b|\b(?:e-?mail|thread)s? (?:thread|from|to|with|re:)|\b(?:e-?mailed|inbox)\b/i
+function withholdMail(text) {
+  const kept = []
+  let withheld = 0, dropping = false
+  for (const line of String(text || '').split('\n')) {
+    const continuation = dropping && /^\s+\S/.test(line) && !/^\s*[-*#]/.test(line)
+    dropping = MAIL_LINE.test(line) || continuation
+    if (dropping) withheld++
+    else kept.push(line)
+  }
+  return { text: kept.join('\n'), withheld }
+}
+// </mail-withhold>
+
 function block(title, body) { return body && String(body).trim() ? `### ${title}\n${String(body).trim()}\n` : '' }
 
 function specialistPrompt(s, slice, deeper) {
@@ -163,9 +184,18 @@ const active = SPECIALISTS.filter(s => {
 const skipped = SPECIALISTS.filter(s => !active.includes(s)).map(s => s.label)
 if (skipped.length) log(`No entities for: ${skipped.join(', ')}; not dispatched.`)
 
+// Every specialist holds web tools, so every slice goes through withholdMail before it is dispatched.
+const mailWithheld = {}
+const sliceFor = s => {
+  const raw = A.specialists[s.key]
+  const w = withholdMail(raw.prior)
+  if (w.withheld) mailWithheld[s.label] = w.withheld
+  return { ...raw, prior: w.text }
+}
+
 // Barrier on purpose: the synthesizer needs all four returns together.
 const results = await parallel(active.map(s => async () => {
-  const slice = A.specialists[s.key]
+  const slice = sliceFor(s)
   let r = await agent(specialistPrompt(s, slice), { label: s.label, phase: 'Research', agentType: s.agentType, schema: SPECIALIST_SCHEMA })
   let a = audit(slice, r)
   let retried = false
@@ -218,6 +248,8 @@ const pronounFlags = [['scan_head', synth.scan_head], ...done.map(x => [x.s.labe
     `${where} · …${prose.slice(Math.max(0, m.index - 70), m.index + 30).replace(/\s+/g, ' ')}…`)
 }).slice(0, 60)
 if (pronounFlags.length) log(`${pronounFlags.length} gendered pronouns in brief prose to rewrite as the name or they/them, unless quoted (audit.pronoun_flags)`)
+const withheldTotal = Object.values(mailWithheld).reduce((a, b) => a + b, 0)
+if (withheldTotal) log(`${withheldTotal} mail-derived lines withheld from web specialists; the synthesizer still has them (audit.mail_lines_withheld)`)
 if (dropped.length) log(`${dropped.length} ledger rows dropped as inadmissible (listed in audit.dropped)`)
 
 return {
@@ -234,5 +266,6 @@ return {
     ledger_rows: Object.fromEntries(done.map(x => [x.s.label, x.admissible.length])),
     dropped,
     pronoun_flags: pronounFlags,
+    mail_lines_withheld: mailWithheld,
   },
 }

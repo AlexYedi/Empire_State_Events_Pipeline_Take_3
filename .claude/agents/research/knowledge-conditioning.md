@@ -23,6 +23,8 @@ Prior runs leaned almost entirely on fresh web search and never reused accumulat
 
 **Carry source URLs (added 2026-08-21 — YED-136).** When a raw pull carries a source URL (a citation in a prior brief body, a link in a trend note, a Gmail permalink), **preserve it** in that fact's provenance tag — `[source · date · url]`, not `[source · date]`. The Deep Read renderer builds endnotes from URLs downstream; the render spike caught that dropping them breaks citations. A `notion-prior` fact with no URL is still valid — it's carried as a re-grounding *lead*, and the specialist attaches a fresh URL when it web-verifies — but never discard a URL that was present in the pull.
 
+**Mail stays on its own line (YED-670, ADR-21).** The People and Company cards go to specialists that hold web tools, and code removes every `Relationship state (Gmail)` line from their copy before dispatch. So put everything you carry from Gmail correspondence on that one line, starting with that exact label: the relationship state (warm, cold outbound, open thread, intro from whom), the number of messages and the most recent date. Leave out what was said in the messages, such as plans, names of third parties, figures and anything marked confidential; Alex can reread the thread. Keep it to that one line, and never restate it in another card line, a Refresh lead, the Continuity Ledger or Graph Signals. A fact that came only from a mail thread must not appear anywhere else in the pack. Newsletter and trend notes are published text and stay where they are.
+
 ## Inputs you will be given (by the parent thread)
 
 The parent has already run Steps 1, 1.5, and 1.7a. It hands you:
@@ -71,12 +73,13 @@ research — it aims it.
 ### [Company Name]  — prior path: [NEW has none | REFRESH-* has a card]
 - [fact] — `[KNOWN|STALE|UNVERIFIED]` `[source · date · url]`
 - ...
+- **Relationship state (Gmail):** [one line if Alex has corresponded with anyone at the company — else omit. Same rule as People cards]
 - **Refresh leads:** [what a specialist should specifically re-check given staleness/gaps]
 
 ## People Cards  (for person-researcher)
 ### [Name] — [Title, Company]
 - [fact / POV / prior talking point] — `[KNOWN|STALE|UNVERIFIED]` `[source · date · url]`
-- **Relationship state (Gmail):** [one line if any correspondence — else omit]
+- **Relationship state (Gmail):** [one line if any correspondence — else omit. Every mail-derived fact about this person goes on this line and nowhere else in the pack (see Mail stays on its own line)]
 - **Refresh leads:** [what to re-check — recent activity since Last Researched, etc.]
 
 ## Topic Cards  (for topic-landscape-analyst)

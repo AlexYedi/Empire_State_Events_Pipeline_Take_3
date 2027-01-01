@@ -11,7 +11,12 @@ Rules, per agent .md (frontmatter between the first two `---` lines):
      tool that is not a plain read (get_/list_/search_/fetch_/read_ prefix). A server-level grant
      (`mcp__x` with no tool part) counts as both. Local file tools (Read, Write, Edit) are not writers.
      An agent holding any READER and any WRITER fails.
-  3. Every failure prints `file: reason`; exit 1 if any failed, 0 if clean.
+  3. PRIVATE (Alex's own data in): any MCP tool on Gmail, Drive, Calendar, Slack, Granola, Notion, HubSpot
+     or Supabase. EGRESS (a request the agent shapes goes out): WebSearch, WebFetch, Bash, and any MCP tool
+     on a server that is not one of those. An agent holding any PRIVATE tool and any EGRESS tool fails
+     (YED-670, ADR-21): a fetched page can carry instructions, and a fetch or search can carry private text
+     out in its URL or query. No write tool is needed, so rule 2 alone does not catch it.
+  4. Every failure prints `file: reason`; exit 1 if any failed, 0 if clean.
 
 Notion is INTERNAL: notion-fetch/search read Alex's own workspace (the human-reviewed store), not
 open-web or inbox text. That is what lets `notion-writer`, the one sanctioned writer (invariant 5),
@@ -29,6 +34,7 @@ GUARDED_SERVERS = ("hubspot", "supabase")                    # any non-read tool
 READ_PREFIXES = ("get", "list", "search", "fetch", "read")
 WRITE_VERBS = re.compile(r"create|update|delete|write|send|manage|set|save", re.I)
 EXTERNAL_READ = re.compile(r"search|fetch", re.I)
+PRIVATE_SERVERS = ("gmail", "drive", "calendar", "slack", "granola", "notion", "hubspot", "supabase")  # rule 3
 
 
 def parse_tools(text: str) -> list[str] | None:
@@ -94,6 +100,17 @@ def is_writer(tool: str) -> bool:
     return False
 
 
+def is_private(tool: str) -> bool:
+    mcp = split_mcp(tool)
+    return bool(mcp) and any(p in mcp[0] for p in PRIVATE_SERVERS)
+
+
+def is_egress(tool: str) -> bool:
+    if tool in ("WebSearch", "WebFetch", "Bash") or tool.startswith("Bash("):
+        return True
+    return bool(split_mcp(tool)) and not is_private(tool)
+
+
 def check(path: str) -> list[str]:
     with open(path, encoding="utf-8") as f:
         tools = parse_tools(f.read())
@@ -109,6 +126,11 @@ def check(path: str) -> list[str]:
     if readers and writers:
         return [f"reads untrusted text ({', '.join(readers)}) AND holds write tools ({', '.join(writers)}) "
                 "(rule 2; CLAUDE.md invariant 5)"]
+    private = [t for t in tools if is_private(t)]
+    egress = [t for t in tools if is_egress(t)]
+    if private and egress:
+        return [f"reads private data ({', '.join(private)}) AND can send a request out ({', '.join(egress)}) "
+                "(rule 3; YED-670, ADR-21)"]
     return []
 
 
@@ -131,12 +153,17 @@ def selftest() -> int:
         (fm("tools: Read, mcp__notion__*"), False),
         (fm("tools: Read, Write, mcp__notion__notion-fetch, mcp__notion__notion-search, "
             "mcp__notion__notion-create-pages, mcp__notion__notion-update-page"), True),   # notion-writer
-        (fm("tools: WebSearch, WebFetch, Read, mcp__claude_ai_Gmail__search_threads"), True),
+        (fm("tools: WebSearch, WebFetch, Read, mcp__claude_ai_Gmail__search_threads"), False),  # rule 3
+        (fm("tools: WebSearch, WebFetch"), True),                          # the researchers after YED-670
+        (fm("tools: mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread"), True),  # inbox-reader
+        (fm("tools: WebFetch, mcp__notion__notion-fetch"), False),         # rule 3: Notion is private data
+        (fm("tools: Read, mcp__claude_ai_Google_Drive__read_file_content, mcp__exa__web_search"), False),
+        (fm("tools: Read, Grep, mcp__claude_ai_Granola__get_meetings"), True),   # private, no way out
         (fm("tools: WebFetch, Write, Edit"), True),                       # local Write is not an MCP write
         (fm("tools: WebFetch, mcp__notion__notion-create-pages"), False),
         (fm("tools: mcp__claude_ai_Gmail__get_thread, mcp__hubspot__manage_crm_objects"), False),
         (fm("tools: WebSearch, mcp__supabase__execute_sql"), False),
-        (fm("tools: WebSearch, mcp__supabase__list_tables"), True),
+        (fm("tools: WebSearch, mcp__supabase__list_tables"), False),      # rule 3: web + private read
         (fm("tools: mcp__linear__search_issues, mcp__linear__save_issue"), False),  # `save` is a write verb
         (fm("tools: WebFetch, Read, Bash"), False),                       # Bash can POST anywhere
         (fm("tools: Read, Write, Edit, Bash"), True),                     # Bash alone, no reader
