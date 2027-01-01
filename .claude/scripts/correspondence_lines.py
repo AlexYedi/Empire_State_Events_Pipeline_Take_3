@@ -21,7 +21,8 @@ Usage:
       entities.json: [{"kind": "person"|"company", "name": "..."}]
       reader.json:   {"lines": [{"entity": "...", "kind": "...", "state": "...", "messages": 3, "last_date": "..."}]}
       stdout: the block for the workflow's `correspondence` arg ('' when nothing passed).
-      stderr: one line per rejected row.  Exit 0 clean, 4 if any row was rejected, 2 on unreadable input.
+      stderr: one line per rejected row.  Exit 0 clean, 4 if any row was rejected, 2 on unreadable input,
+      5 when the lookup itself failed (the reader set `error`): no lines then means UNKNOWN, not "never emailed".
   python3 correspondence_lines.py --selftest
 Stdlib only.
 """
@@ -87,6 +88,11 @@ def build(entities: list, reader: dict, today: datetime.date) -> tuple[list[str]
     return lines, rejected
 
 
+def lookup_failed(reader: object) -> bool:
+    """The reader reports a failed Gmail call in `error`. Its text is never printed: it is model output."""
+    return isinstance(reader, dict) and bool(reader.get("error"))
+
+
 def selftest() -> int:
     today = datetime.date(2027, 1, 1)
     ents = [{"kind": "person", "name": "Priya Ramanathan"}, {"kind": "company", "name": "Ferrule AI"},
@@ -121,7 +127,10 @@ def selftest() -> int:
     if lines or len(rej) != 1:
         bad += 1
         print("FAIL a reader object with no lines list")
-    total = len(cases) + 1
+    if not lookup_failed({"lines": [], "error": "gmail unavailable"}) or lookup_failed({"lines": []}):
+        bad += 1
+        print("FAIL a failed lookup must be told apart from no correspondence")
+    total = len(cases) + 2
     print(f"selftest: {total - bad}/{total} passed")
     return 1 if bad else 0
 
@@ -139,6 +148,10 @@ def main(argv: list[str]) -> int:
     except (KeyError, OSError, ValueError) as e:
         print(f"correspondence_lines: cannot read input ({type(e).__name__}); see the module docstring", file=sys.stderr)
         return 2
+    if lookup_failed(reader):
+        print("correspondence_lines: LOOKUP FAILED, the reader could not use Gmail. Prior correspondence is unknown "
+              "for every entity", file=sys.stderr)
+        return 5
     lines, rejected = build(entities, reader, today)
     for r in rejected:
         print(f"rejected: {r}", file=sys.stderr)

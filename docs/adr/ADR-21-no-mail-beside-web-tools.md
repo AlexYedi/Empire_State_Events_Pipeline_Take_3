@@ -42,6 +42,7 @@ Found in the 28 Dec audit (YED-670) and ranked first by the 1 Jan review against
 - The research lane ADR-16 allowed stops adding mail-derived claims to the graph: web specialists' `email-signal` rows are dropped at admission. Existing rows stay.
 - `withholdMail` matches on wording (Gmail, correspondence, emailed, inbox, a Gmail link). It is a net, not proof: a mail fact restated in other words would pass. It can also drop a line about a company that sells email products; the cost is one lost lead the researcher can find again on the web.
 - `test_fanout_mail_withhold.py` runs the whole workflow under node with stubbed agents and checks the prompts it would dispatch. It fails if node is missing.
+- A failed Gmail lookup exits 5 and is reported as unknown, never as "no prior contact". Headless `claude -p` runs on the laptop do not get the Gmail connector (checked 1 Jan 2027: `inbox-reader` fails there the same way), so a headless research run would report unknown.
 - A session started before this change has no `correspondence-reader` loaded (invariant 7). The command says to pass an empty block and note it, not to fall back to a parent search.
 - The plugin repo carries its own copy of `lint_agent_tools.py`; it does not have rule 3 until it is copied there.
 
