@@ -171,6 +171,7 @@ case "$JOB" in
   smoke)
     # Proves the claude -p path headless under launchd: tools limited, no MCP, no prompts (dontAsk denies anything else).
     claude -p --model sonnet --permission-mode dontAsk --strict-mcp-config --no-session-persistence \
+      --settings '{"sandbox":{"enabled":false,"failIfUnavailable":false}}' \
       --allowedTools "Bash(.venv/bin/python:*)" "Bash(hostname)" "WebSearch" -- \
       "READ-ONLY smoke test. Make no writes anywhere and never display .env or any secret. Run each command below as its own separate Bash call (no chaining), report raw output, and keep going if one fails.
 (a) .venv/bin/python .claude/scripts/spine_client.py --selftest   -> PASS if the last line says all guard cases pass.
