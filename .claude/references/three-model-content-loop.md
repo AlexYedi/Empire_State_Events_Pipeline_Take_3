@@ -18,6 +18,17 @@ The opener is open in every variant: a take, a number with its baseline, or a sp
 
 The day post keeps its order: the Going event leads, and the Pending events follow under "Additional notable events today:". That block is shared by all three variants and is edited once. If two variants make the same point once their opening lines are removed, redraft one of them. The only length limit is the channel's: LinkedIn's 3,000-character cap per variant (shared block included); on X, 280 characters per post, with a thread's hook under 200.
 
+### Drafting order (YED-688)
+
+For every three-variant post about an event or a build. The roundup, The Shortlist and pattern-synthesis keep their own formats.
+
+1. **Pick the shared evidence first:** the 4 to 6 sourced items the post stands on (post-event: what fills the framework's stages). All three variants use those and no others.
+2. **Settle one line per variant:** the decision or question its reader has, and what this evidence changes about it. A: a hiring or buying decision. B: a design or go-to-market choice. C: something from everyday work or life this makes clearer, and one thing they could try or ask.
+3. **Write each variant from its own line,** not by rewording another. A names its decision within the first three paragraphs, and each piece of evidence in A says what it means for that decision.
+4. **Quotation marks are only for words a named person or source said.** Write example questions, labels and imagined lines without them.
+
+Why: editors flagged two variants making the same point in 17 of 18 runs, mostly because A was a general explainer with the buyer angle added late. In blind tests on 10 past events, judged by Gemini and Codex, this order beat the old instructions 18 to 2 overall.
+
 ## 2. Claim ledger (Claude, before the edit pass)
 
 Before the edit pass, list every firm- or person-level claim, every quote, every number and every hedge phrase in the three variants, each with its source (a brief section, a URL or a transcript timestamp). This list is the ledger, and the code check in §4 runs against it.

@@ -198,7 +198,7 @@ CTA — "If you're deep into [topic], what are you most looking forward to learn
 - **Variant B, for sales and technical leaders in AI.** Practitioner depth: the mechanism, the trade-offs, what they would do differently. Higher technical awareness.
 - **Variant C, speaks to the reader.** The person who missed the room: plain language, every term explained, the same evidence.
 
-Each opener is a pattern break: a take, a number with its baseline, or a specific question, using a hook formula from message-architecture. All three use the same evidence. If two variants make the same point once their opening lines are removed, redraft one.
+Each opener is a pattern break: a take, a number with its baseline, or a specific question, using a hook formula from message-architecture. **Before writing, read and follow the Drafting order in `three-model-content-loop.md` §1**: shared evidence first, then each variant from its own reader's decision or question. If two variants make the same point once their opening lines are removed, redraft one.
 
 **Personality.** Never invent a joke, confession or reaction. Use the pre-event `Personal line` settled in Step 1.9, in Alex's words. If there is none, write the rest and leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]` in place.
 
