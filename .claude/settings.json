@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "//": "Only build-session-emit.sh is wired (telemetry \u2192 gitignored .claude/.state/telemetry/). All other project hooks were unwired 2026-09-28 (YED-229, complexity reset) and their scripts deleted; the rest of .claude/hooks/ runs by hand or from the judge. event-claim.py runs inline from the pipeline commands, not from here. User-scope hooks live in ~/.claude/settings.json.",
-  "//permissions": "Invariant 2 (Supabase MCP is read-only) and ADR-11 (inbox lane retired) as constraints, not prose (YED-254, 2026-10-02). Supabase writes go through spine_client.py over REST; DDL via the dashboard from repo migrations. execute_sql stays on ask: SELECT use is legitimate. Gmail stays read + draft only.",
+  "//permissions": "Invariant 2 (Supabase MCP is read-only) and ADR-11 (inbox lane retired) as constraints, not prose (YED-254, 2026-10-02). Supabase writes go through spine_client.py over REST; DDL via the dashboard from repo migrations. The original claude.ai connector `Supabase` connects as postgres with writes on, so every tool on it is denied: execute_sql by name and the rest by wildcard, with the ten named rules kept as a second layer (YED-665, YED-685; wildcard form tested on a connected server 1 Jan 2027). SELECTs go through the read-only connectors (supabase-prod, supabase-twin, supabase-third, claude.ai `Supabase - PROD` and `Supabase - GTM_OS`). A deny list cannot cover a connector added later: before using a new one, read its tool list for write tools (apply_migration, deploy_edge_function, branch and project tools) and run `select current_user, current_setting('transaction_read_only')`; the select covers SQL only, not the management tools. Gmail stays read + draft only.",
   "permissions": {
     "deny": [
       "mcp__claude_ai_Supabase__apply_migration",
@@ -14,6 +14,8 @@
       "mcp__claude_ai_Supabase__pause_project",
       "mcp__claude_ai_Supabase__restore_project",
       "mcp__claude_ai_Supabase__create_project",
+      "mcp__claude_ai_Supabase__execute_sql",
+      "mcp__claude_ai_Supabase__*",
       "mcp__claude_ai_Gmail__send_message",
       "mcp__claude_ai_Gmail__forward",
       "mcp__claude_ai_Gmail__reply",
