@@ -66,7 +66,7 @@ picking between options). Alex may answer any subset, or skip entirely.
 > 3. **Additional research** — anything to dig deeper on? A person, company, source, claim, or angle to research harder than the default. *(This one steers the fan-out — it must land before research.)*
 > 4. **Anything else** — context from something you read / built / attended, a relationship or goal tied to this, a person you want to land well with, where your thinking has moved. *(The one that makes your voice more informed over time.)*
 > 5. **Audience** — who is this primarily for? Which segment(s) — remote/excluded builder, time-constrained practitioner, aspirant/outsider, GTM peer, hiring manager, speakers/hosts — and any specific reader or outcome you're aiming at?
-> 6. **Character** — what would be funny or surprising about this room? *(Feeds the Variant C cold open; added 2026-09-28, voice v2.)*
+> 6. **Character** — what would be funny or surprising about this room? *(The personal line for every variant, FMT-19.)*
 
 **Routing (this is the point — the six answers do NOT all feed the same stage):**
 
@@ -77,7 +77,7 @@ picking between options). Alex may answer any subset, or skip entirely.
 | 3 | **Additional research** | **the research fan-out** | the `/event-deep-research` specialist prompts (company/person/topic/signal scope) |
 | 4 | **Anything else** | everywhere | research + content + the voice corpus |
 | 5 | **Audience** | content generation | which segment's job the post serves → what to surface + which variant carries the HM-activation angle |
-| 6 | **Character** | content generation | the Variant C (character variant) cold open; absent → C flags `[PERSONALITY LINE NEEDED: …]` |
+| 6 | **Character** | content generation | the personal line, in any variant; absent → Touch 2 rule 5 |
 
 ---
 
@@ -97,12 +97,24 @@ forks** to Alex before a single draft is written.
    - *"The brief found two documentarian cuts: [the contrarian one] vs [the synthesis one]. Which is the post, and does the other become a synthesis candidate?"*
    - *"Research surfaced [non-obvious fact] that isn't in your slug — worth making the hook, or keep your original angle?"*
 2. **Keep it to ≤3 forks**, ranked — the ones the draft genuinely hinges on. If the prep surfaced
-   **no real fork**, say so in one line and skip straight to drafting: *"Brief is unambiguous — no
-   forks worth your time; drafting now."* A manufactured question is worse than none.
+   **no real fork**, say so in one line, settle the personal line (rule 5), then draft: *"Brief is
+   unambiguous — no forks worth your time."* A manufactured question is worse than none.
 3. **Present as forks, not a fill-in-the-blank.** These CAN use `AskUserQuestion` when they're
    genuine either/or choices (unlike Touch 1's open elicitation) — a fork is exactly a pick-between.
    Use free-text when the answer is open.
 4. **Keep the loop open.** Incorporate the answer/pushback, adjust the plan, confirm, *then* draft.
+5. **Settle the personal line (FMT-19), fork or no fork.** This rule is its only home; callers point here.
+   - **Already have it?** Use the first that exists for this post: the saved `Personal line`, Aim #6
+     (Character), or Alex's dictation (Field Color). Copy it verbatim into `Personal line` and don't ask.
+   - **Already declined?** `Personal line: skipped`, or Alex skipped the whole Aim or said "just draft it":
+     don't ask. An Aim #6 left blank among other answers is not a decline.
+   - **Otherwise, if Alex is here,** ask once, in the same message as any forks, and wait for the reply: *"One
+     line only you would write? For example: [prompt from the brief], or [second prompt]. Or skip."* It does not
+     count toward the 3 forks. Save the answer, or `skipped`.
+   - **Unattended run:** don't wait. Save `not asked`.
+   - **Drafting:** Alex's words as given, in any or all of the three variants. With none, draft with
+     `[PERSONALITY LINE NEEDED: <prompt>]`. The draft is never held for it.
+   - The pre-event and post-event posts each have their own line; one never answers for the other.
 
 **Timing:** runs **after** the brief is synthesized and **before** generation — never after a draft
 exists (that's the reactive Notion-comment channel, which this is meant to front-run).
@@ -121,9 +133,11 @@ Capture answers verbatim (lightly cleaned) into a structured **Author Steer** bl
 - Additional research: [verbatim, or "—"]
 - Anything else: [verbatim, or "—"]
 - Audience: [verbatim, or "—"]
+- Character: [verbatim, or "—"]
 **Sharpen (post-brief forks):**
 - [fork put] → [Alex's call / pushback, verbatim]
 - …
+**Personal line (pre-event | post-event):** [verbatim, "skipped", or "not asked"]
 ```
 
 **Where it lands:**
@@ -160,11 +174,11 @@ and `content-anti-patterns.md`.
 - **Never a subagent.** Run in the main conversation (see architectural note).
 - **Always skippable**, per-question and overall — both touches. No friction when Alex has nothing.
 - **Touch 1:** one batched prompt, free-text (not multiple-choice), runs before research.
-- **Touch 2:** ≤3 forks, each grounded in a specific brief section; skip cleanly if the brief has no
-  real fork; may use `AskUserQuestion` for genuine either/or picks; keep the loop open (responsive,
+- **Touch 2:** ≤3 forks, each grounded in a specific brief section; with no real fork, go straight to
+  the personal line (rule 5); may use `AskUserQuestion` for genuine either/or picks; keep the loop open (responsive,
   not infinite).
 - **Prep-then-ask:** a question that isn't derived from the prep is a Touch-1 question or no
-  question. Never ask a generic Touch-2 question.
+  question. Never ask a generic Touch-2 question; the personal-line prompts come from the brief too.
 - **Persist verbatim, then route** — capture is worthless if it isn't threaded into the same run AND
   left for `update-voice-and-style` to mine.
 - **Never blocks a running pipeline's own writes/gates** (CLAUDE.md §5: the invocation defaults decide only whether a workflow starts).

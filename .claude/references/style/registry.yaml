@@ -572,7 +572,7 @@ rules:
     action: "ask"
     enforced_by: "alex"
     rule: "Every post has at least one line only Alex would write (a reaction, a joke, an admission, a specific enthusiasm), taken from his dictation or the steering interview; when none exists, the variant carries [PERSONALITY LINE NEEDED: <prompt>] for him."
-    exception: ""
+    exception: "Alex is asked once, before drafting. Editors never flag an open placeholder; when a post has neither a line nor a placeholder, flag it once for the post, not per variant."
     pass: "[PERSONALITY LINE NEEDED: what made you laugh during the demo?]"
     fail: "A model-written joke standing in for his."
     source: "Voice v2 personality floor, 28 Sep 2026"

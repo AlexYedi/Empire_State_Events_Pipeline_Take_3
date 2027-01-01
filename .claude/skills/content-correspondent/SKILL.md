@@ -158,7 +158,7 @@ Every post ships 3 variants, each written for a different reader (`three-model-c
 - **B, for sales and technical leaders in AI:** practitioner depth, meaning the mechanism, the trade-offs and what they would do differently.
 - **C, speaks to the reader:** the person who missed the room, in plain language with every term explained.
 
-All three use the same evidence and, post-event, **one framework** across them (each stage filled from the speaker's slide plus the quote over it). Personality comes from `=== Field Color ===` (Alex's dictation, photos and clips; `/post-event-content` Step 4) and can go in any variant. If no dictation supplied a usable line, leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]`; never invent a confession, a reaction or a joke about a named person. Attended-room recaps run under the **Room #N** series title. Gemini and Codex edit the three and all three models rank them (`/post-event-content` Step 4.2).
+All three use the same evidence and, post-event, **one framework** across them (each stage filled from the speaker's slide plus the quote over it). Personality comes from the `Personal line` in `=== Author Steer ===`, then `=== Field Color ===` (Alex's dictation, photos and clips; `/post-event-content` Step 4), and can go in any variant. If neither has a usable line, leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]`; never invent a confession, a reaction or a joke about a named person. Attended-room recaps run under the **Room #N** series title. Gemini and Codex edit the three and all three models rank them (`/post-event-content` Step 4.2).
 
 #### Special event format — Founder / Startup Showcase
 
@@ -244,7 +244,7 @@ night"), run **Touch 2 of `steering-interview`** yourself once the material is c
 and before drafting: derive ≤3 genuine forks from what the material surfaced (the thesis to lead,
 a MED-confidence quote to paraphrase-or-cut, which documentarian cut is the post), grounded in the
 material — never a generic "what's the angle?" (prep-then-ask). Skip cleanly if there's no real
-fork; keep the loop open; persist to `## Author Steer` (Sharpen). Skippable.
+fork; keep the loop open; persist to `## Author Steer` (Sharpen). Fork or not, settle the personal line (Touch 2 rule 5). Skippable.
 
 ## What to Produce
 
@@ -302,7 +302,7 @@ Don't ask for more. Produce from what you have.
 - **Back-catalog query fails or returns nothing** → no callback; say which (failed vs. no hits).
 - **A Learn-More link or a Rule-12 claim can't be verified** → cut it and list it under the hand-off's
   unverified items; never ship a link you haven't confirmed.
-- **No Field Color** → leave `[PERSONALITY LINE NEEDED: …]` in the variant where it belongs; never invent Alex's line.
+- **No `Personal line` and no Field Color** → leave `[PERSONALITY LINE NEEDED: …]` in the variant where it belongs; never invent Alex's line.
 - **Notion write fails (parent thread)** → keep the drafts in chat, name the failed write, retry once.
 
 ---

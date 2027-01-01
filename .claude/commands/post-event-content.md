@@ -386,8 +386,8 @@ single post**, run **Touch 2 of `steering-interview`** (see `.claude/skills/stee
   in the quote bank — paraphrase, drop the @-tag, or cut?"*, *"two cuts available: the contrarian
   one vs the synthesis — which is the post?"*). Never a generic "what's the angle?" — the brief is
   the prep that earns the specific question (prep-then-ask).
-- **If the brief has no real fork, say so in one line and skip to Step 4** (*"brief is unambiguous —
-  drafting now"*). A manufactured question is worse than none.
+- **Fork or not, settle the personal line** (Touch 2 rule 5).
+- **If the brief has no real fork, say so in one line.** A manufactured question is worse than none.
 - **Keep the loop open:** incorporate Alex's call/pushback, adjust, confirm, then draft. May use
   `AskUserQuestion` for genuine either/or forks.
 - **Persist** the forks + Alex's answers into the **Author Steer** block (Sharpen section) on the
@@ -424,7 +424,7 @@ Transcript source: [Supercut public_id + title / ElevenLabs file / manual paste]
 === Author Steer — Sharpen forks + Alex's calls (from Step 3.9) ===
 [The ≤3 forks put to Alex and his decisions/pushback, verbatim. These are binding editorial
 direction — the thesis pick, the quote-safety call, the cut chosen. content-correspondent honors
-them over its defaults. If Step 3.9 was skipped (no real fork / "just draft it"), note the skip.]
+them over its defaults. Always include the post-event `Personal line` as saved, whichever source it came from. If Step 3.9 was skipped (no real fork / "just draft it"), note the skip.]
 
 === Field Color (Alex's own — the personality source for any variant, and the Snack Index) ===
 [Alex's Wispr dictation (the subway-home "what I didn't say out loud") + phone photos/clips from
