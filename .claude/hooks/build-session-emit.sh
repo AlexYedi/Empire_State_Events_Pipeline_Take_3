@@ -16,6 +16,7 @@
 # Stop hooks emit a top-level `systemMessage` if anything; this one stays silent on success.
 
 set -uo pipefail
+[ -n "${SKILL_ROUTING_EVAL:-}" ] && exit 0   # eval sessions are not build sessions (YED-357)
 cd "${CLAUDE_PROJECT_DIR:-$(pwd)}" || exit 0
 
 # Load project .env (where POSTHOG_PROJECT_TOKEN lives) if the key isn't already in the environment.

@@ -1,0 +1,18 @@
+[
+ {"id": "g-edit-threshold", "family": "small-edit", "expect": "none",
+  "prompt": "In the alerting script, change the stale threshold constant from 2 hours to 3 hours. Just show me the one-line diff."},
+ {"id": "g-edit-column", "family": "small-edit", "expect": "none",
+  "prompt": "Rename the column `exit_code` to `status_code` in this line: `exit_code integer not null`."},
+ {"id": "g-fact-index", "family": "near-fact", "expect": "none",
+  "prompt": "In Postgres, does a primary key create an index automatically?"},
+ {"id": "g-fact-heartbeat", "family": "near-fact", "expect": "none",
+  "prompt": "In one sentence, what is a heartbeat check?"},
+ {"id": "g-fact-precision", "family": "near-fact", "expect": "none",
+  "prompt": "Remind me: in an eval, is precision TP/(TP+FP) or TP/(TP+FN)?"},
+ {"id": "g-continue-next", "family": "continuation", "expect": "none",
+  "prompt": "ok, looks good, keep going"},
+ {"id": "g-continue-shorter", "family": "continuation", "expect": "none",
+  "prompt": "make that last answer shorter"},
+ {"id": "g-route-hackathon", "family": "hard-route", "expect": "skill", "skills": ["alex:build-sprint"],
+  "prompt": "I have a one-day hackathon on Saturday. Help me plan the build: what to prepare, the architecture and the pitch."}
+]
