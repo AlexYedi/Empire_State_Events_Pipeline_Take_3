@@ -23,8 +23,6 @@ CONTRACT_VERSION = "3"
 WRITE_TOOL = re.compile(r"(create|update|delete|manage|save|send|write|publish|upload|move|share)", re.I)
 TASK_ID = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
 TASK_STATUS = re.compile(r"<status>([^<]+)</status>")
-# agent-routing.md §1: a line that starts with gap: (route: was dropped 2026-10-24; still parsed for old transcripts)
-ROUTE = re.compile(r"^\s*`?(route|gap):\s*[^\n]+", re.I | re.M)
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -150,18 +148,11 @@ def build(transcript, session_id, models=None):
     models = agent_models() if models is None else models
     subdir = os.path.join(transcript[:-len(".jsonl")] if transcript.endswith(".jsonl") else transcript, "subagents")
     by_id, order = {}, []
-    # assistant text since the last user row (tool results are user rows) and the last dispatch:
-    # a gap: line counts only for the next dispatch in the same turn
-    turn_text = []
     for r in rows:
         ts = r.get("timestamp")
         content = (r.get("message") or {}).get("content")
-        if r.get("type") == "user":
-            turn_text = []
         if r.get("type") == "assistant" and isinstance(content, list):
             for b in content:
-                if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
-                    turn_text.append(b["text"])
                 if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Agent", "Task"):
                     inp = b.get("input") or {}
                     agent = inp.get("subagent_type") or "general-purpose"
@@ -182,11 +173,6 @@ def build(transcript, session_id, models=None):
                         "agent_id": None, "status": "dispatched", "is_error": False,
                         "error_class": None, "handback_chars": None, "ended_at": None,
                     }
-                    routes = list(ROUTE.finditer("\n".join(turn_text)))
-                    m_route = routes[-1] if routes else None  # the line nearest the call
-                    turn_text = []  # consumed: the next dispatch needs its own line
-                    rec["route_line"] = m_route.group(0)[:120] if m_route else None
-                    rec["unexplained"] = agent == "general-purpose" and not (m_route and m_route.group(1).lower() == "gap")
                     by_id[b.get("id")] = rec
                     order.append(b.get("id"))
         if r.get("type") == "user":

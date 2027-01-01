@@ -2,20 +2,18 @@
 
 *Last verified 2026-10-15 · re-verify against `.claude/agents/` and the plugin on any registry change.*
 
-A menu, not a hard-code. Hard routes cover fixed chains only; everything else is a judgment the session states out loud.
+A menu, not a hard-code. Hard routes cover fixed chains only; everything else is the session's judgment.
 
 ## 1. How to use it
 
 Before any Agent dispatch:
 
 1. **Hard route?** (§2) Use it. No judgment.
-2. **Otherwise pick from §3** for the job family. A fitting pick needs no line. When nothing fits, write one line before the call:
-   `gap: no fitting agent · interim <agent>`.
-   The dispatch record logs that line (`route_line`); a `general-purpose` dispatch with no `gap:` line is flagged `unexplained`. (The `route:` line was dropped 2026-10-24: written on 16 of 173 dispatches; CTO review, second-fix rule.)
+2. **Otherwise pick from §3** for the job family. No line to write. (The `route:` line was dropped 2026-10-24, written on 16 of 173 dispatches; the `gap:` line that replaced it was dropped 2027-01-01, written on 3 of 72, YED-681.)
 3. **Model is a separate choice.** `model:` works on every agent: Fable for reasoning-heavy work, Opus for execution and prose, Sonnet for specialists and bulk.
 4. **Check §4 budgets** before a wave.
 
-`general-purpose` is a container for fan-out, not a thinker: use it only when no row fits, and log the gap. Plugin agents dispatch as `alex:<name>`. Bare skill names live in `.claude/skills/` or the plugin (load as `alex:<name>`); prefixed names (`engineering:`, `data:`, `anthropic-skills:`) are other installed plugins.
+`general-purpose` is a container for fan-out, not a thinker: use it only when no row fits. Plugin agents dispatch as `alex:<name>`. Bare skill names live in `.claude/skills/` or the plugin (load as `alex:<name>`); prefixed names (`engineering:`, `data:`, `anthropic-skills:`) are other installed plugins.
 
 **Non-use opens an investigation, never a deletion (Alex, 2026-10-30).** An agent or skill unused for 30 days of dispatch-record data gets a Linear issue labelled `investigate-non-use`, not removal. The issue answers, in order: (1) is something blocking it: missing from §3, a description that doesn't name its trigger, a plugin not refreshed, a harness or permission failure, a command that never routes to it? (2) if nothing blocks it, is it irrelevant here (this repo) or everywhere (the plugin)? Sunset only on Alex's call, scoped to the level the answer names: drop it from this repo's routing, or remove it from the plugin. Removal for being wrong or harmful needs no wait.
 

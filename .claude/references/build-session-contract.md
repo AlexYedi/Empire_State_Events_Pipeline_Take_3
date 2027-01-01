@@ -52,7 +52,7 @@ v3 adds a second, local-only event; the `build_session` row's shape is unchanged
 | `agent_id` | the subagent id (links to `<session>/subagents/agent-<id>.jsonl`) | `gen_ai.agent.id` |
 | `status` | `completed` / `async_launched` (still running) / `failed` / `killed` / `error` | — |
 | `is_error`, `error_class` | `cap` (20-agent limit), `spend` (account limit), `stall`, `registry`, `other`, or null | `error.type` |
-| `route_line`, `unexplained` | the `gap:` line (or legacy `route:`) the parent wrote in the same turn, after the previous dispatch and before this one (agent-routing.md §1); each line credits one dispatch. `unexplained` is true when a `general-purpose` dispatch has no `gap:` line | — |
+| `route_line`, `unexplained` | **No longer written (2027-01-01, YED-681).** Rows from before then may carry them: the `gap:` or `route:` line written before the dispatch, and true for a `general-purpose` dispatch with no `gap:` line. Readers treat them as absent | — |
 | `concurrent_at_dispatch` | earlier dispatches still running when this one launched | — |
 | `sub_turns`, `sub_tool_calls`, `sub_tool_names` | the subagent's own activity | — |
 | `mcp_write_tool_names` | MCP tools the subagent called whose name implies a write | — |
