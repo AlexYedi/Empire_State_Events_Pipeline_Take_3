@@ -138,7 +138,7 @@ Hook examples that work:
 - "Talked to 8 founders last night. The ones building something real all said the same thing about [X]."
 - "I've been to 20 of these NYC AI events. Last night was different."
 
-**On the closing question**: End with a question that reveals something about the reader when they answer it. "What do you think?" is not a question. "Is the translation layer between infra builders and enterprise buyers a person, a process, or eventually a product?" is a question.
+**On the question to the reader**: Put it in the opening lines, never only at the end (FMT-17). It should reveal something about the reader when they answer it. "What do you think?" is not a question. "Is the translation layer between infra builders and enterprise buyers a person, a process, or eventually a product?" is a question.
 
 **Short post structure (150–300 words):**
 1. **Hook** (1 sentence, stops scroll)

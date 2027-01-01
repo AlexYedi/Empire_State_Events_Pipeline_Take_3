@@ -179,7 +179,8 @@ CTA:
 Follow the Hook-Context-Insight-CTA architecture from the style guide:
 
 ```
-HOOK — First 1-2 lines. A surprising stat, a specific detail from the research,
+HOOK — First 1-2 lines. The question to the reader goes in the opening lines (FMT-17),
+       alone or right after a surprising stat, a specific detail from the research,
        or a framing that makes someone stop. NOT "I'm excited to attend..."
 
 CONTEXT — Why this event/topic matters right now. Connect to a broader trend or
@@ -189,8 +190,8 @@ INSIGHT — The ONE thing. One deeply considered observation or one genuinely no
           question about the topic. The thing that would make an expert pause.
           This is the entire value of the post.
 
-CTA — one specific question tied to the event's real tension (FMT-17), never
-      "what are you most looking forward to?"
+CLOSE — one line, no verdict. The post's question to the reader is already in the
+        opening lines (FMT-17); the close can come back to it.
 ```
 
 **Generate 3 variants by reader** (Alex, 2026-12-02; replaces A–D; `three-model-content-loop.md` §1):

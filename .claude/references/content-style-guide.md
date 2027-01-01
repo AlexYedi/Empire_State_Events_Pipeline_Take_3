@@ -184,7 +184,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ bb2bcf108cc6)
+## Rule reference (generated from `style/registry.yaml` @ dc52965c3682)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -362,10 +362,10 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Pass: Post-event: "Eval budgets decided who shipped; both teams that did said so on stage."
   Fail: A verdict in a roundup synopsis, or a take with nothing in the post behind it.
   Scope: all · block · enforced by editor · source: Stance-license rule, 30 May 2026; voice v2
-- **FMT-17** (tier 4, edit): The close fits the format: a pre-event post ends on a specific question tied to the event's real tension, a post-event post on one specific ask or Alex's call, a roundup on the connect-and-I'll-ask-it line.
-  Pass: If you run enterprise accounts at a company doing this, I want to compare notes.
-  Fail: "What are you most looking forward to?" or "Thoughts?"
-  Scope: linkedin · advise · enforced by editor · source: CTA table; council 2 Dec 2026 (the canned pre-event question is retired)
+- **FMT-17** (tier 4, edit): The post's question to the reader goes early: one specific question tied to the event's real tension sits in the opening lines, above the mobile fold when it fits, and never appears only at the end. The close can come back to it in one line; otherwise a pre-event post closes without a verdict, a post-event post on one specific ask or Alex's call, a roundup on the connect-and-I'll-ask-it line.
+  Pass: Line 1: "Who on your team owns the moment an AI agent's memory goes out of date?"
+  Fail: The only question to the reader is the last line, or it is "What are you most looking forward to?"
+  Scope: linkedin · advise · enforced by editor · source: Alex, 1 Jan 2027: "I like the question earlier so more people see it, questions always at the end are more likely to be missed"; CTA table; council 2 Dec 2026 (the canned pre-event question is retired)
 - **FMT-18** (tier 4, flag): A callback to a prior post is framed as how the thesis evolved and only cites a post confirmed to exist; no match, no callback.
   Pass: First surfaced at Room #9; four rooms later, the budget question held.
   Fail: "See my last post", or citing a post that was never published.
