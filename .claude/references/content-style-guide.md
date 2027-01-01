@@ -184,7 +184,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ 9eac7fa30e37)
+## Rule reference (generated from `style/registry.yaml` @ bb2bcf108cc6)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -371,6 +371,7 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Fail: "See my last post", or citing a post that was never published.
   Scope: linkedin, hub · advise · enforced by editor · source: YED-208
 - **FMT-19** (tier 4, ask): Every post has at least one line only Alex would write (a reaction, a joke, an admission, a specific enthusiasm), taken from his dictation or the steering interview; when none exists, the variant carries [PERSONALITY LINE NEEDED: <prompt>] for him.
+  Exception: Alex is asked once, before drafting. Editors never flag an open placeholder; when a post has neither a line nor a placeholder, flag it once for the post, not per variant.
   Pass: [PERSONALITY LINE NEEDED: what made you laugh during the demo?]
   Fail: A model-written joke standing in for his.
   Scope: all · block · enforced by alex · source: Voice v2 personality floor, 28 Sep 2026

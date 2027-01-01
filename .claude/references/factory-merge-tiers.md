@@ -5,13 +5,42 @@ is the `factory-gate` workflow, which runs the shared core from `AlexYedi/alex-f
 
 | Tier | What it covers | Who approves |
 |---|---|---|
-| T0 | Text in `docs/adr/*.md`, `docs/specs/*.md`, `docs/proposals/*.md`, `docs/bakeoff/**/*.md`, `docs/history.md` | Nobody: the gate passes once checks pass. Alex still clicks merge |
-| T1 | `.claude/scripts/**`, `.claude/skills/**`, `.claude/commands/**`, `.claude/references/*.md` | A model review; the gate passes once it passes. Alex still clicks merge |
+| T0 | Text in `docs/adr/*.md`, `docs/specs/*.md`, `docs/proposals/*.md`, `docs/bakeoff/**/*.md`, `docs/history.md` | Nobody: mergeable once the required checks pass. Alex still clicks merge |
+| T1 | `.claude/scripts/**`, `.claude/skills/**`, `.claude/commands/**`, `.claude/references/*.md` | A model review, as advice. Alex reads it and clicks merge |
 | T2 | Everything else, and any guard, gate, PII, writer, spine, SQL or `.github` change; the policy docs (`agent-routing.md`, `factory-merge-tiers.md`, `platform-constraints.md`); and every `.claude/scripts` file a Mac mini job runs | Alex approves and merges |
 
-No tier auto-merges (YED-560, decision 3): every merge to `main` is Alex's click. The gate decides
-whether a PR may merge, not when. The gate decision is the `factory-verdict` check, posted by the
-factory App. No approval count is required, so a code owner's "Request changes" blocks a PR of any tier until that owner approves.
+No tier auto-merges (YED-560, decision 3): every merge to `main` is Alex's click.
+
+## What blocks a merge, and what only advises (gate split, YED-516)
+
+Two things block a merge. Both are code, and neither depends on a model run finishing:
+
+| Required | What it is | Where it is set |
+|---|---|---|
+| `scan` and `factory-tests / factory-tests` | The secret scan and `tests_command`, taken from the base branch so a PR cannot edit the tests that judge it | Ruleset `protect-main`, required status checks |
+| A code owner's approval on every owned path | `.github/CODEOWNERS` owns every T2 path; `test_factory_tiers.py` fails when it and the tiers disagree | Ruleset `protect-main`, "require code owner review" |
+
+The model's review is advice. `factory-gate` still runs on every PR and the factory App still posts
+`factory-verdict` with its findings, but neither is a required check. Read the verdict before you click merge.
+Merging over a BLOCK still needs a PR comment starting `override:` with a reason (YED-563); gate watch DMs when
+one is missing.
+
+What the verdict catches that the two required items do not, so it is worth reading:
+
+- A **new file** in a T1 folder (`.claude/scripts/`, `skills/`, `commands/`, `references/`). CODEOWNERS cannot
+  express "new file", so a new script there is unowned. The gate marks it T2.
+- **Diff contents**: the model review of what the change does.
+- **Fewer tests than before**: the gate's count check. `tests_command` has its own floor (`MIN_CHECKS`), which is
+  required.
+
+Before the split (to 1 Jan 2027) all four checks were required, so a merge waited on the model run, and approving
+then merging raced the gate's re-run.
+
+**Not changed by the split:** a PR authored from Alex's own account cannot get a code-owner approval, because
+GitHub never lets an author approve their own PR. It merges only through the ruleset's admin bypass. From 14 Nov to
+26 Nov that was 72 of 83 merges (87%). The fix is who authors, not the gate: see the first rule below.
+
+A code owner's "Request changes" blocks a PR of any tier until that owner approves.
 
 Rules for agents opening PRs:
 
@@ -28,7 +57,7 @@ Rules for agents opening PRs:
 
 - Keep a PR to one tier when you can. A mixed PR takes the highest tier it touches.
 - A new script, skill, reference or command is T2 even inside a T1 folder. Land it first, then iterate at T1.
-- A model BLOCK on a commit is sticky. Fix the code and push; don't ask for an override.
+- A model BLOCK on a commit is sticky and is advice to Alex, not a lock. Fix the code and push; don't ask for an override.
 - If the gate says `blocklist_unconfigured`, `policy_invalid` or a token error, stop and report.
   These fail closed on purpose.
 

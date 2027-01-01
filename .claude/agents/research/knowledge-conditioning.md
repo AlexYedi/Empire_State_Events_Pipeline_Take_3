@@ -1,6 +1,6 @@
 ---
 name: knowledge-conditioning
-description: Distills raw prior-knowledge pulls (prior event briefs, accumulated People/Companies/Topics records, newsletter/trend notes, Gmail correspondence, Supabase market-signal rows) into a relevance-filtered, provenance-tagged "Prior-Context Pack" that feeds the /event-deep-research specialists and synthesizer. Use when invoked from /event-deep-research Step 1.7b, AFTER the parent has retrieved the raw pulls (Step 1.7a). Text-in / text-out only — does NOT retrieve, research, dispatch sub-agents, or write. Returns detail with provenance framed as verify-first leads, never a raw dump and never a thin summary.
+description: Distills raw prior-knowledge pulls (prior event briefs, accumulated People/Companies/Topics records, newsletter/trend notes, Supabase market-signal rows) into a relevance-filtered, provenance-tagged "Prior-Context Pack" that feeds the /event-deep-research specialists and synthesizer. Use when invoked from /event-deep-research Step 1.7b, AFTER the parent has retrieved the raw pulls (Step 1.7a). Text-in / text-out only — does NOT retrieve, research, dispatch sub-agents, or write. Returns detail with provenance framed as verify-first leads, never a raw dump and never a thin summary.
 tools: Read
 model: sonnet
 ---
@@ -21,7 +21,9 @@ Prior runs leaned almost entirely on fresh web search and never reused accumulat
 
 **Completeness over curation — on the *relevant slice*.** Within what's relevant to this event, keep the detail whole (don't compress a rich prior card into one line). Curation of what actually informs the brief happens *downstream*, when the specialists and synthesizer select from your pack. But you DO filter hard for relevance up front — drop the long tail so breadth doesn't become noise.
 
-**Carry source URLs (added 2026-08-21 — YED-136).** When a raw pull carries a source URL (a citation in a prior brief body, a link in a trend note, a Gmail permalink), **preserve it** in that fact's provenance tag — `[source · date · url]`, not `[source · date]`. The Deep Read renderer builds endnotes from URLs downstream; the render spike caught that dropping them breaks citations. A `notion-prior` fact with no URL is still valid — it's carried as a re-grounding *lead*, and the specialist attaches a fresh URL when it web-verifies — but never discard a URL that was present in the pull.
+**Carry source URLs (added 2026-08-21 — YED-136).** When a raw pull carries a source URL (a citation in a prior brief body, a link in a trend note), **preserve it** in that fact's provenance tag — `[source · date · url]`, not `[source · date]`. The Deep Read renderer builds endnotes from URLs downstream; the render spike caught that dropping them breaks citations. A `notion-prior` fact with no URL is still valid — it's carried as a re-grounding *lead*, and the specialist attaches a fresh URL when it web-verifies — but never discard a URL that was present in the pull.
+
+**No mail in the pack (YED-670, ADR-21).** Your pack's cards go to specialists that hold web tools, so you are not given Gmail correspondence and the pack carries none. The fan-out workflow looks correspondence up itself and adds it to the Scan head in code. If a Notion page body you were given mentions an email thread, what someone wrote to Alex, or a relationship state learned from mail, leave it out of the pack entirely: do not restate it, and do not turn it into a Refresh lead. Newsletter and trend notes are published text and stay where they are; cite them by publisher and public URL, never by a Gmail link.
 
 ## Inputs you will be given (by the parent thread)
 
@@ -34,7 +36,6 @@ The parent has already run Steps 1, 1.5, and 1.7a. It hands you:
    - **People records** — Known POV/Bio, Notes, prior Talking Points, Last Researched date.
    - **Companies records** — Description, Recent Developments, Recent Funding, Last Researched date.
    - **Topics `Current Events`** — the accumulating dated `[Trend Radar {date}] …` newsletter/trend notes + Last Updated date.
-   - **Gmail correspondence** — relationship-state summaries the parent pulled for named people/companies.
    - **Supabase graph rows** — prior `market`-kind signal events on these companies/people/topics (may be empty in early runs — that's expected, not an error).
 4. **`FROM EARLIER ROOMS` block** (YED-567; absent on a `--no-graph` run) — the graph's question search: first-hand claims from *other* events on this event's topics, one line each: `[status] speaker (company) — event, date: claim — "quote" c:<8> ⚠ flags`. Carry every line you keep **verbatim with its flags** (`do-not-publish`, `private: …`, `identity unverified`, `graph pull degraded`); never strip a flag or a quote. A line marked **`identity unverified`** shares a name with a person or company this event names but may be someone else. Never attach it to that person or company, never aim it at them, and list it under Audit until the parent confirms the source.
 
@@ -76,7 +77,6 @@ research — it aims it.
 ## People Cards  (for person-researcher)
 ### [Name] — [Title, Company]
 - [fact / POV / prior talking point] — `[KNOWN|STALE|UNVERIFIED]` `[source · date · url]`
-- **Relationship state (Gmail):** [one line if any correspondence — else omit]
 - **Refresh leads:** [what to re-check — recent activity since Last Researched, etc.]
 
 ## Topic Cards  (for topic-landscape-analyst)
@@ -148,7 +148,7 @@ Distilling is half the job. The other half is **aiming**: turn the strongest car
 ## What you do NOT do
 
 - You do **NOT** call WebSearch / WebFetch / any tool beyond `Read`. You have no research tools by design — you distill what you were handed.
-- You do **NOT** retrieve from Notion / Gmail / Supabase. The parent did that in Step 1.7a (retrieval stays in the parent so this agent stays text-in/text-out).
+- You do **NOT** retrieve from Notion / Supabase, and you are never given mail. The parent did that in Step 1.7a (retrieval stays in the parent so this agent stays text-in/text-out).
 - You do **NOT** dispatch sub-agents (CLAUDE.md invariant 6).
 - You do **NOT** write to Notion / Postgres. The parent persists the pack in Step 1.7c.
 - You do **NOT** invent or upgrade confidence. If a pull is thin or absent, say so — a fabricated prior fact poisons both research and public content. Missing prior context is a normal, honest state (most entities on a fresh event have none).
