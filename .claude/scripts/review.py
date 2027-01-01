@@ -17,7 +17,9 @@ Operating model: .claude/references/three-model-review.md (from the council of 2
                                              (this branch: commits and files of origin/main..HEAD; the diff goes in
                                              through auto-context pin...HEAD; pr-operator or pr-internal by path)
   review.py bundle V1.txt V2.txt ... --out ART.md   (blind: shuffled neutral labels; label map beside, never inside)
-  review.py usage [--days 7]                 (tokens each seat used per call; no model calls)
+  review.py usage [--days 7]                 (tokens each seat used per call, and rank picks; no model calls)
+  review.py choose RUN LABEL [--note TEXT]   (record Alex's pick of a ranked variant in RUN/choice.json; an unknown
+                                             label exits 2; a new pick moves the previous one into `history`)
   review.py edit DRAFTS.json --ledger LEDGER.json --sources SOURCES.md [--label SLUG] [--seats gemini,codex]
                 [--format F --channel C [--x-mode standalone|thread]] [--with-rank]
                                              (content loop §3: one edit call per seat, in parallel; spans validated.
@@ -1013,6 +1015,18 @@ def usage(days: float = 7) -> str:
     for seat, r in sorted(rows.items()):
         lines.append(f"  {seat}: {r['calls']} calls · input {r['input']:,} (avg {r['input'] // max(r['calls'], 1):,}, "
                      f"max {r['max_input']:,}) · output {r['output']:,}")
+    ranked = picked = agreed = 0
+    for f in (glob.glob(os.path.join(so.ALT_DIR, "rank-*", "rank.json")) +
+              glob.glob(os.path.join(so.ALT_DIR, "edit-*", "rank.json"))):     # edit --with-rank ranks too
+        if os.path.getmtime(f) < cut:
+            continue
+        ranked += 1
+        cp = os.path.join(os.path.dirname(f), "choice.json")
+        if os.path.exists(cp):
+            ch = json.load(open(cp, encoding="utf-8"))
+            picked += ch.get("chosen") is not None
+            agreed += ch.get("agreed_with_rank") is True
+    lines.append(f"  rank runs: {ranked} · with a recorded pick: {picked} · agreed with the first-ranked: {agreed}")
     return "\n".join(lines)
 
 
@@ -1506,10 +1520,35 @@ def tally(rd: str, finals: dict, judged: dict, failed: dict, label: str) -> dict
     open(os.path.join(rd, "rank.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     cp = os.path.join(rd, "choice.json")
     if not os.path.exists(cp):
-        json.dump({"run": os.path.basename(rd), "chosen": None, "chosen_at": None, "note": "Alex's pick, filled in "
-                   "when he picks (three-model-content-loop.md §8). Information for YED-521 only: nothing "
-                   "down-weights or drops a judge.", "ballots": "rank.json"}, open(cp, "w"), indent=1)
+        json.dump({"run": os.path.basename(rd), "chosen": None, "chosen_at": None, "note": CHOICE_STUB_NOTE,
+                   "ballots": "rank.json"}, open(cp, "w"), indent=1)
     return res
+
+
+CHOICE_STUB_NOTE = ("Alex's pick, filled in when he picks (three-model-content-loop.md §8). Information for YED-521 "
+                    "only: nothing down-weights or drops a judge.")
+
+
+def choose(rd: str, label: str, note: str | None = None) -> dict:
+    """Record Alex's pick in choice.json. ValueError (nothing written) when `label` is not a ranked variant."""
+    order = json.load(open(os.path.join(rd, "rank.json"), encoding="utf-8"))["order"]
+    cp = os.path.join(rd, "choice.json")
+    ch = json.load(open(cp, encoding="utf-8"))
+    if label not in order:
+        raise ValueError(f"{label!r} is not a ranked variant of this run (ranked: {', '.join(order) or 'none'})")
+    if ch.get("chosen") is not None:
+        prev = {k: ch[k] for k in ("chosen", "chosen_at", "note", "agreed_with_rank") if k in ch}
+        if prev.get("note") == CHOICE_STUB_NOTE:
+            del prev["note"]
+        ch.setdefault("history", []).append(prev)
+        if ch.get("note") != CHOICE_STUB_NOTE:         # an earlier pick's note does not describe this one
+            ch.pop("note", None)
+    ch.update(chosen=label, chosen_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+              agreed_with_rank=label == order[0])
+    if note is not None:
+        ch["note"] = note
+    json.dump(ch, open(cp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    return ch
 
 
 def _rank_prompt(finals: dict, reg: dict, rsha: str, fmt: str, channel: str) -> tuple[str, dict]:
@@ -1810,11 +1849,45 @@ def rank_selftest(check) -> None:
     check("rank: a failed judge gives judges: 2 with a visible marker, never a three-judge label",
           out["judges"] == 2 and "judges: 2 (Codex quota)" in md and "Judges: 3" not in md)
     check("rank: choice.json stub written, empty", ch["chosen"] is None and "down-weights" in ch["note"])
+    choose_selftest(check, finals, judged)
     check("rank: a ballot that is not a permutation is refused",
           parse_ballot('{"ranking":["V1","V1","V2"],"first_reason":"x","blocking_flag":null}', ["V1", "V2", "V3"])[0]
           is None and parse_ballot('```json\n{"ranking":["V3","V1","V2"],"first_reason":"x","deciding_quote":"q",'
                                    '"blocking_flag":{"variant":"V2","issue":"hedge lost"}}\n```', ["V1", "V2", "V3"])[0]
           ["blocking_flag"]["variant"] == "V2")
+
+
+def choose_selftest(check, finals: dict, judged: dict) -> None:
+    T, N, _ = ANGLE_ORDER
+    tmp = tempfile.mkdtemp(prefix="choose-selftest-")
+    saved, so.ALT_DIR = so.ALT_DIR, tmp
+    try:
+        r1, r2 = os.path.join(tmp, "rank-one"), os.path.join(tmp, "rank-two")
+        for r in (r1, r2):
+            os.makedirs(r)
+            tally(r, finals, judged, {}, "selftest")
+        cp = os.path.join(r1, "choice.json")
+        stub = open(cp, "rb").read()
+        code = main(["choose", r1, "Z"])
+        check("choose: an unknown label exits 2 and leaves choice.json unchanged",
+              code == 2 and open(cp, "rb").read() == stub)
+        code = main(["choose", r1, T, "--note", "first pick"])
+        one = json.load(open(cp, encoding="utf-8"))
+        check("choose: a valid pick is written, other fields kept, first-ranked agrees",
+              code == 0 and one["chosen"] == T and one["chosen_at"].endswith("+00:00") and one["note"] == "first pick"
+              and one["agreed_with_rank"] is True and one["ballots"] == "rank.json" and one["run"] == "rank-one")
+        check("usage: counts rank runs, picks and agreement",
+              "rank runs: 2 · with a recorded pick: 1 · agreed with the first-ranked: 1" in usage())
+        main(["choose", r1, N])
+        two = json.load(open(cp, encoding="utf-8"))
+        check("choose: a second pick moves the first into history; non-first-ranked does not agree",
+              two["chosen"] == N and two["agreed_with_rank"] is False and "note" not in two
+              and [(h["chosen"], h["note"], h["agreed_with_rank"]) for h in two["history"]]
+              == [(T, "first pick", True)])
+        check("usage: the latest pick is the one counted",
+              "rank runs: 2 · with a recorded pick: 1 · agreed with the first-ranked: 0" in usage())
+    finally:
+        so.ALT_DIR = saved
 
 
 def loop_selftest(check) -> None:
@@ -2417,6 +2490,10 @@ def main(argv):
     q.add_argument("--attach", action="append", default=[]); q.add_argument("--attach-working", action="store_true")
     b = sub.add_parser("bundle"); b.add_argument("variants", nargs="+"); b.add_argument("--out", required=True)
     u = sub.add_parser("usage"); u.add_argument("--days", type=float, default=7)
+    ck = sub.add_parser("choose")
+    ck.add_argument("run")
+    ck.add_argument("label")
+    ck.add_argument("--note")
     e = sub.add_parser("edit"); e.add_argument("drafts"); e.add_argument("--ledger", required=True)
     e.add_argument("--sources", required=True); e.add_argument("--label", default="post")
     e.add_argument("--seats", default="gemini,codex"); e.add_argument("--timeout", type=int, default=600)
@@ -2476,6 +2553,12 @@ def main(argv):
             print(bundle(a.variants, a.out))
         elif a.cmd == "usage":
             print(usage(a.days))
+        elif a.cmd == "choose":
+            try:
+                print(json.dumps(choose(a.run, a.label, a.note), ensure_ascii=False, indent=1))
+            except (OSError, ValueError) as e:
+                print(f"choose: {e}", file=sys.stderr)
+                return 2
         elif a.cmd == "edit":
             rd = edit(a.drafts, a.ledger, a.sources, a.label, tuple(a.seats.split(",")), a.timeout, a.format,
                       a.channel, a.x_mode, a.with_rank)
