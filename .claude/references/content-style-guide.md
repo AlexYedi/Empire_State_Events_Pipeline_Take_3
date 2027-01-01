@@ -184,7 +184,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ e05e51dcce45)
+## Rule reference (generated from `style/registry.yaml` @ 9eac7fa30e37)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -392,6 +392,10 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Pass: The surprising number sits in line 1.
   Fail: Two lines of scene-setting before anything specific.
   Scope: linkedin · advise · enforced by editor · source: Character budget; council 2 Dec 2026 (soft guidance)
+- **VOX-03** (tier 5, edit): The subject leads and Alex narrates: cut "I" when it credentials or brags, keep it when it reacts.
+  Pass: I did not believe this until I checked the slide.
+  Fail: My pipeline researched this in four minutes.
+  Scope: all · advise · enforced by editor · source: Voice v2, 28 Sep 2026
 - **VOX-04** (tier 5, edit): Keep the witness: do not scrub first-hand presence or rewrite what Alex saw as "people are saying".
   Exception: Livestream posts (FMT-11).
   Pass: I watched three teams demo the same failure.
@@ -425,6 +429,11 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Pass: Dessa Ferraine (Quillmoor Labs) opened with the eval board.
   Fail: A block of @-mentions at the end, or company names with no people.
   Scope: linkedin, x, hub · advise · enforced by editor · source: Alex, 27 Sep 2026
+- **VOX-12** (tier 5, edit): Cut the banned words and constructions: leverage, unlock, synergy, ecosystem, disrupt, game-changer, revolutionary, "I'm excited to announce", thought leader, visionary, jargon stacks, and filler constructions such as "I'm curious to hear your thoughts", "I'd love to hear", "I'm wondering if".
+  Exception: Inside a direct quote or a proper name; the word "curious" attached to a specific question is fine.
+  Pass: I'm curious whether eval budgets survive the next downturn.
+  Fail: Leveraging an AI-powered ecosystem to unlock synergy.
+  Scope: all · advise · enforced by editor · source: Anti-patterns v0.1–v0.9; council 2 Dec 2026 (ban the filler, not the word)
 - **VOX-13** (tier 5, edit): Cut the LLM tells listed in this pack when they appear in a model-written span.
   Exception: A span Alex dictated.
   Pass: Eval budgets decided who shipped.
@@ -482,7 +491,5 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
 - Write CONFLICT only for a same-tier, same-scope collision, and do not resolve it yourself.
 
 ### Retired IDs (never reused)
-- VOX-03: The subject leads and Alex narrates: cut "I" when it credentials or brags, keep it when it reacts.
 - VOX-10: If the whole post is predictable from its first line, restructure around one pattern break (a cold open, an unexpected number, a reversal, a confession).
-- VOX-12: Cut the banned words and constructions: leverage, unlock, synergy, ecosystem, disrupt, game-changer, revolutionary, "I'm excited to announce", thought leader, visionary, jargon stacks, and filler constructions such as "I'm curious to hear your thoughts", "I'd love to hear", "I'm wondering if".
 <!-- GENERATED:END -->

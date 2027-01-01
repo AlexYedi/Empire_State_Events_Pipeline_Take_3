@@ -122,7 +122,7 @@ FOR EACH EVENT (set the table — tight):
 EVENTS PENDING (if any):
   - At least one line for EVERY Pending event (applied / waiting on approval). Tag the event
     team where you can: tagging Pending events here has gotten Alex approved for them (2026-11-09).
-  - Same table-setting treatment, lighter touch. Never say Alex is going to a Pending event (FID-07).
+  - Same table-setting treatment, lighter touch. In the roundup, never state which events Alex will attend, Going or Pending (FID-07).
 
 CTA:
   "If you can't make it or aren't in the NYC area but have a question you wish you could
