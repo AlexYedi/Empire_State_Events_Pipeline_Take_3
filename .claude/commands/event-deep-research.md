@@ -166,10 +166,12 @@ self-report (A/B 2026-11-22, Madison Avenue: staging quote-check pass 40/66 → 
 0. `cp .claude/.state/research/<slug>.fanout/evidence_set.md <scratch>/<slug>.evidence.md` (`specialist_returns.md` instead
    when the Evidence Set lost its ledger headings), then apply any row Alex corrected at Step 3. Copy, never retype.
 1. `.venv/bin/python .claude/scripts/ledger_refetch.py prepare --evidence <scratch>/<slug>.evidence.md --out <scratch>/<slug>.refetch.json`
-   (GET only; one fetch per distinct URL; prints rows, pages, fetch failures, batches).
-2. Run the `ledger-extract` workflow (`.claude/workflows/ledger-extract.js`) with `args` = the file's `workflow_args`;
-   save its result as `<scratch>/<slug>.extracted.json`.
-3. `.venv/bin/python .claude/scripts/ledger_refetch.py swap --evidence <scratch>/<slug>.evidence.md --prepared <scratch>/<slug>.refetch.json --extracted <scratch>/<slug>.extracted.json --out <scratch>/<slug>.evidence.md`
+   (GET only; one fetch per distinct URL; prints rows, pages, fetch failures, batches, then one `run:` line per script it
+   wrote: `ledger-extract` with its input inside, split to fit the Workflow tool's size limit, YED-683).
+2. Run **every** script on a `run:` line with the `Workflow` tool (`scriptPath`, no `args`), in parallel. Note each run's output file.
+   `run: nothing to extract` = no page could be fetched: skip to 3 and leave `--extracted` out.
+3. `.venv/bin/python .claude/scripts/ledger_refetch.py swap --evidence <scratch>/<slug>.evidence.md --prepared <scratch>/<slug>.refetch.json --extracted <every run's output file> --out <scratch>/<slug>.evidence.md`
+   Exit 3 = a run's result is missing; nothing was written, and it names the script.
    Each extracted row gets the extractor's claim + quote and code's fetch stamp. A row with no extraction keeps its
    claim/source/url/date and no quote: it stages as an unapproved candidate. Report the `swap:` line in Step 6.
 
