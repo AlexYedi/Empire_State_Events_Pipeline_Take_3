@@ -56,7 +56,7 @@ def main() -> int:
         "allowed to fail open": lambda s: s["sandbox"].pop("failIfUnavailable"),
         ".env readable by the shell": lambda s: s["sandbox"]["filesystem"]["denyRead"].remove("./.env"),
         ".env readable by the Read tool": lambda s: s["permissions"]["deny"].remove("Read(/.env)"),
-        "any Supabase project": lambda s: s["sandbox"]["network"]["allowedDomains"].append("*.supabase.co"),
+        "a whole domain": lambda s: s["sandbox"]["network"]["allowedDomains"].append("*.example.com"),
         "every python script": lambda s: s["sandbox"]["excludedCommands"].append("python3 *"),
         "a script that is not there": lambda s: s["sandbox"]["excludedCommands"].append("python3 .claude/scripts/nope.py *"),
     }
