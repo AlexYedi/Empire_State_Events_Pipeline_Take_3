@@ -111,6 +111,21 @@ def describe(c: dict) -> str:
             f"{f' · {a:.1f}h ago' if a is not None else ''} · in {c.get('cwd', '?')}")
 
 
+def renew(slug: str, ttl: float) -> int:
+    """Restart the TTL of a claim that has been this session's all along, expired or not (YED-689). `claim` would also
+    succeed after another session claimed, wrote and released, which hides that what this run checked is out of date."""
+    c = read(slug)
+    if not c or c.get("session_id") != me() or me() == "_nosession" or c.get("released_at"):
+        print(f"NOT RENEWED: '{slugify(slug)}' has not stayed with this session"
+              f"{' — ' + describe(c) if c else ' — no claim on file'}", file=sys.stderr)
+        return 3
+    c["heartbeat"] = now().isoformat(timespec="seconds").replace("+00:00", "Z")
+    with open(path_for(slug), "w", encoding="utf-8") as f:
+        json.dump(c, f, indent=1)
+    print(f"renewed {slugify(slug)} (ttl {ttl:g}h from now)")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["claim", "check", "renew", "release", "list"])
@@ -147,17 +162,7 @@ def main() -> int:
         return 0
 
     if a.cmd == "renew":
-        # YED-689. `claim` would succeed after another session claimed, wrote and released, which hides that the
-        # Notion state this run checked is out of date. Renew only what has been this session's all along, expired or not.
-        if not c or c.get("session_id") != me() or me() == "_nosession" or c.get("released_at"):
-            print(f"NOT RENEWED: '{slugify(a.slug)}' has not stayed with this session"
-                  f"{' — ' + describe(c) if c else ' — no claim on file'}", file=sys.stderr)
-            return 3
-        c["heartbeat"] = now().isoformat(timespec="seconds").replace("+00:00", "Z")
-        with open(path_for(a.slug), "w", encoding="utf-8") as f:
-            json.dump(c, f, indent=1)
-        print(f"renewed {slugify(a.slug)} (ttl {a.ttl_hours:g}h from now)")
-        return 0
+        return renew(a.slug, a.ttl_hours)
 
     if a.cmd == "release":
         if c and st in ("mine", "stale", "held"):

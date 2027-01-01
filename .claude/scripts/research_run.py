@@ -251,10 +251,13 @@ def selftest() -> int:
             return save(name, date, rid, proj, state)
 
         results.append(("no run: exit 3, nothing written", go() == 3 and not os.path.exists(out)))
-        run("wf_new", "2027-01-10T09"); run("wf_old", "2027-01-09T09")          # old file written last: file time misleads
+        run("wf_new", "2027-01-10T09")
+        run("wf_old", "2027-01-09T09")          # old file written last: file time misleads
         run("wf_series", "2027-01-11T09", date="2027-02-11")
-        run("wf_failed", "2027-01-12T09", status="failed"); run("wf_other", "2027-01-12T10", name="Another Event")
-        run("wf_else", "2027-01-12T11", wf="ledger-extract"); run("wf_anon", "2027-01-12T12", name=None)
+        run("wf_failed", "2027-01-12T09", status="failed")
+        run("wf_other", "2027-01-12T10", name="Another Event")
+        run("wf_else", "2027-01-12T11", wf="ledger-extract")
+        run("wf_anon", "2027-01-12T12", name=None)
         results.append(("newest completed run with this name and date", go() == 0 and got() == "wf_new"))
         results.append(("the inputs it ran on are saved", "wf_new" in (read(os.path.join(out, "inputs.json")) or "")))
         results.append(("the evidence is copied unchanged", read(os.path.join(out, "evidence_set.md")) == evidence + "\n"))
@@ -272,8 +275,10 @@ def selftest() -> int:
 
         results.append(("every missing file is listed", set(bad()) == {"evidence file", "approved Scan head", "graph manifest", "watch card"}))
         evp, hp, mp = (os.path.join(res, slug + x) for x in (".evidence.md", ".scan-head.md", ".manifest.json"))
-        put(evp, evidence.replace("fact 2", "fact two, rewritten by Step 3.5")); put(hp, "edited head" + contact + "\n\n## Other\nx")
-        put(mp, json.dumps({"event": {"title": ev, "notion_page_id": "abc"}})); put(os.path.join(state, "inbox", f"{slug}.watch.json"), "{}")
+        put(evp, evidence.replace("fact 2", "fact two, rewritten by Step 3.5"))
+        put(hp, "edited head" + contact + "\n\n## Other\nx")
+        put(mp, json.dumps({"event": {"title": ev, "notion_page_id": "abc"}}))
+        put(os.path.join(state, "inbox", f"{slug}.watch.json"), "{}")
         results.append(("a complete run passes, rewritten claim text included", bad() == {} and report(ev, check(ev, state, lambda e: "free")) == 0))
         results.append(("a claim not released is reported", all(set(bad(lambda e, s=s: s)) == {"event claim"} for s in ("mine", "held", "stale"))))
         put(evp, evidence.replace(row.format(3), row.format(1)))
@@ -286,7 +291,8 @@ def selftest() -> int:
         for label, text in (("the warning", "⚠️ The mail lookup was incomplete.\n"), ("one person", "- Person · B: dormant")):
             put(hp, ("head" + contact).replace(text, ""))
             results.append((f"Prior contact without {label} is caught", set(bad()) == {"Prior contact kept"}))
-        put(hp, "head" + contact); put(mp, json.dumps({"event": {"title": "Another Event"}}))
+        put(hp, "head" + contact)
+        put(mp, json.dumps({"event": {"title": "Another Event"}}))
         results.append(("a manifest for another event is caught", set(bad()) == {"manifest event"}))
         os.remove(os.path.join(out, "run.json"))
         b = bad()
