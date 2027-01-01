@@ -642,7 +642,8 @@ rules:
     pass: "I did not believe this until I checked the slide."
     fail: "My pipeline researched this in four minutes."
     source: "Voice v2, 28 Sep 2026"
-    status: "active"
+    status: "retired"
+    superseded_by: "VOX-16"
 
   - id: "VOX-04"
     tier: 5
@@ -733,7 +734,8 @@ rules:
     pass: "The best thing said all night was said in the hallway."
     fail: "A post whose ending the first line already gave away."
     source: "Voice v2 surprise, 28 Sep 2026"
-    status: "active"
+    status: "retired"
+    superseded_by: "VOX-01"
 
   - id: "VOX-11"
     tier: 5
@@ -759,7 +761,8 @@ rules:
     pass: "I'm curious whether eval budgets survive the next downturn."
     fail: "Leveraging an AI-powered ecosystem to unlock synergy."
     source: "Anti-patterns v0.1–v0.9; council 2 Dec 2026 (ban the filler, not the word)"
-    status: "active"
+    status: "retired"
+    superseded_by: "VOX-13"
 
   - id: "VOX-13"
     tier: 5

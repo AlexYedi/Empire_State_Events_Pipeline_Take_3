@@ -1035,8 +1035,8 @@ EDIT_SCHEMA = _obj(
                                           rule=_str)})
 EDIT_ROLES = {
     "gemini": "HOOKS AND READER. Hooks, reader interest, whether each variant fits its reader's technical level "
-              "(if two make the same point at the same altitude, say so in flags), and every banned word and LLM "
-              "tell in the editor pack (VOX-12, VOX-13).",
+              "(if two make the same point at the same altitude, say so in flags), and every LLM "
+              "tell in the editor pack (VOX-13).",
     "codex": "STRUCTURE AND MEANING. Structure, cuts and buried leads, and whether an edit (anyone's, yours included) "
              "changes what a claim says or how certain it sounds. Guard every hedge in the ledger.",
 }
