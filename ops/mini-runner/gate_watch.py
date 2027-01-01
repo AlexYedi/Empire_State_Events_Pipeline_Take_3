@@ -35,9 +35,11 @@ Modes:
 Alerts go to Slack through an incoming webhook (SLACK_WEBHOOK_URL in this checkout's .env or the environment),
 plus a line on stdout. The message carries PR numbers, branch names, run links and times only; never PR text.
 Reads GitHub's public REST API with no token (the repo is public; ~6 calls a run), or GITHUB_TOKEN if set.
+Facts about a commit that can't change (push time, a finished verdict) are cached in GATE_WATCH_CACHE (default
+~/Library/Caches/esep/gate-watch.json) so they are read once (YED-657).
 Stdlib only. Never prints the webhook or a token.
 """
-import argparse, contextlib, io, json, os, sys, time, urllib.error, urllib.request
+import argparse, contextlib, io, json, os, sys, tempfile, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 
 ESEP = "AlexYedi/Empire_State_Events_Pipeline_Take_3"
@@ -50,6 +52,7 @@ OVERRIDE_WINDOW_MIN = 180   # mini: merges this far back past the grace are re-c
 MAX_LINES = 8
 API = "https://api.github.com"
 RETRY_PAUSE_S = 5
+CACHE_MAX = 500
 
 
 def env_key(name):
@@ -107,11 +110,12 @@ def startup_failures(repo, since, until):
 
 
 def push_time(repo, sha):
+    """(pushed_at, final). The commit-date fallback is not final: a check suite created later replaces it."""
     suites = gh(f"/repos/{repo}/commits/{sha}/check-suites?per_page=100").get("check_suites", [])
     times = [ts(s["created_at"]) for s in suites if s.get("created_at")]
     if times:
-        return min(times)
-    return ts(gh(f"/repos/{repo}/commits/{sha}")["commit"]["committer"]["date"])
+        return min(times), True
+    return ts(gh(f"/repos/{repo}/commits/{sha}")["commit"]["committer"]["date"]), False
 
 
 def has_verdict(repo, sha):
@@ -119,17 +123,67 @@ def has_verdict(repo, sha):
     return any(r.get("status") == "completed" for r in runs)
 
 
+def cache_path():
+    return os.environ.get("GATE_WATCH_CACHE") or os.path.expanduser("~/Library/Caches/esep/gate-watch.json")
+
+
+def load_cache():
+    """{`<repo>@<sha>`: facts}, oldest first. A missing or unreadable file is an empty cache."""
+    try:
+        with open(cache_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        for entry in data.values():
+            if "pushed_at" in entry:
+                ts(entry["pushed_at"])
+        return data
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def save_cache(cache):
+    """Write the newest CACHE_MAX entries. A failed write costs extra reads next run, never the run itself."""
+    path = cache_path()
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(dict(list(cache.items())[-CACHE_MAX:]), f)
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        print(f"gate-watch: cache not saved ({type(e).__name__})")
+
+
 def missing_verdicts(repo, now):
     """[(pr, branch, sha, pushed_at, became_true_at)] for open non-draft PRs with no finished verdict."""
     out = []
-    for pr in gh(f"/repos/{repo}/pulls?state=open&per_page=100"):
-        if pr.get("draft"):
-            continue
-        sha = pr["head"]["sha"]
-        pushed = push_time(repo, sha)
-        due = pushed + timedelta(minutes=GRACE_MIN)
-        if now >= due and not has_verdict(repo, sha):
-            out.append((pr["number"], pr["head"]["ref"], sha, pushed, due))
+    cache = load_cache()
+    changed = False
+    try:
+        for pr in gh(f"/repos/{repo}/pulls?state=open&per_page=100"):
+            if pr.get("draft"):
+                continue
+            sha = pr["head"]["sha"]
+            key = f"{repo}@{sha}"
+            entry = cache.get(key, {})
+            if entry.get("verdict_done"):
+                continue
+            if "pushed_at" in entry:
+                pushed = ts(entry["pushed_at"])
+            else:
+                pushed, final = push_time(repo, sha)
+                if final:
+                    entry = cache[key] = {"pushed_at": pushed.isoformat()}
+                    changed = True
+            due = pushed + timedelta(minutes=GRACE_MIN)
+            if now < due:
+                continue
+            if has_verdict(repo, sha):
+                cache[key] = {**entry, "verdict_done": True}
+                changed = True
+            else:
+                out.append((pr["number"], pr["head"]["ref"], sha, pushed, due))
+    finally:   # keep what was learned even if a later read fails (rate limit)
+        if changed:
+            save_cache(cache)
     return out
 
 
@@ -213,8 +267,18 @@ def selftest(_args=None):
              ("older than the window -> not re-read", 5 not in got),
              ("closed unmerged -> none", 6 not in got),
              ("no verdict on the commit -> none (check 2's job)", 7 not in got)]
-    cases += multi_repo_cases(now)
-    cases += window_cases()
+    saved = os.environ.get("GATE_WATCH_CACHE")
+    with tempfile.TemporaryDirectory() as tmp:   # never touch the real cache
+        os.environ["GATE_WATCH_CACHE"] = os.path.join(tmp, "new-folder", "gate-watch.json")
+        try:
+            cases += multi_repo_cases(now)
+            cases += window_cases()
+            cases += cache_cases(now)
+        finally:
+            if saved is None:
+                os.environ.pop("GATE_WATCH_CACHE", None)
+            else:
+                os.environ["GATE_WATCH_CACHE"] = saved
     for name, ok in cases:
         print(("  ok   " if ok else "  FAIL ") + name)
     bad = sum(not ok for _, ok in cases)
@@ -340,6 +404,65 @@ def window_cases():
             ("24 h window also covers an override older than the mini's window", "PR #7" in stale),
             ("lookup raises -> window is --interval, and says so",
              "window 60 min" in down and "using --interval" in down and "never started" not in down)]
+
+
+def cache_cases(now):
+    """YED-657: two open PRs on a fake GitHub, run repeatedly against one cache file."""
+    global gh
+    heads, done, suiteless, reads = {1: "a", 2: "b"}, {"a", "b"}, set(), []
+    pushed = (now - timedelta(minutes=GRACE_MIN + 10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def gh_fake(path):
+        if "pulls?state=open" in path:
+            return [{"number": n, "draft": False, "head": {"sha": s, "ref": "o"}} for n, s in heads.items()]
+        sha = path.split("/commits/")[1].split("/")[0]
+        if "/check-suites" in path:
+            reads.append(("push", sha))
+            return {"check_suites": [] if sha in suiteless else [{"created_at": pushed}]}
+        if "/check-runs" in path:
+            reads.append(("verdict", sha))
+            return {"check_runs": [{"status": "completed"}] if sha in done else []}
+        return {"commit": {"committer": {"date": pushed}}}
+
+    def run():
+        """(PR numbers with no verdict, commit reads made)."""
+        reads.clear()
+        return [m[0] for m in missing_verdicts(ESEP, now)], sorted(reads)
+
+    real = gh
+    gh = gh_fake
+    try:
+        first, second = run(), run()
+        heads[2] = "c"
+        new_head, again = run(), run()
+        done.add("c")
+        finished, after = run(), run()
+        with open(cache_path(), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        corrupt = run()
+        heads[2] = "d"
+        done.add("d")
+        suiteless.add("d")
+        run()
+        heads[3] = "e"
+        suiteless.add("e")
+        fallback, fallback_again = run(), run()
+    finally:
+        gh = real
+    save_cache({f"r@{i}": {"verdict_done": True} for i in range(CACHE_MAX + 1)})
+    capped = load_cache()
+    both = [("push", "a"), ("push", "c"), ("verdict", "a"), ("verdict", "c")]
+    return [("first run reads both heads", len(first[1]) == 4 and first[0] == []),
+            ("unchanged heads -> no push_time or has_verdict calls", second == ([], [])),
+            ("new head sha is read again", new_head == ([2], [("push", "c"), ("verdict", "c")])),
+            ("unfinished verdict is checked again", again == ([2], [("verdict", "c")])),
+            ("finished verdict is read once, then cached",
+             finished == ([], [("verdict", "c")]) and after == ([], [])),
+            ("corrupt cache file is treated as empty", corrupt == ([], both)),
+            ("commit-date fallback is not cached",
+             fallback == fallback_again == ([3], [("push", "e"), ("verdict", "e")])),
+            ("cache keeps at most 500, dropping the oldest",
+             len(capped) == CACHE_MAX and "r@0" not in capped and f"r@{CACHE_MAX}" in capped)]
 
 
 def migrate_keys(keys):
@@ -472,7 +595,12 @@ def main():
     try:
         if args.cmd == "selftest":
             return selftest(args)
-        return check(args) if args.cmd == "check" else replay(args)
+        if args.cmd == "replay":
+            return replay(args)
+        try:
+            return check(args)
+        finally:
+            print(f"gate-watch: {CALLS[0]} GitHub calls")
     except urllib.error.HTTPError as e:
         print(f"FAIL: GitHub API {e.code} on a read ({e.reason}); the watcher could not see the gate")
         return 12
