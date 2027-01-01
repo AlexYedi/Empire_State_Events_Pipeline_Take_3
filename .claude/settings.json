@@ -25,9 +25,27 @@
       "mcp__claude_ai_Gmail__delete_label",
       "mcp__claude_ai_Gmail__mark_message_spam",
       "mcp__claude_ai_Gmail__mark_thread_spam",
-      "Read(/.env)",
-      "Read(~/Documents/GitHub/*/.env)",
-      "Read(~/Developer/*/.env)"
+      "Read(**/.env)",
+      "Read(**/.env.save)",
+      "Read(**/.env.local)",
+      "Read(**/.env.secrets)",
+      "Read(**/.env.*.local)",
+      "Read(**/.env.*.old-merged)",
+      "Read(**/.envrc)",
+      "Read(~/Documents/GitHub/**/.env)",
+      "Read(~/Documents/GitHub/**/.env.save)",
+      "Read(~/Documents/GitHub/**/.env.local)",
+      "Read(~/Documents/GitHub/**/.env.secrets)",
+      "Read(~/Documents/GitHub/**/.env.*.local)",
+      "Read(~/Documents/GitHub/**/.env.*.old-merged)",
+      "Read(~/Documents/GitHub/**/.envrc)",
+      "Read(~/Developer/**/.env)",
+      "Read(~/Developer/**/.env.save)",
+      "Read(~/Developer/**/.env.local)",
+      "Read(~/Developer/**/.env.secrets)",
+      "Read(~/Developer/**/.env.*.local)",
+      "Read(~/Developer/**/.env.*.old-merged)",
+      "Read(~/Developer/**/.envrc)"
     ],
     "allow": [
       "Bash(gh pr update-branch:*)"
@@ -63,19 +81,44 @@
     "enableWeakerNetworkIsolation": true,
     "filesystem": {
       "denyRead": [
-        "./.env",
-        "~/Documents/GitHub/*/.env",
-        "~/Developer/*/.env"
+        "./**/.env",
+        "./**/.env.save",
+        "./**/.env.local",
+        "./**/.env.secrets",
+        "./**/.env.*.local",
+        "./**/.env.*.old-merged",
+        "./**/.envrc",
+        "~/Documents/GitHub/**/.env",
+        "~/Documents/GitHub/**/.env.save",
+        "~/Documents/GitHub/**/.env.local",
+        "~/Documents/GitHub/**/.env.secrets",
+        "~/Documents/GitHub/**/.env.*.local",
+        "~/Documents/GitHub/**/.env.*.old-merged",
+        "~/Documents/GitHub/**/.envrc",
+        "~/Developer/**/.env",
+        "~/Developer/**/.env.save",
+        "~/Developer/**/.env.local",
+        "~/Developer/**/.env.secrets",
+        "~/Developer/**/.env.*.local",
+        "~/Developer/**/.env.*.old-merged",
+        "~/Developer/**/.envrc"
       ],
       "allowWrite": [
         "~/Documents/GitHub/esep-wt-*",
         "~/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.git",
+        "~/Developer/Empire_State_Events_Pipeline_Take_3/.git",
+        "~/Developer/Empire_State_Events_Pipeline_Take_3-rc/.git",
         "~/.claude/event-claims",
         "/private/tmp/claude-501",
         "/private/var/folders"
       ],
       "denyWrite": [
-        "~/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.git/hooks"
+        "~/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.git/hooks",
+        "~/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.git/config",
+        "~/Developer/Empire_State_Events_Pipeline_Take_3/.git/hooks",
+        "~/Developer/Empire_State_Events_Pipeline_Take_3/.git/config",
+        "~/Developer/Empire_State_Events_Pipeline_Take_3-rc/.git/hooks",
+        "~/Developer/Empire_State_Events_Pipeline_Take_3-rc/.git/config"
       ]
     },
     "network": {
@@ -83,8 +126,6 @@
         "github.com",
         "api.github.com",
         "*.githubusercontent.com",
-        "oicikjyzmxqfomrrqkvf.supabase.co",
-        "api.notion.com",
         "pypi.org",
         "files.pythonhosted.org"
       ],
@@ -94,6 +135,7 @@
     },
     "excludedCommands": [
       "ssh esep-mini *",
+      "zsh ops/mini-runner/freshen.sh",
       "python3 .claude/scripts/test_ruff_ratchet.py",
       "python3 .claude/scripts/review.py *",
       ".venv/bin/python .claude/scripts/review.py *",
