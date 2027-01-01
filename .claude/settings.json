@@ -24,7 +24,10 @@
       "mcp__claude_ai_Gmail__delete_draft",
       "mcp__claude_ai_Gmail__delete_label",
       "mcp__claude_ai_Gmail__mark_message_spam",
-      "mcp__claude_ai_Gmail__mark_thread_spam"
+      "mcp__claude_ai_Gmail__mark_thread_spam",
+      "Read(/.env)",
+      "Read(~/Documents/GitHub/*/.env)",
+      "Read(~/Developer/*/.env)"
     ],
     "allow": [
       "Bash(gh pr update-branch:*)"
@@ -51,6 +54,61 @@
           }
         ]
       }
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": true,
+    "enableWeakerNetworkIsolation": true,
+    "filesystem": {
+      "denyRead": [
+        "./.env",
+        "~/Documents/GitHub/*/.env",
+        "~/Developer/*/.env"
+      ],
+      "allowWrite": [
+        "~/Documents/GitHub/esep-wt-*",
+        "~/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.git",
+        "~/.claude/event-claims",
+        "/private/tmp/claude-501",
+        "/private/var/folders"
+      ],
+      "denyWrite": [
+        "~/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.git/hooks"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "api.github.com",
+        "*.githubusercontent.com",
+        "oicikjyzmxqfomrrqkvf.supabase.co",
+        "api.notion.com",
+        "pypi.org",
+        "files.pythonhosted.org"
+      ],
+      "allowMachLookup": [
+        "com.apple.pasteboard.*"
+      ]
+    },
+    "excludedCommands": [
+      "ssh esep-mini *",
+      "python3 .claude/scripts/test_ruff_ratchet.py",
+      "python3 .claude/scripts/review.py *",
+      ".venv/bin/python .claude/scripts/review.py *",
+      "python3 .claude/scripts/council.py *",
+      ".venv/bin/python .claude/scripts/council.py *",
+      "python3 .claude/scripts/second_opinion.py *",
+      ".venv/bin/python .claude/scripts/second_opinion.py *",
+      "python3 .claude/scripts/spine_client.py *",
+      ".venv/bin/python .claude/scripts/spine_client.py *",
+      "python3 .claude/scripts/substrate.py *",
+      ".venv/bin/python .claude/scripts/substrate.py *",
+      "python3 .claude/scripts/retrieve.py *",
+      ".venv/bin/python .claude/scripts/retrieve.py *",
+      "python3 .claude/scripts/notion_readback.py *",
+      ".venv/bin/python .claude/scripts/notion_readback.py *"
     ]
   }
 }
