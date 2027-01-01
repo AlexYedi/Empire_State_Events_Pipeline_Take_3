@@ -40,7 +40,8 @@ python3 .claude/hooks/event-claim.py claim "<event name>" --note "<what you are 
 ```
 
 * **exit 0** — you own this event's Notion namespace (Event, People, Companies, Topics, Content Drafts) for the run.
-* **exit 3** — another session is already running it. **Go read-only for this event and report to Alex**, exactly as
+* **Finished research may already exist.** If an earlier run of this event died, `python3 .claude/scripts/research_run.py save "<event name>"` finds its completed fan-out and copies it to `.claude/.state/research/<slug>.fanout/`. On exit 0, read `scan_head.md` and `audit.json` there and continue at Step 3 instead of paying for the research again. **Ask Alex to approve it again**: an approval given in the dead session does not carry over. Exit 3 = nothing to recover, start at Step 1. Skip the recovered run if the invite or the entity list has changed since.
+* **exit 3** (from `claim`) — another session is already running it. **Go read-only for this event and report to Alex**, exactly as
   the reconciliation terminal does for git. Do not write. Takeover is deliberate and recorded:
   `--force "<why>"`. A crashed session's claim expires on its own after 4h.
 
@@ -89,7 +90,9 @@ Once triage is approved, **run Steps 2 and 2.5 as one workflow from this thread:
 
 **Args** (a JSON object, not a string): `event {name, date}`, `verbatim_source` (the Step 1 `VERBATIM SOURCE` block, unedited), `focus`, `triage_plan`, `prior_pack` (the Step 1.7 pack, `""` on a first-touch event), and `specialists.{company, person, topic, signal}`, each `{entities, prior}`. `entities` is that specialist's entity list with triage paths, scoped as in the list below; `""` means not dispatched. `prior` is its slice of the pack; the workflow drops any line that reads as mail-derived from every slice before dispatch and reports the count as `audit.mail_lines_withheld` (YED-670; expect about 0, since the pack no longer carries mail). **`contacts`** is required: every Person and Company in the approved triage plan, NEW ones and first-touch events included, as `[{"kind": "person"|"company", "name": "...", "company": "...", "domain": "..."}]` (`company` and `domain` optional), hosts and speakers first; `[]` only when there are none.
 
-**It returns** `scan_head` (show it at Step 3; its last section, `## Prior contact`, is written by code from the mail lookup: keep it when you save the brief. No section means the lookup was complete and found nobody; a ⚠️ line in it means incomplete or UNKNOWN, never "no prior contact"), `evidence_set` (hold it for Step 4.5, and write it at Step 4.2a), `specialist_returns` (the 4.2a fallback when the Evidence Set lost its ledger headings), and `audit` (who ran, retried, failed or stayed thin, ledger rows kept per specialist, and every dropped row). Show the `audit` lines to Alex with the Scan head. A specialist still thin after its retry, or failed, is a Verification Flag, not a silent gap.
+**As soon as it returns,** run `python3 .claude/scripts/research_run.py save "<event name>"`. It copies the result from Claude Code's own record of the run into `.claude/.state/research/<slug>.fanout/`, so a dead session costs the approval and not the research.
+
+**It returns** `event`, `scan_head` (show it at Step 3; its last section, `## Prior contact`, is written by code from the mail lookup: keep it when you save the brief. No section means the lookup was complete and found nobody; a ⚠️ line in it means incomplete or UNKNOWN, never "no prior contact"), `evidence_set` (hold it for Step 4.5, and write it at Step 4.2a), `specialist_returns` (the 4.2a fallback when the Evidence Set lost its ledger headings), and `audit` (who ran, retried, failed or stayed thin, ledger rows kept per specialist, and every dropped row). Show the `audit` lines to Alex with the Scan head. A specialist still thin after its retry, or failed, is a Verification Flag, not a silent gap.
 
 **Session check (YED-670):** `correspondence-reader` must be in this session's list of agents. If it is not, or the workflow stops with "correspondence-reader could not start", the session predates the change and its researchers still hold Gmail beside web tools: stop, tell Alex to start a fresh session, and do not use the fallback.
 
@@ -145,6 +148,8 @@ Alex may request:
 - Add context that web search didn't surface → patch the brief in conversation
 
 Iterate until Alex says "write it" / "proceed" / "looks good".
+
+**Then renew the claim before any write (YED-689):** run the same `event-claim.py claim "<event name>"` again. A claim expires after 4 h and this step can wait longer than that. Exit 0 = still yours, and the 4 h restart. Exit 3 = another session took the event while this one waited: stop, write nothing, tell Alex.
 
 ## Step 3.5 — Re-derive ledger quotes from page text code fetched (this conversation, YED-495)
 
@@ -218,7 +223,7 @@ attended row and attaches these claims to it automatically. Private-corresponden
   company `{"type":"company","name","website","linkedin_url","notion_page_id"}` · person
   `{"type":"person","name","title","company","linkedin_url","notion_page_id"}` · topic `{"type":"topic","name","notion_page_id"}`.
   **Never** email, phone or bio (ADR-9). No `kind`, no `role`: there is no event row pre-event.
-- `<slug>.evidence.md`: the synthesizer's **Evidence Set**, verbatim. If its `##### Evidence Ledger — <Name>` headings
+- `<slug>.evidence.md`: the synthesizer's **Evidence Set**, verbatim. Start from `cp <slug>.fanout/evidence_set.md <slug>.evidence.md` and apply the Step 3.5 changes; do not retype it. If its `##### Evidence Ledger — <Name>` headings
   were lost, write the four specialist returns concatenated instead; their ledgers carry the same headings.
 
 **4.2b Stage it:**
@@ -299,7 +304,9 @@ Save the approved Scan head to `.claude/.state/research/<slug>.scan-head.md`, th
 
 ## Step 6.5 — Deep Read gate (run close — YED-139)
 
-Before declaring the run complete, run the authoritative marker check. This step is the **only** Deep Read / graph-write gate — do not skip it. It reads the *real* Notion state:
+**First, the files (YED-689):** `python3 .claude/scripts/research_run.py check "<event name>"`, and paste its last line plus every row that is not OK into the summary. Fix what can be fixed (a missing watch card is Step 6.1, a dropped `## Prior contact` is the saved Scan head) or say why it stays. It covers this machine's files only.
+
+Then, before declaring the run complete, run the authoritative marker check. This step is the **only** Deep Read / graph-write gate — do not skip it. It reads the *real* Notion state:
 
 1. **Enumerate touched Event pages** — from this run's own record. Also report whether Step 4.2 staged (its 4.2c line, or the reason it did not).
 2. **Re-fetch each marker** — `notion-fetch` the Event page and read its Deep Read marker in either form: `⟦deep-read: [date|pending]⟧` (pages from this version on) or the legacy escaped `\<!-- deep\_read\_rendered: [date|pending] -->` (older pages; Notion stores the old HTML comment as visible escaped text). No marker found at all counts as `pending`. Notion is the truth.
