@@ -41,25 +41,48 @@ def end_group(child, grace):
 
 
 def run(seconds, command, grace=GRACE):
-    def on_signal(number, _frame):
-        end_group(child, grace)
-        sys.exit(128 + number)
-
+    # Signals are only noted here and acted on in the loop, so one that lands while the command is
+    # starting cannot leave it running with nothing watching it.
+    noted = []
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, lambda got, _frame: noted.append(got))
     try:
         child = subprocess.Popen(command, start_new_session=True)
     except OSError as err:
         print(f"run_limited: cannot start {command[0]}: {err.strerror}", file=sys.stderr)
         return 127
-    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(number, on_signal)
     deadline = time.time() + seconds
     while child.poll() is None:
+        if noted:
+            end_group(child, grace)
+            return 128 + noted[0]
         if time.time() >= deadline:
             end_group(child, grace)
             print(f"run_limited: stopped after {seconds:g} s", file=sys.stderr)
             return 124
         time.sleep(POLL)
     return child.returncode if child.returncode >= 0 else 128 - child.returncode
+
+
+def signal_while_starting(pid_file):
+    """Deliver TERM after the command has started but before Popen has returned."""
+    real = subprocess.Popen
+
+    def popen(*args, **kwargs):
+        child = real(*args, **kwargs)
+        with open(pid_file, "w") as handle:
+            handle.write(str(child.pid))
+        os.kill(os.getpid(), signal.SIGTERM)
+        return child
+
+    before = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    subprocess.Popen = popen
+    try:
+        return run(30, ["sleep", "60"], grace=1)
+    finally:
+        subprocess.Popen = real
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def alive(pid):
@@ -104,13 +127,16 @@ def selftest():
             time.sleep(0.05)
         outer.terminate()
         outer_code = outer.wait(15)
+        outer_gone = gone(pid)
+        early_code = signal_while_starting(pid)
         checks = [
             ("exit code, stdin, stdout and stderr pass through",
              (ok.returncode, ok.stdout, ok.stderr) == (7, "in", "err\n")),
             ("limit reached: exit 124, promptly", late.returncode == 124 and took < 8 and "stopped after 1 s" in late.stderr),
             ("the command's children are stopped too", late_child_gone),
             ("a command that ignores TERM is killed", rude.returncode == 124),
-            ("stopping this script stops the command", outer_code == 143 and gone(pid)),
+            ("stopping this script stops the command", outer_code == 143 and outer_gone),
+            ("a stop signal during startup is not lost", early_code == 143 and gone(pid)),
             ("a command ended by a signal reports 128 + signal", call("5", "sh", "-c", "kill -9 $$")[0].returncode == 137),
             ("a missing command is 127", call("5", "/no/such/command")[0].returncode == 127),
             ("a bad limit is refused", call("0", "true")[0].returncode == 2 and call("soon", "true")[0].returncode == 2),
