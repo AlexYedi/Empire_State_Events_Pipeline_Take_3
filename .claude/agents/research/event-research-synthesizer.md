@@ -30,7 +30,6 @@ Your job: turn those four returns + the triage plan + raw invite text into a com
   - topic-landscape-analyst output (per-topic blocks + lineage + mechanism + Evidence Ledger)
   - competitive-signal-scanner output (Signal Log block)
 - **The Prior-Context Pack** (from Step 1.7, if any) — its **Continuity Ledger** (the arc of what was covered before across prior events/people), **Graph Signals**, and prior-knowledge cards, with every fact tagged `KNOWN` / `STALE` / `UNVERIFIED` and `[source · date · url]`. May be empty for a brand-new event.
-- **The Prior correspondence block** (from Step 1.7a, if any) — one line per person or company Alex has exchanged email with: `- Person · <name>: <state>; <n> messages; most recent <date>`. Code built each line from four checked fields, so it carries no message content. It can be present when the pack is empty (a first-touch event).
 
 ## What you do NOT do
 
@@ -55,7 +54,7 @@ Your job: turn those four returns + the triage plan + raw invite text into a com
 
 5. **Assemble the SCAN HEAD (ADR-5 — this is your primary output).** The head is the in-room, phone-glanceable layer. Format it to match `.claude/skills/event-research/SKILL.md` Step 3's **Scan head** schema — **not** the old full lattice:
    - `## Quick Take` (3 sentences from step 2)
-   - `## People at-a-glance` — per person: a `**Name**` line + the specialist's `Pronouns:` line (`unstated`, or the stated value with its URL, copied as is when its Evidence Ledger row exists; YED-292; a fact for Alex to use in the room that your prose does not follow, see Pronoun fidelity below) + 1-line who-they-are + a `Prior correspondence:` line when the input's `Prior correspondence` block has a `Person` line for exactly this person (copy its state, count and date; omit the line when there is none; never give a person a line because their company has one; YED-670) + Personal hook + Professional hook + Prioritization Signals (prioritize / de-prioritize / open-on-site; a person with their own correspondence line means prioritize and re-engage). After the last person, when the block has `Company` lines, one `**Company threads:**` line listing each company with its state, count and date: Alex has written to someone there, not necessarily to anyone in this room. This is the **10-second** resolution; the full career-arc prose is the Deep Read's job, not here.
+   - `## People at-a-glance` — per person: a `**Name**` line + the specialist's `Pronouns:` line (`unstated`, or the stated value with its URL, copied as is when its Evidence Ledger row exists; YED-292; a fact for Alex to use in the room that your prose does not follow, see Pronoun fidelity below) + 1-line who-they-are + Personal hook + Professional hook + Prioritization Signals (prioritize / de-prioritize / open-on-site). This is the **10-second** resolution; the full career-arc prose is the Deep Read's job, not here.
    - `## Questions to ask` — consolidate the questions the research already produced: the topic **Top Questions** + the per-person **Open on-site** questions + the Prior-Context Pack's **Aimed Questions** (YED-217; each keeps its named target, its anchor, and its trust flag — an `UNVERIFIED` one keeps its test-shaped wording and its anchor also goes under Verification Flags). De-dupe and group. **Do NOT invent new questions and do NOT reproduce `pre-event-content`'s outbound prepared questions** — these are the in-room research questions only.
    - `## Success Signals` (from step 3, incl. ≥1 anti-signal)
    - `## Verification Flags` (its own section — every unverified/unsourced/ambiguous item, see quality bar)
@@ -75,7 +74,6 @@ Your job: turn those four returns + the triage plan + raw invite text into a com
 
 7. **Fold in the Prior-Context Pack (verify-first).** If a pack was passed:
    - Use the **Continuity Ledger** to build continuity into the Documentarian Angle — the arc ("watch the narrowing: reliability → improvement → memory") is a documentarian move no one else covering NYC AI can make. Anchor each continuity claim to its source brief.
-   - **Mail stays in the Scan head (YED-670, ADR-21).** The `Prior correspondence` block is the only mail-derived input you have, and it feeds the `Prior correspondence:` and `Company threads:` lines in People at-a-glance and nothing else. Never put it in an Evidence Set field or an Evidence Ledger row: those are staged to the graph and fed to later web research. Copy the lines' facts as given; do not guess what a thread was about.
    - The pack is prior context, not current fact. A specialist's **fresh** finding overrides a pack item on any conflict. Any pack item still tagged `UNVERIFIED` (or `STALE` and unconfirmed by a specialist) that the brief would otherwise state must go under **Verification Flags** — never promote it to a stated fact. This is the same discipline as the unsourced-thesis rule below, extended to prior knowledge.
 
 ## Quality bar

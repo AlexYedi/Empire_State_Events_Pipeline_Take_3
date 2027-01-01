@@ -34,8 +34,8 @@ GUARDED_SERVERS = ("hubspot", "supabase")                    # any non-read tool
 READ_PREFIXES = ("get", "list", "search", "fetch", "read")
 WRITE_VERBS = re.compile(r"create|update|delete|write|send|manage|set|save", re.I)
 EXTERNAL_READ = re.compile(r"search|fetch", re.I)
-# Rule 3. A server is private when its name, lowercased and without a `claude_ai_` prefix, IS one of these or starts
-# with one followed by `_` or `-` (supabase-prod, supabase_-_prod). No substring match: `webdriver` is not Drive.
+# Rule 3. A server is private when its name, lowercased, `-` read as `_`, without a `claude_ai_` prefix, IS one of these
+# or starts with one followed by `_` (supabase-prod, supabase_-_prod). No substring match: `webdriver` is not Drive.
 PRIVATE_SERVERS = ("gmail", "google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides",
                    "slack", "granola", "notion", "hubspot", "supabase")
 
@@ -108,7 +108,8 @@ def is_private(tool: str) -> bool:
     if not mcp:
         return False
     server = mcp[0][len("claude_ai_"):] if mcp[0].startswith("claude_ai_") else mcp[0]
-    return any(server == p or server.startswith((p + "_", p + "-")) for p in PRIVATE_SERVERS)
+    server = server.replace("-", "_")
+    return any(server == p or server.startswith(p + "_") for p in PRIVATE_SERVERS)
 
 
 def is_egress(tool: str) -> bool:
@@ -166,6 +167,7 @@ def selftest() -> int:
         (fm("tools: Read, mcp__claude_ai_Google_Drive__read_file_content, mcp__exa__web_search"), False),
         (fm("tools: Read, Grep, mcp__claude_ai_Granola__get_meetings"), True),   # private, no way out
         (fm("tools: mcp__claude_ai_Gmail__get_thread, mcp__webdriver__fetch_page"), False),  # `webdriver` is egress
+        (fm("tools: mcp__google-drive__read_file, WebFetch"), False),        # hyphenated private server
         (fm("tools: mcp__supabase-prod__list_tables, WebFetch"), False),     # suffixed private server
         (fm("tools: mcp__claude_ai_Supabase_-_PROD__list_tables, mcp__claude_ai_Gmail__get_thread"), True),
         (fm("tools: WebFetch, Write, Edit"), True),                       # local Write is not an MCP write

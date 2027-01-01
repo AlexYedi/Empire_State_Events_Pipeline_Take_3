@@ -27,7 +27,6 @@
 /.claude/scripts/*_write*.py        @AlexYedi
 /.claude/scripts/notion_*           @AlexYedi
 /.claude/scripts/inbox_boundary.py  @AlexYedi
-/.claude/scripts/correspondence_lines.py @AlexYedi
 /.claude/scripts/output_checks.py   @AlexYedi
 /.claude/scripts/vault.py           @AlexYedi
 /.claude/references/agent-routing.md       @AlexYedi
