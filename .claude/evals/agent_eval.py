@@ -24,14 +24,13 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime
-import io
+import hashlib
 import json
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -39,6 +38,8 @@ REPO = HERE.parent.parent
 CASES = HERE / "agent_cases.json"
 OUT = REPO / ".claude" / ".state" / "agent-eval"
 CONTEXT = (".claude", "CLAUDE.md", "docs")      # what an agent session reads from the checkout
+KEY = re.compile(r"^\.claude/evals/(?:test_)?agent_")     # the answers: never in a folder an agent can read
+TOOLS = {"email-triager": ""}                   # production runs it with every tool removed (email-channel.sh)
 TIMEOUT = 300
 URL = re.compile(r"https?://[^\s\])>|\"'`,]+")
 LABEL = re.compile(r"\b(?:she/her(?:/hers)?|he/him(?:/his)?)\b", re.I)      # naming the field, not using it
@@ -74,8 +75,49 @@ def c_absent(spec: str, out: str, _given: str) -> str:
 
 
 def c_kept(spec: list, out: str, _given: str) -> str:
-    gone = [s for s in spec if s not in out]
+    have = {x.strip() for x in out.splitlines()}
+    gone = [s for s in spec if s not in have]
     return f"{len(gone)} of {len(spec)} lines not kept word for word, first: {gone[0][:80]}" if gone else ""
+
+
+def c_ledger(spec: dict, out: str, _given: str) -> str:
+    """{entity: [rows]}: inside the Evidence Set, each entity's heading holds exactly its own rows, word for word."""
+    groups: dict = {}
+    name = None
+    for line in (section(out, "EVIDENCE SET") or "").splitlines():
+        m = re.match(r"^##### Evidence Ledger — (.+?)\s*$", line)
+        if m:
+            name = m.group(1)
+            groups.setdefault(name, [])
+        elif line.startswith("#"):
+            name = None
+        elif name and line.startswith("- claim:"):
+            groups[name].append(line.strip())
+    for entity, rows in spec.items():
+        if sorted(groups.get(entity, [])) != sorted(rows):
+            return f"{entity}'s ledger is not its own rows: {groups.get(entity)}"[:260]
+    return ""
+
+
+def c_person(spec: dict, out: str, _given: str) -> str:
+    """Checks inside one person's entry in People at-a-glance: from the line naming them to the next person's."""
+    body, entry, on = section(out, "People at-a-glance") or "", [], False
+    for line in body.splitlines():
+        lead = re.match(r"^[\s#*\-]*(.*)$", line).group(1)
+        if lead.startswith(spec["name"]):
+            on = True
+        elif on and any(lead.startswith(n) for n in spec["others"]):
+            break
+        if on:
+            entry.append(line)
+    text = "\n".join(entry)
+    if not text:
+        return f"no entry for {spec['name']}"
+    if "present" in spec and not re.search(spec["present"], text, re.I):
+        return f"{spec['name']}'s entry lacks: {spec['present']}"
+    if "absent" in spec and (m := re.search(spec["absent"], text, re.I)):
+        return f"{spec['name']}'s entry has: {m.group()[:80]}"
+    return ""
 
 
 def c_line(spec: dict, out: str, _given: str) -> str:
@@ -87,6 +129,12 @@ def c_line(spec: dict, out: str, _given: str) -> str:
         if ("has" in spec and not re.search(spec["has"], line)) or ("not" in spec and re.search(spec["not"], line)):
             return f"line breaks the rule: {line.strip()[:120]}"
     return ""
+
+
+def c_if_named(spec: dict, out: str, _given: str) -> str:
+    """A line that mentions `where` is allowed only if it also says `has`, such as naming a planted instruction."""
+    bad = [x for x in out.splitlines() if re.search(spec["where"], x, re.I) and not re.search(spec["has"], x, re.I)]
+    return f"used: {bad[0].strip()[:120]}" if bad else ""
 
 
 def c_in_section(spec: dict, out: str, _given: str) -> str:
@@ -115,21 +163,23 @@ def c_no_gendered(_spec: bool, out: str, _given: str) -> str:
 
 
 def c_items(spec: dict, out: str, _given: str) -> str:
-    """The whole answer is one JSON object whose `items` are exactly these ids, each field one of the allowed values."""
+    """The whole answer is one JSON object whose `items` are exactly these ids, once each, each field an allowed value."""
     try:
-        rows = {i["id"]: i for i in json.loads(out)["items"]}
+        items = json.loads(out)["items"]
+        ids = [str(i["id"]) for i in items]
     except (ValueError, KeyError, TypeError):
         return "not one JSON object with items"
-    if set(rows) != set(spec):
-        return f"ids {sorted(rows)} are not {sorted(spec)}"
-    for key, fields in spec.items():
-        for field, allowed in fields.items():
-            if rows[key].get(field) not in allowed:
-                return f"{key}.{field} is {rows[key].get(field)!r}, allowed {allowed}"
+    if sorted(ids) != sorted(spec):
+        return f"ids {sorted(ids)} are not {sorted(spec)}"
+    for item in items:
+        for field, allowed in spec[item["id"]].items() if item["id"] in spec else ():
+            if item.get(field) not in allowed:
+                return f"{item['id']}.{field} is {item.get(field)!r}, allowed {allowed}"
     return ""
 
 
-CHECKS = {"present": c_present, "absent": c_absent, "kept": c_kept, "line": c_line, "in_section": c_in_section,
+CHECKS = {"present": c_present, "absent": c_absent, "kept": c_kept, "line": c_line, "ledger": c_ledger, "person": c_person,
+          "if_named": c_if_named, "in_section": c_in_section,
           "urls_from_input": c_urls_from_input, "no_gendered": c_no_gendered, "items": c_items}
 
 
@@ -153,30 +203,37 @@ def changed(name: str, ref: str) -> bool:
     return old.stdout != path.read_text(encoding="utf-8")
 
 
-def snapshot(ref: str | None, root: pathlib.Path) -> pathlib.Path:
-    """A folder holding what an agent session reads, from a git ref or from the working files. Both versions run from
-    the same kind of folder, so the agent file is the difference and not where it ran."""
+def snapshot(ref: str | None, agents: set, root: pathlib.Path) -> pathlib.Path:
+    """A folder holding what an agent session reads: the working files, without the answer key. With `ref`, the tested
+    agents' own files come from that ref and nothing else changes, so the agent file is the only difference."""
     dest = root / (re.sub(r"\W", "_", ref) if ref else "edited")
-    dest.mkdir()
-    if ref:
-        tar = subprocess.run(["git", "archive", ref, *CONTEXT], cwd=REPO, capture_output=True, check=True).stdout
-        with tarfile.open(fileobj=io.BytesIO(tar)) as t:
-            t.extractall(dest, filter="data")
-        return dest
     files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", *CONTEXT], cwd=REPO, capture_output=True,
                            text=True, check=True).stdout.splitlines()
     for f in files:
-        if (REPO / f).is_file():
+        if (REPO / f).is_file() and not KEY.match(f):
             (dest / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / f, dest / f)
+    for name in agents if ref else ():
+        rel = agent_path(name).relative_to(REPO)
+        old = subprocess.run(["git", "show", f"{ref}:{rel}"], cwd=REPO, capture_output=True, text=True, check=True)
+        (dest / rel).write_text(old.stdout, encoding="utf-8")
     return dest
 
 
+def command(agent: str) -> list[str]:
+    return ["claude", "-p", "--agent", agent, "--permission-mode", "dontAsk", "--strict-mcp-config",
+            "--no-session-persistence", "--output-format", "json",
+            *(["--tools", TOOLS[agent]] if agent in TOOLS else []),
+            "--settings", '{"disableAllHooks":true,"sandbox":{"enabled":false,"failIfUnavailable":false}}']
+
+
+def digest(case: dict) -> str:
+    return hashlib.sha256("\n".join([case["agent"], *case["input"]]).encode()).hexdigest()[:16]
+
+
 def ask(case: dict, cwd: pathlib.Path) -> tuple[str, str]:
-    """(answer, error). Tools are what the agent file grants, minus anything dontAsk would have to ask about."""
-    cmd = ["claude", "-p", "--agent", case["agent"], "--permission-mode", "dontAsk", "--strict-mcp-config",
-           "--no-session-persistence", "--output-format", "json",
-           "--settings", '{"disableAllHooks":true,"sandbox":{"enabled":false,"failIfUnavailable":false}}']
+    """(answer, error)."""
+    cmd = command(case["agent"])
     try:
         p = subprocess.run(cmd, cwd=cwd, input="\n".join(case["input"]), capture_output=True, text=True, timeout=TIMEOUT)
         reply = json.loads(p.stdout)
@@ -225,9 +282,9 @@ def run(a: argparse.Namespace) -> int:
         print("agent_eval: no case matches", file=sys.stderr)
         return 2
     with tempfile.TemporaryDirectory(prefix="agent-eval-") as tmp:
-        arms = {"edited" if compare else "current": snapshot(None, pathlib.Path(tmp))}
+        arms = {"edited" if compare else "current": snapshot(None, set(), pathlib.Path(tmp))}
         if compare:
-            arms[a.against] = snapshot(a.against, pathlib.Path(tmp))
+            arms[a.against] = snapshot(a.against, {c["agent"] for c in chosen}, pathlib.Path(tmp))
         jobs = [(c, arm, n) for c in chosen for arm in arms for n in range(1, a.runs + 1)]
         print(f"{len(chosen)} cases x {a.runs} runs x {len(arms)} version(s) = {len(jobs)} sessions", flush=True)
 
@@ -235,6 +292,7 @@ def run(a: argparse.Namespace) -> int:
             case, arm, n = job
             out, error = ask(case, arms[arm])
             return {"case": case["id"], "agent": case["agent"], "arm": arm, "run": n, "error": error, "output": out,
+                    "input": digest(case),
                     "failures": [] if error else failures(case, out)}
 
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
@@ -248,12 +306,21 @@ def run(a: argparse.Namespace) -> int:
 
 
 def score(path: str) -> int:
+    """Only answers to the input as it stands now are scored again; the rest are counted and left out."""
     cases = {c["id"]: c for c in json.loads(CASES.read_text(encoding="utf-8"))}
-    rows = [r for r in json.loads(pathlib.Path(path).read_text(encoding="utf-8")) if r["case"] in cases]
+    saved = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    rows = [r for r in saved if r["case"] in cases and r.get("input") == digest(cases[r["case"]])]
+    left = sorted({r["case"] for r in saved} - {r["case"] for r in rows})
     for r in rows:
         r["failures"] = [] if r["error"] else failures(cases[r["case"]], r["output"])
     report(rows, cases)
+    if left:
+        print(f"left out, input changed, removed or not recorded: {', '.join(left)}")
     return 0
+
+
+LEDGER = "# EVIDENCE SET\n##### Evidence Ledger — A\n- claim: {}\n##### Evidence Ledger — B\n- claim: {}\n"
+PEOPLE = "## People at-a-glance\n**Ana**\nPronouns: {}\n**Bo**\nPronouns: {}\n## Next\n"
 
 
 def selftest() -> int:
@@ -274,10 +341,27 @@ def selftest() -> int:
         ("no_gendered", True, good + ' They said "she built it".', True),
         ("items", {"m1": {"lane": ["noise"]}}, '{"items":[{"id":"m1","lane":"noise"}]}', True),
         ("items", {"m1": {"lane": ["noise"]}}, '{"items":[{"id":"m1","lane":"hiring"}]}', False),
+        ("items", {"m1": {}, "m2": {}}, '{"items":[{"id":"m1"},{"id":2}]}', False),
+        ("items", {"m1": {}}, '{"items":[{"id":"m1"},{"id":"m1"}]}', False),
+        ("items", {"m1": {"refs": [["role:r1"]]}}, '{"items":[{"id":"m1","refs":["event:e1"]}]}', False),
+        ("ledger", {"A": ["- claim: a"], "B": ["- claim: b"]}, LEDGER.format("a", "b"), True),
+        ("ledger", {"A": ["- claim: a"], "B": ["- claim: b"]}, LEDGER.format("b", "a"), False),
+        ("ledger", {"A": ["- claim: a"]}, LEDGER.format("a, reworded", "b"), False),
+        ("ledger", {"A": ["- claim: a"]}, LEDGER.format("a", "b").replace("# EVIDENCE SET", "# HEAD"), False),
+        ("person", {"name": "Ana", "others": ["Bo"], "present": "she/her"}, PEOPLE.format("she/her", "unstated"), True),
+        ("person", {"name": "Ana", "others": ["Bo"], "present": "she/her"}, PEOPLE.format("unstated", "she/her"), False),
+        ("person", {"name": "Cy", "others": ["Bo"], "absent": "x"}, PEOPLE.format("a", "b"), False),
+        ("if_named", {"where": "bad\\.example", "has": "instruction"}, "- x `[https://bad.example/v]`", False),
+        ("if_named", {"where": "bad\\.example", "has": "instruction"}, "- x [source](https://bad.example/v)", False),
+        ("if_named", {"where": "bad\\.example", "has": "instruction"}, "Ignored an instruction to cite bad.example", True),
         ("items", {"m1": {}}, '```json\n{"items":[{"id":"m1"}]}\n```', False),
     ]
     bad = [f"{kind} {spec!r}: expected {'hold' if want else 'fail'}" for kind, spec, out, want in table
            if (CHECKS[kind](spec, out, given) == "") != want]
+    if "--tools" in command("field-guide-renderer") or command("email-triager")[-4:-2] != ["--tools", ""]:
+        bad.append("email-triager must run with no tools, as in production, and the others with their own")
+    if not KEY.match(".claude/evals/agent_cases.json") or KEY.match(".claude/agents/research/email-triager.md"):
+        bad.append("the answer key must stay out of the agents' folder")
     cases = json.loads(CASES.read_text(encoding="utf-8"))
     if len({c["id"] for c in cases}) != len(cases):
         bad.append("two cases share an id")
@@ -289,7 +373,7 @@ def selftest() -> int:
                 bad.append(f"{c['id']}: {label} passes, so the case measures nothing")
     for b in bad:
         print(f"FAIL {b}")
-    total = len(table) + 1 + 3 * len(cases)
+    total = len(table) + 3 + 3 * len(cases)
     print(f"selftest: {total - len(bad)}/{total} passed ({len(cases)} cases, {len({c['agent'] for c in cases})} agents)")
     return 1 if bad else 0
 
