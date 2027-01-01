@@ -28,6 +28,7 @@ export const meta = {
 //     topic:   { entities: "...", prior: "<Topic cards>" },
 //     signal:  { entities: "<ALL companies, SKIP included>", prior: "<Graph Signals + Continuity Ledger>" }
 //   }
+//   correspondence: "<stdout of correspondence_lines.py, or ''>"   // synthesizer only; never in a `prior`
 //   // Mail-derived lines in any `prior` are withheld from the specialists in code (withholdMail, YED-670).
 // }
 
@@ -103,21 +104,35 @@ function renderEvidenceSet(s) {
 
 // <mail-withhold>
 // YED-670, ADR-21: no mail-derived text reaches an agent that holds web tools. A page such an agent fetches can
-// carry instructions, and WebFetch can put anything in its context into a URL. The conditioner writes mail facts
-// on `Relationship state (Gmail)` lines and tags every other mail-derived fact with a Gmail source, so this drops
-// those lines (and any bullet continuation under them) from a specialist's slice. The synthesizer has no web
-// tools and still gets the whole pack. test_fanout_mail_withhold.py runs this block under node.
+// carry instructions, and WebFetch can put anything in its context into a URL.
+//
+// Correspondence has its own path: the parent passes `correspondence`, the lines correspondence_lines.py printed
+// (entity, a state from a fixed list, a count and a date; no free text from a message). correspondenceBlock
+// re-checks every line against that shape and only the synthesizer, which has no web tools, receives it.
+//
+// withholdMail is the net under that: the pack should hold no mail, but a Notion page body the conditioner read
+// may mention a thread. It drops any line that reads as mail-derived, with everything nested under it (deeper
+// indentation, through blank lines) until a sibling or shallower line. test_fanout_mail_withhold.py runs this
+// whole script under node with stubbed agents and checks what each agent was actually sent.
 const MAIL_LINE = /\bgmail\b|mail\.google\.com|\bemail[- ]signal\b|\brelationship state\b|\b(?:prior )?correspondence\b|\b(?:e-?mail|thread)s? (?:thread|from|to|with|re:)|\b(?:e-?mailed|inbox)\b/i
 function withholdMail(text) {
   const kept = []
-  let withheld = 0, dropping = false
+  let withheld = 0, under = -1
   for (const line of String(text || '').split('\n')) {
-    const continuation = dropping && /^\s+\S/.test(line) && !/^\s*[-*#]/.test(line)
-    dropping = MAIL_LINE.test(line) || continuation
-    if (dropping) withheld++
-    else kept.push(line)
+    const indent = line.match(/^\s*/)[0].length
+    const blank = !line.trim()
+    if (under >= 0 && (blank || indent > under)) { if (!blank) withheld++; continue }
+    under = -1
+    if (MAIL_LINE.test(line)) { under = indent; withheld++; continue }
+    kept.push(line)
   }
   return { text: kept.join('\n'), withheld }
+}
+const CORRESPONDENCE_LINE = /^- (Person|Company) · [^:|\n]{1,80}: (warm|open thread|cold outbound, no reply|cold outbound, replied|introduced|dormant); [1-9]\d{0,3} messages?; most recent \d{4}-\d{2}-\d{2}$/
+function correspondenceBlock(text) {
+  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean)
+  const ok = lines.filter(l => CORRESPONDENCE_LINE.test(l))
+  return { text: ok.join('\n'), rejected: lines.length - ok.length }
 }
 // </mail-withhold>
 
@@ -151,6 +166,7 @@ function audit(slice, r) {
     const words = String(row.claim || '').trim().split(/\s+/).filter(Boolean).length
     if (row.tier === 'web-verified' && !/^https?:\/\//.test(row.url || '')) dropped.push({ row, why: 'web-verified without a URL' })
     else if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date || '')) dropped.push({ row, why: 'date not YYYY-MM-DD' })
+    else if (row.tier === 'email-signal') dropped.push({ row, why: 'email-signal: a web specialist has no mailbox; verify the lead on the web (ADR-21)' })
     else if (words === 0 || words > 15) dropped.push({ row, why: `claim is ${words} words` })
     else admissible.push(row)
   }
@@ -183,6 +199,9 @@ const active = SPECIALISTS.filter(s => {
 })
 const skipped = SPECIALISTS.filter(s => !active.includes(s)).map(s => s.label)
 if (skipped.length) log(`No entities for: ${skipped.join(', ')}; not dispatched.`)
+
+const correspondence = correspondenceBlock(A.correspondence)
+if (correspondence.rejected) log(`${correspondence.rejected} correspondence lines rejected: not in the correspondence_lines.py shape (audit.correspondence_rejected)`)
 
 // Every specialist holds web tools, so every slice goes through withholdMail before it is dispatched.
 const mailWithheld = {}
@@ -226,6 +245,7 @@ const synth = await agent([
   block('Approved triage plan', A.triage_plan),
   block("Alex's stated focus", A.focus),
   block('Step 1.7 Prior-Context Pack (Continuity Ledger and Graph Signals especially)', A.prior_pack),
+  block('Prior correspondence (parent lookup, checked by code; Scan head only, never the Evidence Set)', correspondence.text),
   failed.length ? `### Missing specialists\n${failed.join(', ')} failed and returned nothing. Say so in Verification Flags.\n` : '',
   '### Specialist returns (each ends with its Evidence Ledger in the canonical bullet form)',
   specialistText,
@@ -267,5 +287,7 @@ return {
     dropped,
     pronoun_flags: pronounFlags,
     mail_lines_withheld: mailWithheld,
+    correspondence_lines: correspondence.text ? correspondence.text.split('\n').length : 0,
+    correspondence_rejected: correspondence.rejected,
   },
 }

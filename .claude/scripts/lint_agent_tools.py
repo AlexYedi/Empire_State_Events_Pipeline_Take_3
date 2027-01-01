@@ -11,8 +11,8 @@ Rules, per agent .md (frontmatter between the first two `---` lines):
      tool that is not a plain read (get_/list_/search_/fetch_/read_ prefix). A server-level grant
      (`mcp__x` with no tool part) counts as both. Local file tools (Read, Write, Edit) are not writers.
      An agent holding any READER and any WRITER fails.
-  3. PRIVATE (Alex's own data in): any MCP tool on Gmail, Drive, Calendar, Slack, Granola, Notion, HubSpot
-     or Supabase. EGRESS (a request the agent shapes goes out): WebSearch, WebFetch, Bash, and any MCP tool
+  3. PRIVATE (Alex's own data in): any MCP tool on Gmail, Google Drive, Calendar, Docs, Sheets or Slides,
+     Slack, Granola, Notion, HubSpot or Supabase (PRIVATE_SERVERS, matched on the whole server name). EGRESS (a request the agent shapes goes out): WebSearch, WebFetch, Bash, and any MCP tool
      on a server that is not one of those. An agent holding any PRIVATE tool and any EGRESS tool fails
      (YED-670, ADR-21): a fetched page can carry instructions, and a fetch or search can carry private text
      out in its URL or query. No write tool is needed, so rule 2 alone does not catch it.
@@ -34,7 +34,10 @@ GUARDED_SERVERS = ("hubspot", "supabase")                    # any non-read tool
 READ_PREFIXES = ("get", "list", "search", "fetch", "read")
 WRITE_VERBS = re.compile(r"create|update|delete|write|send|manage|set|save", re.I)
 EXTERNAL_READ = re.compile(r"search|fetch", re.I)
-PRIVATE_SERVERS = ("gmail", "drive", "calendar", "slack", "granola", "notion", "hubspot", "supabase")  # rule 3
+# Rule 3. A server is private when its name, lowercased and without a `claude_ai_` prefix, IS one of these or starts
+# with one followed by `_` or `-` (supabase-prod, supabase_-_prod). No substring match: `webdriver` is not Drive.
+PRIVATE_SERVERS = ("gmail", "google_drive", "google_calendar", "google_docs", "google_sheets", "google_slides",
+                   "slack", "granola", "notion", "hubspot", "supabase")
 
 
 def parse_tools(text: str) -> list[str] | None:
@@ -102,7 +105,10 @@ def is_writer(tool: str) -> bool:
 
 def is_private(tool: str) -> bool:
     mcp = split_mcp(tool)
-    return bool(mcp) and any(p in mcp[0] for p in PRIVATE_SERVERS)
+    if not mcp:
+        return False
+    server = mcp[0][len("claude_ai_"):] if mcp[0].startswith("claude_ai_") else mcp[0]
+    return any(server == p or server.startswith((p + "_", p + "-")) for p in PRIVATE_SERVERS)
 
 
 def is_egress(tool: str) -> bool:
@@ -159,6 +165,9 @@ def selftest() -> int:
         (fm("tools: WebFetch, mcp__notion__notion-fetch"), False),         # rule 3: Notion is private data
         (fm("tools: Read, mcp__claude_ai_Google_Drive__read_file_content, mcp__exa__web_search"), False),
         (fm("tools: Read, Grep, mcp__claude_ai_Granola__get_meetings"), True),   # private, no way out
+        (fm("tools: mcp__claude_ai_Gmail__get_thread, mcp__webdriver__fetch_page"), False),  # `webdriver` is egress
+        (fm("tools: mcp__supabase-prod__list_tables, WebFetch"), False),     # suffixed private server
+        (fm("tools: mcp__claude_ai_Supabase_-_PROD__list_tables, mcp__claude_ai_Gmail__get_thread"), True),
         (fm("tools: WebFetch, Write, Edit"), True),                       # local Write is not an MCP write
         (fm("tools: WebFetch, mcp__notion__notion-create-pages"), False),
         (fm("tools: mcp__claude_ai_Gmail__get_thread, mcp__hubspot__manage_crm_objects"), False),

@@ -70,7 +70,7 @@ For each person that gets research:
 
 ## No mailbox (YED-670, ADR-21)
 
-You hold web tools, so you hold no Gmail tools and your prior-pack slice carries no mail-derived lines. Do not write a `Prior correspondence` line and do not write `email-signal` ledger rows. The parent looks up correspondence and the synthesizer, which has no web access, adds that line to the brief. Never infer a relationship with Alex from the web.
+You hold web tools, so you hold no Gmail tools and your prior-pack slice carries no mail-derived lines. Do not write a `Prior correspondence` line and do not write `email-signal` ledger rows. A separate mail-only agent looks up correspondence and the synthesizer, which has no web access, adds that line to the brief. Never infer a relationship with Alex from the web.
 
 ## Honesty rule (critical)
 
