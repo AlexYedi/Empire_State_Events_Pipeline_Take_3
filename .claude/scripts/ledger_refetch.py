@@ -110,7 +110,10 @@ def scripts(template: str, batch_list: list[list[dict]], cap: int = SCRIPT_CAP) 
     if template.count(ARGS_LINE) != 1:
         raise SystemExit(f"ledger_refetch: expected exactly one `{ARGS_LINE}` in ledger-extract.js; update ARGS_LINE")
     room = cap - len(template.encode()) - 50      # 50: the longer name label() gives each copy
-    size = lambda bl: len(_embed(bl))
+
+    def size(bl):
+        return len(_embed(bl))
+
     units: list[list[dict]] = []
     for b in batch_list:
         if size([b]) <= room:
@@ -231,10 +234,20 @@ def selftest() -> bool:
 
 def split_checks(md: str, p: dict) -> list[tuple[str, bool]]:
     template = open(WORKFLOW, encoding="utf-8").read()
-    page = lambda i, text: {"url": f"https://p.example/{i}", "fetched": "t", "text": text,
-                            "claims": [{"rid": f"r{i}", "entity": "E", "claim": "c"}]}
-    read = lambda s: json.loads(next(l for l in s.splitlines() if l.startswith("const A = "))[len("const A = "):])
-    flat = lambda ss: [pg for s, _ in ss for b in read(s)["batches"] for pg in b]
+
+    def page(i, text):
+        return {"url": f"https://p.example/{i}", "fetched": "t", "text": text,
+                "claims": [{"rid": f"r{i}", "entity": "E", "claim": "c"}]}
+
+    def read(s):
+        return json.loads(next(x for x in s.splitlines() if x.startswith("const A = "))[len("const A = "):])
+
+    def flat(ss):
+        return [pg for s, _ in ss for b in read(s)["batches"] for pg in b]
+
+    def rest(s):
+        return [x for x in s.splitlines() if not x.startswith(("const A = ", "  name: "))]
+
     big = batches([page(i, "x" * 40_000) for i in range(40)])            # 1.6 MB, the 2027-01-01 size
     bs = scripts(template, big)
     dirty = batches([page(0, "a\x1b\x7f\r\u2028`${x}` \"q\" </script> é")])
@@ -255,9 +268,7 @@ def split_checks(md: str, p: dict) -> list[tuple[str, bool]]:
         ("split: batches that fit stay whole", [b for s, _ in bs for b in read(s)["batches"]] == big),
         ("split: control characters are escaped, text unchanged", flat(ds)[0]["text"] == dirty[0][0]["text"]
          and not re.search(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]", ds[0][0])),
-        ("split: the rest of the workflow is untouched", all(
-            [l for l in s.splitlines() if not l.startswith(("const A = ", "  name: "))]
-            == [l for l in template.splitlines() if not l.startswith(("const A = ", "  name: "))] for s, _ in bs)),
+        ("split: the rest of the workflow is untouched", all(rest(s) == rest(template) for s, _ in bs)),
         ("split: small input is one script", len(scripts(template, p["workflow_args"]["batches"])) == 1),
         ("merge: result files and bare results join", merge_results([{"result": one}, {"rows": [{"rid": "r1"}]}])["rows"]
          == one["rows"] + [{"rid": "r1"}]),
