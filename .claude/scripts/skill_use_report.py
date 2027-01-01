@@ -3,7 +3,9 @@
 
 Reads Claude Code's own session transcripts (~/.claude/projects/*/*.jsonl), so no logging
 hook is needed. Counts Skill calls, Agent dispatches and direct reads of a SKILL.md file.
-Prints counts only, never prompt or tool text. Transcripts are pruned by Claude Code after
+Calls are dated one by one, so a resumed old session adds only its recent calls. Covers every
+project on this machine and main sessions only: work done inside subagents, headless runs that
+save no transcript, and the mini are not in it. Prints counts only, never prompt or tool text. Transcripts are pruned by Claude Code after
 its retention period, so run this before that window closes if you want a longer record.
 
   skill_use_report.py [--days 30] [--root DIR] [--prefix alex:]
@@ -14,6 +16,7 @@ import collections
 import glob
 import json
 import os
+import re
 import sys
 import time
 
@@ -31,10 +34,18 @@ def tool_uses(line):
             yield block.get("name"), block.get("input") or {}
 
 
-def tally(lines, counts):
-    """Add one session's calls to counts. Returns True if it called any skill."""
+def too_old(line, since):
+    """True if the line carries a timestamp before `since` (ISO, UTC). No timestamp: keep it."""
+    found = re.search(r'"timestamp":\s*"([0-9T:.\-]+)', line)
+    return bool(found) and found.group(1) < since
+
+
+def tally(lines, counts, since=""):
+    """Add one session's calls made at or after `since`. Returns True if it called any skill."""
     used = False
     for line in lines:
+        if '"tool_use"' not in line or too_old(line, since):
+            continue
         for name, args in tool_uses(line):
             if name == "Skill":
                 counts["skills"][args.get("skill", "?")] += 1
@@ -52,16 +63,18 @@ def new_counts():
 
 def report(root, days, prefix):
     cutoff = time.time() - days * 86400
+    since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(cutoff))
     counts, sessions, with_skill = new_counts(), 0, 0
     for path in glob.glob(os.path.join(root, "*", "*.jsonl")):
         if os.path.getmtime(path) < cutoff:
             continue
         sessions += 1
         with open(path, errors="ignore") as handle:
-            with_skill += tally(handle, counts)
+            with_skill += tally(handle, counts, since)
     skills = counts["skills"]
     ours = [s for s in skills if s.startswith(prefix)]
-    print(f"sessions in the last {days} days: {sessions} ({with_skill} called at least one skill)")
+    print(f"main sessions under {root} active in the last {days} days: {sessions} "
+          f"({with_skill} called at least one skill in that time)")
     print(f"skill calls: {sum(skills.values())} across {len(skills)} skills; "
           f"{len(ours)} distinct `{prefix}` skills")
     for title, key in (("skills", "skills"), ("agents", "agents"), ("SKILL.md read directly", "reads")):
@@ -76,6 +89,9 @@ def selftest():
 
     def use(name, **args):
         return {"type": "tool_use", "name": name, "input": args}
+
+    def dated(stamp):
+        return json.dumps({"timestamp": stamp, **json.loads(row(use("Skill", skill="alex:x")))})
 
     counts = new_counts()
     used = tally([
@@ -92,6 +108,8 @@ def selftest():
         counts["agents"] == {"alex:reviewer": 1, "default": 1},
         counts["reads"] == {"event-research": 1},
         tally([row(use("Agent"))], new_counts()) is False,
+        tally([dated("2026-12-01T00:00:00.000Z")], new_counts(), "2026-12-15T00:00:00") is False,
+        tally([dated("2026-12-20T00:00:00.000Z")], new_counts(), "2026-12-15T00:00:00") is True,
     ]
     failed = [i for i, ok in enumerate(checks) if not ok]
     print(f"selftest: {len(checks) - len(failed)}/{len(checks)} passed" + (f", failed {failed}" if failed else ""))
