@@ -18,6 +18,17 @@ The opener is open in every variant: a take, a number with its baseline, or a sp
 
 The day post keeps its order: the Going event leads, and the Pending events follow under "Additional notable events today:". That block is shared by all three variants and is edited once. If two variants make the same point once their opening lines are removed, redraft one of them. The only length limit is the channel's: LinkedIn's 3,000-character cap per variant (shared block included); on X, 280 characters per post, with a thread's hook under 200.
 
+### Drafting order (YED-688)
+
+For three-variant LinkedIn posts about an event or a build. X posts, the roundup, The Shortlist and pattern-synthesis keep their own formats. Show steps 1 and 2 (the evidence list with sources, and the three lines) before the drafts; the list starts the §2 ledger.
+
+1. **Pick the shared evidence first:** the sourced items the post stands on, usually 4 to 6; never pad when fewer hold up. A slide and the quote over it count as one item. All three variants use those sourced facts and no others.
+2. **Settle one line per variant:** the decision or question its reader has, and what this evidence changes about it. A: a hiring or buying decision. B: a design or go-to-market choice. C: something from everyday work or life this makes clearer (a comparison, not a new claim), and one thing they could try or ask.
+3. **Write each variant from its own line,** not by rewording another. A names its decision within the first three paragraphs, and each piece of evidence in A says what it means for that decision, in the flow of the writing. Before an event, A names the decision and what to find out, without a verdict (FMT-07).
+4. **Quotation marks are only for words a named person or source said.** Write example questions, labels and imagined lines without them: the claim check reads every quoted string as a real quote.
+
+Why, with the test results and their limits: YED-688.
+
 ## 2. Claim ledger (Claude, before the edit pass)
 
 Before the edit pass, list every firm- or person-level claim, every quote, every number and every hedge phrase in the three variants, each with its source (a brief section, a URL or a transcript timestamp). This list is the ledger, and the code check in §4 runs against it.
