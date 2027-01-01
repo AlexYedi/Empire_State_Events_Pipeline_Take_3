@@ -35,7 +35,7 @@ Everything below the table is for readers; the hook does not print it. One run p
 | No skill expected, fresh: 8 unrelated, 5 small edits and quick facts on indexed topics | 13 of 13 | 13 of 13 |
 | No skill expected, late: a small edit, a quick fact, "keep going" and "make that last answer shorter", in each of the 3 sessions | 12 of 12 | 12 of 12 |
 
-- **The 18 late runs** are `arch-nightly-job`, `fail-explicit-premortem`, `prod-prd`, `sales-qualify`, `tradeoff-stuck` and `sys-recurring`, chosen before the late runs, asked at the end of three sessions of roughly 200,000 to 330,000 tokens. None errored or was dropped.
+- **The 18 late runs** are `arch-nightly-job`, `fail-explicit-premortem`, `prod-prd`, `sales-qualify`, `tradeoff-stuck` and `sys-recurring`, chosen because they loaded the right skill in a fresh session, asked at the end of three sessions of roughly 200,000 to 330,000 tokens. None errored or was dropped.
 - **An earlier round on Fable 5.2** gave the same picture: late, 7 of 18 with no index, 10 of 18 with it in the system prompt, 18 of 18 with it pasted after the prompt. Restoring every skill description to the listing cost about 23,000 tokens and changed nothing (16 of 20 either way). That is why the index sits next to the prompt.
 - **Part of the fresh-session gain is naming.** Some hook-off misses loaded a neighbouring skill (`ai-evaluation-methodology` for `ai-evals`). The late-session misses loaded nothing at all.
 - **Not measured:** whether answers get better, skills that are not in the table, and the third-fix architect consultation.
