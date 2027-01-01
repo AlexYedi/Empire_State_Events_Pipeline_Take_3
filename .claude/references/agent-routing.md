@@ -9,7 +9,7 @@ A menu, not a hard-code. Hard routes cover fixed chains only; everything else is
 Before any Agent dispatch:
 
 1. **Hard route?** (§2) Use it. No judgment.
-2. **Otherwise pick from §3** for the job family. No line to write. (The `route:` line was dropped 2026-10-24, written on 16 of 173 dispatches; the `gap:` line that replaced it was dropped 2027-01-01, written on 3 of 72, YED-681.)
+2. **Otherwise pick from §3** for the job family. No line to write. (The `route:` line was dropped 2026-10-24, written on 16 of 173 dispatches; the `gap:` line that replaced it was dropped 2027-01-01, written 3 of 72 times by YED-681's count.)
 3. **Model is a separate choice.** `model:` works on every agent: Fable for reasoning-heavy work, Opus for execution and prose, Sonnet for specialists and bulk.
 4. **Check §4 budgets** before a wave.
 
