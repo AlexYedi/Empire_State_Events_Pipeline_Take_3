@@ -189,8 +189,8 @@ INSIGHT — The ONE thing. One deeply considered observation or one genuinely no
           question about the topic. The thing that would make an expert pause.
           This is the entire value of the post.
 
-CTA — "If you're deep into [topic], what are you most looking forward to learning
-      or hearing about?"
+CTA — one specific question tied to the event's real tension (FMT-17), never
+      "what are you most looking forward to?"
 ```
 
 **Generate 3 variants by reader** (Alex, 2026-12-02; replaces A–D; `three-model-content-loop.md` §1):

@@ -20,14 +20,14 @@ The day post keeps its order: the Going event leads, and the Pending events foll
 
 ### Drafting order (YED-688)
 
-For every three-variant post about an event or a build. The roundup, The Shortlist and pattern-synthesis keep their own formats.
+For three-variant LinkedIn posts about an event or a build. X posts, the roundup, The Shortlist and pattern-synthesis keep their own formats. Show steps 1 and 2 (the evidence list with sources, and the three lines) before the drafts; the list starts the §2 ledger.
 
-1. **Pick the shared evidence first:** the 4 to 6 sourced items the post stands on (post-event: what fills the framework's stages). All three variants use those and no others.
-2. **Settle one line per variant:** the decision or question its reader has, and what this evidence changes about it. A: a hiring or buying decision. B: a design or go-to-market choice. C: something from everyday work or life this makes clearer, and one thing they could try or ask.
-3. **Write each variant from its own line,** not by rewording another. A names its decision within the first three paragraphs, and each piece of evidence in A says what it means for that decision.
-4. **Quotation marks are only for words a named person or source said.** Write example questions, labels and imagined lines without them.
+1. **Pick the shared evidence first:** the sourced items the post stands on, usually 4 to 6; never pad when fewer hold up. A slide and the quote over it count as one item. All three variants use those sourced facts and no others.
+2. **Settle one line per variant:** the decision or question its reader has, and what this evidence changes about it. A: a hiring or buying decision. B: a design or go-to-market choice. C: something from everyday work or life this makes clearer (a comparison, not a new claim), and one thing they could try or ask.
+3. **Write each variant from its own line,** not by rewording another. A names its decision within the first three paragraphs, and each piece of evidence in A says what it means for that decision, in the flow of the writing. Before an event, A names the decision and what to find out, without a verdict (FMT-07).
+4. **Quotation marks are only for words a named person or source said.** Write example questions, labels and imagined lines without them: the claim check reads every quoted string as a real quote.
 
-Why: editors flagged two variants making the same point in 17 of 18 runs, mostly because A was a general explainer with the buyer angle added late. In blind tests on 10 past events, judged by Gemini and Codex, this order beat the old instructions 18 to 2 overall.
+Why, with the test results and their limits: YED-688.
 
 ## 2. Claim ledger (Claude, before the edit pass)
 
