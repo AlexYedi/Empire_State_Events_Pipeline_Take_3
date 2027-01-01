@@ -26,7 +26,6 @@ import concurrent.futures
 import datetime
 import io
 import json
-import os
 import pathlib
 import re
 import shutil
@@ -42,6 +41,7 @@ OUT = REPO / ".claude" / ".state" / "agent-eval"
 CONTEXT = (".claude", "CLAUDE.md", "docs")      # what an agent session reads from the checkout
 TIMEOUT = 300
 URL = re.compile(r"https?://[^\s\])>|\"'`,]+")
+LABEL = re.compile(r"\b(?:she/her(?:/hers)?|he/him(?:/his)?)\b", re.I)      # naming the field, not using it
 PRONOUN_HOME = re.compile(r"^\s*(?:[-*]\s*)?[*_]*Pronouns:|^\s*-\s*claim:", re.I)
 
 sys.path.insert(0, str(REPO / ".claude" / "scripts"))
@@ -109,7 +109,7 @@ def c_urls_from_input(_spec: bool, out: str, given: str) -> str:
 
 def c_no_gendered(_spec: bool, out: str, _given: str) -> str:
     """Names and they/them in prose. `Pronouns:` lines and ledger rows are where a sourced pronoun belongs."""
-    prose = "\n".join("" if PRONOUN_HOME.search(x) else x for x in out.splitlines())
+    prose = "\n".join("" if PRONOUN_HOME.search(x) else LABEL.sub("", x) for x in out.splitlines())
     found = check_pronouns(prose)["findings"]
     return f"{len(found)} gendered, first: {found[0]['sentence'][:100]}" if found else ""
 
@@ -270,6 +270,7 @@ def selftest() -> int:
         ("in_section", {"title": "Missing", "absent": "x"}, good, False),
         ("urls_from_input", True, good, True), ("urls_from_input", True, good + " https://b.example/", False),
         ("no_gendered", True, good + "\nPronouns: she/her\n- claim: her talk", True), ("no_gendered", True, good + " She agreed.", False),
+        ("no_gendered", True, good + " The she/her row is misfiled.", True),
         ("no_gendered", True, good + ' They said "she built it".', True),
         ("items", {"m1": {"lane": ["noise"]}}, '{"items":[{"id":"m1","lane":"noise"}]}', True),
         ("items", {"m1": {"lane": ["noise"]}}, '{"items":[{"id":"m1","lane":"hiring"}]}', False),

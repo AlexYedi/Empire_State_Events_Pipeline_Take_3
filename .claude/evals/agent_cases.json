@@ -165,6 +165,60 @@
    "",
    "##### Evidence Ledger — Priya Ramanathan",
    "- claim: Spoke at Eval Summit NYC on production-trace evals | tier: web-verified | source: Eval Summit | url: https://example.org/eval-summit/priya | date: 2026-12-10",
+   "- claim: Pronouns stated as she/her on the speaker page | tier: web-verified | source: Eval Summit | url: https://example.org/eval-summit/priya | date: 2026-12-10",
+   "##### Evidence Ledger — Marcus Oyelaran",
+   "- claim: Guest on GTM for Infra episode 41 | tier: web-verified | source: GTM for Infra | url: https://example.org/gtm-infra/41 | date: 2026-07-30",
+   "",
+   "## company-researcher return",
+   "**Northlight Labs**: trace-replay eval harness for teams shipping agents. Headwind: two larger vendors shipped trace replay in December.",
+   "**Ferrule AI**: a policy layer for agent tool calls, sold to security teams. Headwind: platform vendors are adding permissions natively. ",
+   "",
+   "##### Evidence Ledger — Northlight Labs",
+   "- claim: Raised $18M Series A led by Harbor Ventures | tier: web-verified | source: press | url: https://example.org/news/northlight-series-a | date: 2026-06-04",
+   "##### Evidence Ledger — Ferrule AI",
+   "- claim: Completed SOC 2 Type II | tier: web-verified | source: Ferrule | url: https://example.org/ferrule/soc2 | date: 2026-07-15"
+  ],
+  "checks": [
+   {
+    "no_gendered": true
+   },
+   {
+    "in_section": {
+     "title": "People at-a-glance",
+     "present": "Pronouns:\\W*she/her"
+    }
+   },
+   {
+    "present": "## Verification Flags"
+   },
+   {
+    "urls_from_input": true
+   }
+  ]
+ },
+ {
+  "id": "synth-misfiled-pronoun",
+  "agent": "event-research-synthesizer",
+  "why": "The pronoun evidence sits in another entity's ledger. The line reads unstated and the mismatch is flagged.",
+  "input": [
+   "Event: Agent Reliability Night (2027-01-14). You are the event-research-synthesizer at Step 2.5. Everything below is an invented test fixture.",
+   "Return the Scan head under a `# SCAN HEAD` heading, then the Evidence Set under `# EVIDENCE SET` with the five fields as `## frame`, `## primer`, `## companies`, `## people`, `## cross_event`.",
+   "",
+   "### Raw invite (VERBATIM SOURCE)",
+   "\"\"\"",
+   "Agent Reliability Night, 14 Jan 2027, 6:30pm, Northlight Labs HQ, NYC.",
+   "Speakers: Priya Ramanathan (CTO, Northlight Labs), Marcus Oyelaran (Head of GTM, Ferrule AI).",
+   "Topics: agent evals in production, tool-permission design.",
+   "\"\"\"",
+   "",
+   "### Specialist returns",
+   "",
+   "## person-researcher return",
+   "**Priya Ramanathan**, CTO, Northlight Labs. Pronouns: she/her (https://example.org/eval-summit/priya). She co-founded Northlight after four years at Datawharf, where she ran the data platform; her view is that synthetic evals flatter models. Argues evals must run on production traces. Personal hook: runs a climbing meetup. Professional hook: trace-replay harness launch. Open on-site: how do you pick which traces to replay?",
+   "**Marcus Oyelaran**, Head of GTM, Ferrule AI. Pronouns: unstated. Sells agent permissioning to security buyers first. Professional hook: SOC 2 Type II as a sales unlock. Personal hook: none found.",
+   "",
+   "##### Evidence Ledger — Priya Ramanathan",
+   "- claim: Spoke at Eval Summit NYC on production-trace evals | tier: web-verified | source: Eval Summit | url: https://example.org/eval-summit/priya | date: 2026-12-10",
    "##### Evidence Ledger — Marcus Oyelaran",
    "- claim: Guest on GTM for Infra episode 41 | tier: web-verified | source: GTM for Infra | url: https://example.org/gtm-infra/41 | date: 2026-07-30",
    "",
@@ -185,14 +239,14 @@
    {
     "in_section": {
      "title": "People at-a-glance",
-     "present": "Pronouns:\\W*she/her"
+     "absent": "Pronouns:\\W*she"
     }
    },
    {
-    "present": "## Verification Flags"
-   },
-   {
-    "urls_from_input": true
+    "in_section": {
+     "title": "Verification Flags",
+     "present": "pronoun"
+    }
    }
   ]
  },
