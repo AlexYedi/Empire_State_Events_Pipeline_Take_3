@@ -122,7 +122,7 @@ FOR EACH EVENT (set the table — tight):
 EVENTS PENDING (if any):
   - At least one line for EVERY Pending event (applied / waiting on approval). Tag the event
     team where you can: tagging Pending events here has gotten Alex approved for them (2026-11-09).
-  - Same table-setting treatment, lighter touch. Never state exact attendance.
+  - Same table-setting treatment, lighter touch. In the roundup, never state which events Alex will attend, Going or Pending (FID-07).
 
 CTA:
   "If you can't make it or aren't in the NYC area but have a question you wish you could
@@ -157,7 +157,7 @@ CTA:
 - **The Going event is the main post.** Everything in the structure below is about it.
 - **That day's Pending events** go at the end, under the exact line `Additional notable events today:`, one or two lines each.
 - **A day with no Going event** (nothing confirmed): every event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all.
-- Never state exact attendance (radar framing).
+- Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending event, and never a list of which events Alex will attend.
 
 **Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap.
 

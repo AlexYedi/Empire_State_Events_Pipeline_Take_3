@@ -184,7 +184,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ 225941769922)
+## Rule reference (generated from `style/registry.yaml` @ 9eac7fa30e37)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -425,10 +425,6 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Pass: 0 comments, 1 save, and the save was me.
   Fail: A joke about a founder's demo crashing.
   Scope: all · block · enforced by editor · source: Voice v2 humor, 28 Sep 2026
-- **VOX-10** (tier 5, edit): If the whole post is predictable from its first line, restructure around one pattern break (a cold open, an unexpected number, a reversal, a confession).
-  Pass: The best thing said all night was said in the hallway.
-  Fail: A post whose ending the first line already gave away.
-  Scope: linkedin, x · advise · enforced by editor · source: Voice v2 surprise, 28 Sep 2026
 - **VOX-11** (tier 5, edit): Name every speaker, host, organizer and community person the post is about as Name (Company), woven in where they belong, in plain text (Alex applies @-mentions on LinkedIn; on X, @handles only when verified).
   Pass: Dessa Ferraine (Quillmoor Labs) opened with the eval board.
   Fail: A block of @-mentions at the end, or company names with no people.
@@ -493,4 +489,7 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
 - Keep every speaker hedge attached to its claim while you tighten.
 - Cut and reword freely within these limits; adding a fact goes through fact_requests, which Claude source-checks.
 - Write CONFLICT only for a same-tier, same-scope collision, and do not resolve it yourself.
+
+### Retired IDs (never reused)
+- VOX-10: If the whole post is predictable from its first line, restructure around one pattern break (a cold open, an unexpected number, a reversal, a confession).
 <!-- GENERATED:END -->

@@ -733,7 +733,8 @@ rules:
     pass: "The best thing said all night was said in the hallway."
     fail: "A post whose ending the first line already gave away."
     source: "Voice v2 surprise, 28 Sep 2026"
-    status: "active"
+    status: "retired"
+    superseded_by: "VOX-01"
 
   - id: "VOX-11"
     tier: 5
