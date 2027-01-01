@@ -8,7 +8,7 @@ project on this machine and main sessions only: work done inside subagents, head
 save no transcript, and the mini are not in it. Prints counts only, never prompt or tool text. Transcripts are pruned by Claude Code after
 its retention period, so run this before that window closes if you want a longer record.
 
-  skill_use_report.py [--days 30] [--root DIR] [--prefix alex:]
+  skill_use_report.py [--days 30] [--project TEXT] [--root DIR] [--prefix alex:]
   skill_use_report.py --selftest
 """
 import argparse
@@ -61,19 +61,19 @@ def new_counts():
     return {k: collections.Counter() for k in ("skills", "agents", "reads")}
 
 
-def report(root, days, prefix):
+def report(root, days, prefix, project=""):
     cutoff = time.time() - days * 86400
     since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(cutoff))
     counts, sessions, with_skill = new_counts(), 0, 0
     for path in glob.glob(os.path.join(root, "*", "*.jsonl")):
-        if os.path.getmtime(path) < cutoff:
+        if project not in os.path.basename(os.path.dirname(path)) or os.path.getmtime(path) < cutoff:
             continue
         sessions += 1
         with open(path, errors="ignore") as handle:
             with_skill += tally(handle, counts, since)
     skills = counts["skills"]
     ours = [s for s in skills if s.startswith(prefix)]
-    print(f"main sessions under {root} active in the last {days} days: {sessions} "
+    print(f"main sessions under {root}{f' matching {project}' if project else ''} active in the last {days} days: {sessions} "
           f"({with_skill} called at least one skill in that time)")
     print(f"skill calls: {sum(skills.values())} across {len(skills)} skills; "
           f"{len(ours)} distinct `{prefix}` skills")
@@ -121,10 +121,11 @@ def main():
         sys.exit(selftest())
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--days", type=int, default=30)
+    parser.add_argument("--project", default="", help="only project folders whose name contains this")
     parser.add_argument("--root", default=os.path.expanduser("~/.claude/projects"))
     parser.add_argument("--prefix", default="alex:")
     args = parser.parse_args()
-    report(args.root, args.days, args.prefix)
+    report(args.root, args.days, args.prefix, args.project)
 
 
 if __name__ == "__main__":

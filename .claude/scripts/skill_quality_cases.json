@@ -1,0 +1,58 @@
+[
+ {
+  "id": "q-sweep-hang",
+  "skills": [
+   "alex:cto-architect"
+  ],
+  "prompt": "The daily sweep job on the Mac mini (ops/mini-runner) once sat for seven days inside a single model call and still exited 0. What should the fix look like?"
+ },
+ {
+  "id": "q-supervisor",
+  "skills": [
+   "alex:cto-architect"
+  ],
+  "prompt": "Review my technical approach: one launchd job per task on the Mac mini (ops/mini-runner), versus one supervisor process that runs them all."
+ },
+ {
+  "id": "q-digest",
+  "skills": [
+   "alex:cto-architect"
+  ],
+  "prompt": "How should I build a nightly job that pulls new rows from Supabase and posts a digest to Slack? Where should it run?"
+ },
+ {
+  "id": "q-missed-run",
+  "skills": [
+   "alex:cto-architect"
+  ],
+  "prompt": "We are stuck between running the missed-run check inside each mini job and running it from the cloud. Which, and why?"
+ },
+ {
+  "id": "q-premortem",
+  "skills": [
+   "alex:consulting-failure-design"
+  ],
+  "prompt": "We are about to let an agent merge low-risk pull requests in this repo on its own. What are we not thinking about?"
+ },
+ {
+  "id": "q-alerting",
+  "skills": [
+   "alex:observability-designer"
+  ],
+  "prompt": "Design the alerting for the mini's scheduled jobs (ops/mini-runner) so a missed run gets noticed within a day."
+ },
+ {
+  "id": "q-prioritize",
+  "skills": [
+   "alex:prioritizing-roadmap"
+  ],
+  "prompt": "I have seven lanes of work and two build sessions a day, with a job search running alongside. What should go first, and how do I decide?"
+ },
+ {
+  "id": "q-table",
+  "skills": [
+   "alex:database-designer"
+  ],
+  "prompt": "Design the Supabase table for storing one row per scheduled mini job run, with its exit code and duration."
+ }
+]

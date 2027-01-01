@@ -9,8 +9,9 @@ in the first turns. It scores routing only (was the expertise loaded), not answe
   skill_routing_eval.py report RESULTS.json [RESULTS.json ...]
   skill_routing_eval.py --selftest
 
-The project's skill-index hook stays silent in headless runs, so the plain command measures
-the setup WITHOUT the index. Prefix with SKILL_INDEX=on to measure it with the index.
+To test text placed next to each prompt (what a UserPromptSubmit hook would add), pass
+  --prompt-suffix .claude/scripts/skill_routing_index.md
+Results so far, and why no such hook is wired: .claude/references/skill-evidence.md.
 Sessions are read-only by default (no Bash, Edit, Agent or connectors), because some prompts
 ask for edits and commands. `--tools all` lifts that; agent dispatches only show up then.
 To ask the prompts late in a real long session, run from that session's checkout:
@@ -20,9 +21,10 @@ A case passes when:
   expect "skill":  an expected skill loaded (its tool result came back without an error).
                    Other `alex:` skills loaded with it are counted as `extra`; a dispatch to
                    one of `agents` is recorded as `agent_hit` and is not a pass
-  expect "none":   no `alex:` skill loaded
+  expect "none":   no skill of any kind loaded
 Results go to .claude/.state/skill-routing/<arm>-<timestamp>.json (gitignored).
-Sessions are not saved to disk, so they do not show up in transcript mining.
+Sessions are not saved to disk, so they do not show up in transcript mining, and
+SKILL_ROUTING_EVAL=1 tells the Stop hook not to record them as build sessions.
 """
 import argparse
 import concurrent.futures
@@ -33,14 +35,11 @@ import os
 import pathlib
 import subprocess
 import sys
-import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 CASES = HERE / "skill_routing_cases.json"
 OUT = REPO / ".claude" / ".state" / "skill-routing"
-INDEX = REPO / ".claude" / "references" / "skill-index.md"
-HOOK = REPO / ".claude" / "hooks" / "skill-index.sh"
 SAFE_TOOLS = "Skill,Read,Grep,Glob"
 MAX_TURNS = "2"
 TIMEOUT = 300
@@ -52,7 +51,7 @@ def calls(stream):
     A skill counts only if its tool result came back without an error, so a denied or unknown
     skill is not a load. Calls with no result (the run ended first) are kept in meta["unconfirmed"].
     """
-    asked, failed, done, agents, meta = [], set(), set(), [], {}
+    asked, sent, failed, done, meta = [], [], set(), set(), {}
     for line in stream.splitlines():
         try:
             event = json.loads(line)
@@ -64,10 +63,11 @@ def calls(stream):
             meta["version"] = event.get("claude_code_version")
         elif kind in ("assistant", "user"):
             for block in blocks(event):
-                read_block(block, asked, agents, failed, done)
+                read_block(block, asked, sent, failed, done)
         elif kind == "result":
             meta.update(result_meta(event))
     skills = [name for ref, name in asked if ref in done and ref not in failed]
+    agents = [name for ref, name in sent if ref not in failed]  # one may still be running at the end
     unconfirmed = [name for ref, name in asked if ref not in done]
     if unconfirmed:
         meta["unconfirmed"] = unconfirmed
@@ -79,7 +79,7 @@ def blocks(event):
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
-def read_block(block, asked, agents, failed, done):
+def read_block(block, asked, sent, failed, done):
     args = block.get("input") or {}
     if block.get("type") == "tool_result":
         done.add(block.get("tool_use_id"))
@@ -88,7 +88,7 @@ def read_block(block, asked, agents, failed, done):
     elif block.get("type") == "tool_use" and block.get("name") == "Skill":
         asked.append((block.get("id"), args.get("skill", "?")))
     elif block.get("type") == "tool_use" and block.get("name") in ("Agent", "Task"):
-        agents.append(args.get("subagent_type") or "default")
+        sent.append((block.get("id"), args.get("subagent_type") or "default"))
 
 
 def result_meta(event):
@@ -115,7 +115,7 @@ def score(case, skills, agents):
     wanted = case.get("skills", [])
     extra = [s for s in skills if s.startswith("alex:") and s not in wanted]
     if case["expect"] == "none":
-        return {"pass": not extra, "agent_hit": False, "extra": extra}
+        return {"pass": not skills, "agent_hit": False, "extra": extra}
     return {
         "pass": any(s in wanted for s in skills),
         "agent_hit": any(a in case.get("agents", []) for a in agents),
@@ -136,7 +136,8 @@ def command(case, extra, suffix="", tools=SAFE_TOOLS):
 def run_case(case, extra, cwd=REPO, suffix="", tools=SAFE_TOOLS):
     try:
         done = subprocess.run(command(case, extra, suffix, tools), cwd=cwd, capture_output=True,
-                              text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+                              text=True, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "SKILL_ROUTING_EVAL": "1"})
         skills, agents, meta = calls(done.stdout)
         error = run_error(meta, done.returncode)
     except subprocess.TimeoutExpired:
@@ -147,15 +148,21 @@ def run_case(case, extra, cwd=REPO, suffix="", tools=SAFE_TOOLS):
     return row
 
 
+def pick(cases, only):
+    """The cases to run. An id that matches nothing stops the run instead of shrinking it."""
+    unknown = set(only or []) - {c["id"] for c in cases}
+    if unknown or not cases:
+        sys.exit(f"no such case: {sorted(unknown)}" if unknown else "no cases to run")
+    return [c for c in cases if not only or c["id"] in only]
+
+
 def sha(path):
     path = pathlib.Path(path)
     return hashlib.sha256(path.read_bytes()).hexdigest()[:12] if path.is_file() else None
 
 
 def run(args):
-    cases = json.loads(pathlib.Path(args.cases).read_text())
-    if args.only:
-        cases = [c for c in cases if c["id"] in args.only]
+    cases = pick([c for path in args.cases for c in json.loads(pathlib.Path(path).read_text())], args.only)
     suffix = "\n\n" + pathlib.Path(args.prompt_suffix).read_text() if args.prompt_suffix else ""
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         rows = list(pool.map(
@@ -163,10 +170,9 @@ def run(args):
     OUT.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     path = OUT / f"{args.arm}-{stamp}.json"
-    settings = {"cases": args.cases, "cases_sha": sha(args.cases), "only": args.only,
+    settings = {"cases": {c: sha(c) for c in args.cases}, "only": args.only,
                 "cwd": args.cwd, "tools": args.tools, "extra": args.extra_arg,
-                "SKILL_INDEX": os.environ.get("SKILL_INDEX"), "index_sha": sha(INDEX),
-                "hook_sha": sha(HOOK), "suffix": args.prompt_suffix,
+                "suffix": args.prompt_suffix,
                 "suffix_sha": sha(args.prompt_suffix) if args.prompt_suffix else None}
     path.write_text(json.dumps({"arm": args.arm, "settings": settings, "rows": rows}, indent=1))
     print(summary(args.arm, rows))
@@ -185,8 +191,8 @@ def summary(arm, rows):
         f"  ... and nothing unexpected with it: "
         f"{sum(1 for r, e in zip(pos, extra) if r['pass'] and not e)}/{len(pos)}",
         f"  agent dispatched instead (no skill): "
-        f"{sum(1 for r in pos if not r['pass'] and r['agent_hit'])}/{len(pos)}",
-        f"  no alex skill when none expected: {sum(r['pass'] for r in neg)}/{len(neg)}",
+        f"{sum(1 for r in pos if not r['skills_called'] and r['agent_hit'])}/{len(pos)}",
+        f"  no skill when none expected: {sum(r['pass'] for r in neg)}/{len(neg)}",
     ]
     for r in rows:
         mark = "ERR " if r["error"] else ("ok  " if r["pass"] else "MISS")
@@ -239,7 +245,8 @@ def score_checks():
         both == {"pass": True, "agent_hit": False, "extra": ["alex:ai-evals"]},
         score(case, [], ["alex:diagnostician"]) == {"pass": False, "agent_hit": True, "extra": []},
         score(case, ["alex:ai-evals"], [])["pass"] is False,
-        score({"expect": "none"}, ["freshen"], [])["pass"] is True,
+        score({"expect": "none"}, [], [])["pass"] is True,
+        score({"expect": "none"}, ["freshen"], [])["pass"] is False,
         score({"expect": "none"}, ["alex:ai-evals"], [])["pass"] is False,
         "Bash" not in command({"prompt": "x"}, [])[command({"prompt": "x"}, []).index("--tools") + 1],
         "dontAsk" in command({"prompt": "x"}, []) and "--strict-mcp-config" in command({"prompt": "x"}, []),
@@ -258,33 +265,8 @@ def case_checks():
     return checks
 
 
-def hook_checks():
-    """The wired command prints every index row when it should, nothing otherwise, and never fails."""
-    wired = json.loads((REPO / ".claude" / "settings.json").read_text())["hooks"]["UserPromptSubmit"]
-    line = next(h["command"] for g in wired for h in g["hooks"] if "skill-index.sh" in h["command"])
-
-    def out(root=REPO, **env):
-        base = {"PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(root)}
-        done = subprocess.run(["bash", "-c", line], env={**base, **env}, capture_output=True, text=True)
-        return done.stdout if done.returncode == 0 else None
-
-    rows = INDEX.read_text().count("| alex:")
-    with tempfile.TemporaryDirectory() as tmp:
-        spaced = pathlib.Path(tmp) / "a checkout"
-        spaced.symlink_to(REPO)
-        in_spaced = out(spaced, CLAUDE_CODE_ENTRYPOINT="cli")
-    return [
-        rows > 0 and out(CLAUDE_CODE_ENTRYPOINT="cli").count("| alex:") == rows,
-        in_spaced is not None and in_spaced.count("| alex:") == rows,
-        out(CLAUDE_CODE_ENTRYPOINT="sdk-cli") == "",
-        out(CLAUDE_CODE_ENTRYPOINT="sdk-py") == "",
-        out(CLAUDE_CODE_ENTRYPOINT="sdk-cli", SKILL_INDEX="on").count("| alex:") == rows,
-        out(CLAUDE_CODE_ENTRYPOINT="cli", SKILL_INDEX="off") == "",
-    ]
-
-
 def selftest():
-    checks = parse_checks() + score_checks() + case_checks() + hook_checks()
+    checks = parse_checks() + score_checks() + case_checks()
     failed = [i for i, ok in enumerate(checks) if not ok]
     print(f"selftest: {len(checks) - len(failed)}/{len(checks)} passed" + (f", failed {failed}" if failed else ""))
     return 1 if failed else 0
@@ -297,10 +279,10 @@ def main():
     sub = parser.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--arm", required=True)
-    r.add_argument("--only", nargs="*")
+    r.add_argument("--only", nargs="+", metavar="ID")
     r.add_argument("--jobs", type=int, default=4)
     r.add_argument("--extra-arg", action="append", default=[])
-    r.add_argument("--cases", default=str(CASES), help="cases file (default: the 24 in-house cases)")
+    r.add_argument("--cases", nargs="+", default=[str(CASES)], help="case files (default: the 24 in-house cases)")
     r.add_argument("--prompt-suffix", help="file whose text is added after each prompt "
                    "(stands in for a UserPromptSubmit hook adding context)")
     r.add_argument("--tools", default=SAFE_TOOLS, help="tools the sessions get; 'all' lifts the lock")
