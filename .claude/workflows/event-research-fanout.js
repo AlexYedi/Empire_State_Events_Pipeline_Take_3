@@ -345,6 +345,10 @@ if (withheldTotal) log(`${withheldTotal} mail-derived lines withheld from agent 
 if (dropped.length) log(`${dropped.length} ledger rows dropped as inadmissible (listed in audit.dropped)`)
 
 return {
+  event: { name: A.event.name, date: A.event.date || '' },   // research_run.py finds the saved run by this (YED-689)
+  // What it ran on, so a later session can tell whether the saved research still fits. No pack text and no contacts.
+  inputs: { verbatim_source: A.verbatim_source, triage_plan: A.triage_plan || '', focus: A.focus || '',
+    entities: Object.fromEntries(SPECIALISTS.map(s => [s.key, (A.specialists[s.key] || {}).entities || ''])) },
   scan_head: [String(synth.scan_head).trim(), contactSection(contact)].filter(Boolean).join('\n\n'),
   evidence_set: renderEvidenceSet(synth),
   // Step 4.2a fallback when the Evidence Set lost its ledger headings: write this instead.

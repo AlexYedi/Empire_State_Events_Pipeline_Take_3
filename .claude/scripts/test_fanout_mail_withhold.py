@@ -98,7 +98,7 @@ const agent = async (prompt, opts) => {
 const parallel = fns => Promise.all(fns.map(f => f()))
 const run = new Function('args', 'agent', 'parallel', 'phase', 'log', `return (async () => {\n${src}\n})()`)
 run(args, agent, parallel, () => {}, m => logs.push(m))
-  .then(out => process.stdout.write(JSON.stringify({ calls, logs, audit: out.audit, returns: out.specialist_returns,
+  .then(out => process.stdout.write(JSON.stringify({ calls, logs, audit: out.audit, returns: out.specialist_returns, event: out.event,
     scan_head: out.scan_head, evidence: out.evidence_set })))
   .catch(e => process.stdout.write(JSON.stringify({ calls, logs, error: String(e && e.message || e) })))
 """
@@ -175,6 +175,8 @@ def main() -> int:
     check("Scan head carries both checked lines after the synthesizer's text",
           head.startswith("head\n\n## Prior contact\n") and all(x in head for x in LINES), head[:300])
     check("nothing else from the reply is in the output", PRIVATE not in json.dumps(run["audit"]) + head, marks(head))
+    check("the result names its event, so a later session can find the saved run", run.get("event") == ARGS["event"],
+          str(run.get("event")))
     check("the Evidence Set has no contact line", not any(x in run["evidence"] for x in LINES))
     check("rejected rows make the section say incomplete", "lookup was incomplete" in head and "Lee Sample" not in head)
     check("audit: lookup status", audit.get("contact_lookup") == {"status": "incomplete", "lines": 2, "rejected": 10},

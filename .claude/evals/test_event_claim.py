@@ -4,6 +4,8 @@
 Pins the behaviour that would have stopped the 2026-09-20 Notion collision: a second session running the same
 event must be REFUSED, not left to notice a timestamp by luck.
 """
+import contextlib
+import io
 import importlib.util, json, os, sys, tempfile, datetime
 
 spec = importlib.util.spec_from_file_location("ec", ".claude/hooks/event-claim.py")
@@ -51,6 +53,34 @@ json.dump({"event": SLUG, "session_id": "x", "claimed_at": "not-a-date"}, open(e
 ck("an unparseable timestamp is STALE, not a permanent lock", ec.status(SLUG, 4)[0] == "stale")
 open(ec.path_for(SLUG), "w").write("{ broken json")
 ck("a corrupt claim file reads as FREE rather than crashing the pipeline", ec.status(SLUG, 4)[0] == "free")
+
+# renew (YED-689): only a claim that never left this session, through the real command line
+def cli(*argv):
+    sys.argv = ["event-claim.py", *argv]
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return ec.main()
+def aged(hours):
+    c = ec.read(SLUG)
+    c["heartbeat"] = (ec.now() - ec.datetime.timedelta(hours=hours)).isoformat()
+    json.dump(c, open(ec.path_for(SLUG), "w"))
+as_session("session-A")
+os.remove(ec.path_for(SLUG))
+ck("renew with no claim on file is refused", cli("renew", SLUG) == 3)
+cli("claim", SLUG)
+aged(3.5)
+ck("renew restarts the clock", cli("renew", SLUG) == 0 and ec.age_hours(ec.read(SLUG)) < 0.1)
+aged(6)
+ck("renew works past the TTL when nobody else took it", cli("renew", SLUG) == 0 and ec.status(SLUG, 4)[0] == "mine")
+aged(6)
+as_session("session-B")
+cli("claim", SLUG)
+as_session("session-A")
+ck("renew is refused while another session holds it", cli("renew", SLUG) == 3)
+as_session("session-B")
+cli("release", SLUG)
+as_session("session-A")
+ck("renew is refused after another session wrote and released, though claim would succeed",
+   cli("renew", SLUG) == 3 and ec.status(SLUG, 4)[0] == "free")
 
 # the claim dir is machine-global, NOT per-worktree — the whole point
 ck("claims live outside any worktree (~/.claude), so other sessions can see them",

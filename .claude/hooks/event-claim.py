@@ -30,6 +30,7 @@ ALTERNATIVES WEIGHED (acceptance #2):
 Usage:
   event-claim.py claim   <event-slug> [--ttl-hours N] [--force "<why>"]   # exit 0 claimed · 3 held by another
   event-claim.py check   <event-slug>                                     # exit 0 free/mine · 3 held
+  event-claim.py renew   <event-slug>   # exit 0 never left this session, TTL restarts · 3 it did, or was released
   event-claim.py release <event-slug>                                     # always exit 0 (idempotent)
   event-claim.py list [--all]                                             # live claims (or all, incl. stale)
 Stale claims expire after --ttl-hours (default 4) so a crashed session cannot lock an event forever.
@@ -110,9 +111,24 @@ def describe(c: dict) -> str:
             f"{f' · {a:.1f}h ago' if a is not None else ''} · in {c.get('cwd', '?')}")
 
 
+def renew(slug: str, ttl: float) -> int:
+    """Restart the TTL of a claim that has been this session's all along, expired or not (YED-689). `claim` would also
+    succeed after another session claimed, wrote and released, which hides that what this run checked is out of date."""
+    c = read(slug)
+    if not c or c.get("session_id") != me() or me() == "_nosession" or c.get("released_at"):
+        print(f"NOT RENEWED: '{slugify(slug)}' has not stayed with this session"
+              f"{' — ' + describe(c) if c else ' — no claim on file'}", file=sys.stderr)
+        return 3
+    c["heartbeat"] = now().isoformat(timespec="seconds").replace("+00:00", "Z")
+    with open(path_for(slug), "w", encoding="utf-8") as f:
+        json.dump(c, f, indent=1)
+    print(f"renewed {slugify(slug)} (ttl {ttl:g}h from now)")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["claim", "check", "release", "list"])
+    ap.add_argument("cmd", choices=["claim", "check", "renew", "release", "list"])
     ap.add_argument("slug", nargs="?", default="")
     ap.add_argument("--ttl-hours", type=float, default=DEFAULT_TTL_HOURS)
     ap.add_argument("--force", default="", metavar="WHY", help="take over a live claim; the reason is recorded")
@@ -144,6 +160,9 @@ def main() -> int:
             print(f"HELD by another session — {describe(c)}", file=sys.stderr); return 3
         print(f"{st}" + (f" — {describe(c)}" if c and st == "mine" else ""))
         return 0
+
+    if a.cmd == "renew":
+        return renew(a.slug, a.ttl_hours)
 
     if a.cmd == "release":
         if c and st in ("mine", "stale", "held"):
