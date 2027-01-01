@@ -22,7 +22,7 @@ Do-nothing baseline, same probes without the sandbox: `.env` readable, every sit
 1. The sandbox is on in `.claude/settings.json`, and a session refuses to start without it.
 2. Shell commands cannot read key files under `~/Documents/GitHub` or `~/Developer`, at any depth: `.env`, `.env.save`, `.env.local`, `.env.secrets`, `.env.*.local`, `.env.*.old-merged`, `.envrc`. A key file with another name is not covered. Claude's own file tools are outside the sandbox, so deny rules block them from the same files.
 3. Shell commands reach GitHub and the Python package index. Any other site goes to auto mode's review. Supabase and Notion are not on the list: without keys nothing inside needs them, and the scripts that do run outside.
-4. Writes: the project, `esep-wt-*` worktrees, the event-claims folder and temp folders. Git hooks and git's own config stay protected.
+4. Writes: the folder the session runs in, a worktree it is attached to, the event-claims folder and temp folders. (As merged, this also listed `esep-wt-*`. Claude Code does not expand that wildcard for writes, so it granted nothing and was removed the same day; listing the exact folder allowed file writes but not commits.) Git hooks and git's own config stay protected.
 5. **Exceptions run outside the sandbox:** `ssh esep-mini`, the style-check test, and `freshen.sh`, and seven scripts that need keys or another model's login (`review`, `council`, `second_opinion`, `spine_client`, `substrate`, `retrieve`, `notion_readback`). An exception skips every limit, sites included. It applies only when it is the whole command: three attempts to attach a `.env` read to one were blocked.
 6. Anything else that needs out is retried outside on request, and auto mode reviews that request.
 7. `test_sandbox_settings.py` holds a copy of the reviewed block and fails CI on any difference.
@@ -34,5 +34,5 @@ Do-nothing baseline, same probes without the sandbox: `.env` readable, every sit
 - `allowMachLookup` for the pasteboard lets commands read and write the clipboard, which the handoff commands need. Anything on the clipboard is readable by a shell command.
 - Run exceptions as plain commands. `cd x && python3 …/review.py …` or a pipe keeps the command inside, where it fails and has to be retried.
 - New worktrees, Chrome renders and the other key-reading scripts take the retry path: one extra step each.
-- **The mini.** Its scheduled model jobs run without a shell. The on-demand `smoke` job does use one and needs keys, so `run-job.sh` switches the sandbox off for that job only. Remote sessions on the mini are sandboxed like the laptop's. None of this has been run on the mini.
+- **The mini.** Its scheduled model jobs run without a shell. The on-demand `smoke` job does use one and needs keys, so `run-job.sh` switches the sandbox off for that job only. Remote sessions on the mini are sandboxed like the laptop's. The `smoke` job passed there on 1 Jan 2027 after the merge (4 of 4 checks); a remote session has not been tried.
 - To switch it off on one machine: `"sandbox": {"enabled": false, "failIfUnavailable": false}` in `.claude/settings.local.json`.
