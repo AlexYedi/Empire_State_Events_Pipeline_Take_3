@@ -12,6 +12,12 @@ repeatable one. For each question it checks:
   2. TRUST   — a KNOWN/STALE/UNVERIFIED tag is present.
   3. TARGET  — the target is a name from the verbatim invite, or the room / the format.
   4. SHAPE   — a non-KNOWN question must not open with a premise ("Given that…").
+And once for the section:
+  5. ROOMS   — if the pack carries `From earlier rooms` lines with claim ids, at least one
+               question is anchored on one of them, or a "No earlier-room question: <why>" line
+               says why not (YED-683: a pack carried 10 such lines and aimed 0 of 6 questions).
+               If the pack dropped them all, the ids come from the raw pull's FROM EARLIER ROOMS
+               block. This is a floor for the pack, not a count per speaker.
 
 Matching compares words, not typography (punctuation, quote style, emphasis are
 dropped), so a curly-vs-straight quote never fails a real anchor — but an inserted,
@@ -55,6 +61,51 @@ def split_section(pack):
     return body, outside
 
 
+CID = re.compile(r"\bc:[0-9a-f]{8}\b")
+
+
+def room_ids(outside):
+    """Claim ids on the pack's `From earlier rooms` lines: that heading's section, to the next heading at its level
+    or above (so its thread sub-headings are included)."""
+    ids = set()
+    for m in re.finditer(r"^(#{2,6}) .*from earlier rooms.*$", outside, re.M | re.I):
+        rest = outside[m.end():]
+        nxt = re.search(r"^#{1,%d} " % len(m.group(1)), rest, re.M)
+        ids |= set(CID.findall(rest[: nxt.start()] if nxt else rest))
+    return ids
+
+
+NO_ROOM_Q = re.compile(r"no earlier-room questions?\s*\**\s*[:—–-]\s*\**[ \t]*[^\s*]", re.I)
+
+
+def raw_room_ids(raw_text):
+    """Claim ids in the raw pull's `FROM EARLIER ROOMS` block: its bullets, to the first line that is neither."""
+    m = re.search(r"^FROM EARLIER ROOMS\b.*$", raw_text or "", re.M)
+    if not m:
+        return set()
+    ids = set()
+    for line in raw_text[m.end():].split("\n")[1:]:
+        if line.strip() and not re.match(r"\s*-\s", line):
+            break
+        ids |= set(CID.findall(line))
+    return ids
+
+
+def rooms_problem(body, outside, items, raw_text=None):
+    """(line to print, is it a failure)."""
+    rooms = room_ids(outside) or raw_room_ids(raw_text)
+    if not rooms:
+        return "earlier rooms: no lines with claim ids in this pack or its raw pull", False
+    anchors = [" ".join(x for x in it["lines"] if "**Anchor" in x) for it in items]
+    used = sum(bool(rooms & set(CID.findall(a))) for a in anchors)
+    line = f"earlier rooms: {used} of {len(items)} questions are anchored on one of the {len(rooms)} claims"
+    if used:
+        return line, False
+    if any(NO_ROOM_Q.search(x) for x in body.splitlines()):
+        return line + ", with the spec's explanation line: valid", False
+    return (f"FAIL: {line}. Aim at least one, or end the section with 'No earlier-room question: <why>'"), True
+
+
 def parse(body):
     """Return question dicts; targets come from `### → X` headers."""
     target, items, cur = None, [], None
@@ -88,6 +139,18 @@ SELFTEST_GOOD = """## Aimed Questions
   - **Anchor:** "Managed MCP removes the self-host tax." — Topic · c:1fdbd097 + "Monolithic MCP servers don't scale organizationally" — Topic · c:eaa3504a
   - **Trust:** `STALE` `[first_hand · 2026-05-27]`
 """
+# A pack with two carried room lines, one under a thread sub-heading; the good questions cite only other claims.
+SELFTEST_ROOMS = """## Continuity Ledger
+### From earlier rooms
+- [approved] Lee (Acme), Some Night: gates come off c:aaaaaaaa
+#### Thread: cost
+- [approved] Kim (Beta), Other Night: Managed MCP removes the self-host tax. c:1fdbd097
+### Other
+- not a room line c:eaa3504a
+"""
+SELFTEST_ONLY_CARD = SELFTEST_GOOD.split("### → The room")[0]
+SELFTEST_ID_IN_WHY = SELFTEST_ONLY_CARD + "  - **Why this target:** echoes c:1fdbd097\n"
+SELFTEST_RAW_ROOMS = SELFTEST_RAW + "\nFROM EARLIER ROOMS (graph)\n- [approved] Lee (Acme): gates come off c:aaaaaaaa\n"
 SELFTEST_ZERO_OK = "## Aimed Questions\n- No aimed questions — no carried claim met the bar.\n"
 SELFTEST_ZERO_BAD = "## Aimed Questions\n\n## Audit\n"
 # Each bad question plants exactly one defect class; all must FAIL.
@@ -120,7 +183,16 @@ def selftest():
     paths = {}
     for name, text in {"invite": SELFTEST_INVITE, "raw": SELFTEST_RAW,
                        "good": SELFTEST_GOOD, "bad": SELFTEST_BAD,
-                       "zero_ok": SELFTEST_ZERO_OK, "zero_bad": SELFTEST_ZERO_BAD}.items():
+                       "zero_ok": SELFTEST_ZERO_OK, "zero_bad": SELFTEST_ZERO_BAD,
+                       "rooms_used": SELFTEST_ROOMS + SELFTEST_GOOD,
+                       "rooms_ignored": SELFTEST_ROOMS + SELFTEST_ONLY_CARD,
+                       "rooms_why": SELFTEST_ROOMS + SELFTEST_ONLY_CARD
+                       + "\nNo earlier-room question: neither line fits the agenda.\n",
+                       "rooms_bare": SELFTEST_ROOMS + SELFTEST_ONLY_CARD + "\nNo earlier-room question:\n- next line\n",
+                       "rooms_plural": SELFTEST_ROOMS + SELFTEST_ONLY_CARD + "\n- **No earlier-room questions:** none fit.\n",
+                       "rooms_id_in_why": SELFTEST_ROOMS + SELFTEST_ID_IN_WHY,
+                       "only_card": SELFTEST_ONLY_CARD, "raw_rooms": SELFTEST_RAW_ROOMS,
+                       "rooms_zero": SELFTEST_ROOMS + SELFTEST_ZERO_OK}.items():
         paths[name] = os.path.join(d, name)
         open(paths[name], "w").write(text)
     import contextlib
@@ -131,13 +203,16 @@ def selftest():
         bad = run(paths["bad"], paths["invite"], paths["raw"])
         zero_ok = run(paths["zero_ok"], paths["invite"], paths["raw"])
         zero_bad = run(paths["zero_bad"], paths["invite"], paths["raw"])
+        rooms = [run(paths[k], paths["invite"], paths["raw"])
+                 for k in ("rooms_used", "rooms_ignored", "rooms_why", "rooms_bare", "rooms_zero", "rooms_plural", "rooms_id_in_why")]
+        rooms.append(run(paths["only_card"], paths["invite"], paths["raw_rooms"]))   # the pack dropped the section
     out = buf.getvalue()
     n_fail = out.count("[FAIL]")
-    ok = good == 0 and bad == 1 and n_fail == 5 and zero_ok == 0 and zero_bad == 1
+    ok = good == 0 and bad == 1 and n_fail == 5 and zero_ok == 0 and zero_bad == 1 and rooms == [0, 1, 0, 1, 1, 0, 1, 1]
     print(out if not ok else "", end="")
     print(f"selftest: good exit={good} (want 0, incl. a two-anchor question) · bad exit={bad} (want 1) · "
           f"planted defects caught {n_fail}/5 · zero+explained={zero_ok} (want 0) · "
-          f"zero+silent={zero_bad} (want 1) → {'PASS' if ok else 'FAIL'}")
+          f"zero+silent={zero_bad} (want 1) · rooms used/ignored/explained/bare/zero/plural/id-in-why/dropped={rooms} (want [0, 1, 0, 1, 1, 0, 1, 1]) → {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 
@@ -170,7 +245,9 @@ def run(pack_path, invite_path, raw_path):
     if not items:
         if "no aimed questions" in body.lower():
             print("ZERO QUESTIONS, with the spec's explanation line: valid")
-            return 0
+            line, bad = rooms_problem(body, outside, items, raw_text)
+            print(line)
+            return 1 if bad else 0
         print("FAIL: zero questions and no 'No aimed questions — …' explanation line (spec requires it)")
         return 1
 
@@ -219,7 +296,9 @@ def run(pack_path, invite_path, raw_path):
             print(f"        ~ warn: {w}")
 
     print(f"\n{len(items) - fails}/{len(items)} pass")
-    return 1 if fails else 0
+    line, bad = rooms_problem(body, outside, items, raw_text)
+    print(line)
+    return 1 if fails or bad else 0
 
 
 if __name__ == "__main__":
