@@ -96,12 +96,12 @@ def rooms_problem(body, outside, items, raw_text=None):
     rooms = room_ids(outside) or raw_room_ids(raw_text)
     if not rooms:
         return "earlier rooms: no lines with claim ids in this pack or its raw pull", False
-    anchors = [" ".join(l for l in it["lines"] if "**Anchor" in l) for it in items]
+    anchors = [" ".join(x for x in it["lines"] if "**Anchor" in x) for it in items]
     used = sum(bool(rooms & set(CID.findall(a))) for a in anchors)
     line = f"earlier rooms: {used} of {len(items)} questions are anchored on one of the {len(rooms)} claims"
     if used:
         return line, False
-    if any(NO_ROOM_Q.search(l) for l in body.splitlines()):
+    if any(NO_ROOM_Q.search(x) for x in body.splitlines()):
         return line + ", with the spec's explanation line: valid", False
     return (f"FAIL: {line}. Aim at least one, or end the section with 'No earlier-room question: <why>'"), True
 
