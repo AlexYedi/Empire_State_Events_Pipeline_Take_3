@@ -11,6 +11,7 @@ manifest.json, so Alex reads every voice directly (`tail -f` the transcript whil
   python3 .claude/scripts/council.py say RUN_DIR "Alex's message"   (every seat answers Alex)
   python3 .claude/scripts/council.py round RUN_DIR                   (one more exchange: each answers the others' last turns)
   python3 .claude/scripts/council.py verify RUN_DIR                  (re-derive turns, fetches and the outbound ledger)
+  python3 .claude/scripts/council.py --selftest                      (offline: checks the claude command line)
 
 Round 0: every seat answers the brief blind. Each later round: each model gets every other seat's previous turn
 verbatim and responds to it, then gives its updated position. Each is asked to speak in its own voice and
@@ -22,7 +23,7 @@ the transcript. No seat can read local files (canary-tested 26 Nov):
   * Gemini: `agy` headless, sandboxed, empty folder; file reads are auto-denied (recorded as denied_actions).
   * Codex: `codex exec`, read-only sandbox, empty folder, with the shell, exec, browser and apps tools DISABLED.
     Its read-only sandbox alone still lets it read any file on disk, so the disables are mandatory.
-  * Claude: `claude -p` with no tools and no MCP servers.
+  * Claude: `claude -p` in safe mode (no CLAUDE.md, skills, plugins or hooks) with no tools and no MCP servers.
 More context without the disk (YED-534, seat_context.py): `--attach` inlines tracked repo files, `--repo-context`
 adds the file manifest at the pinned origin/main SHA, and any seat may end a reply with `REQUEST: <path>` lines; the
 broker serves those files from git objects at the pinned SHA in that seat's next prompt. Every fetch is logged
@@ -60,15 +61,22 @@ def frame(seat: str, seats: list[str]) -> str:
             "defer to the others to be polite, and do not dismiss them to protect your own answer. " + sc.HOWTO)
 
 
-def run_claude(prompt: str, *, model: str, cwd: str, system: str | None = None, session: str | None = None,
-               timeout_s: int = 1200) -> dict:
-    """One `claude -p` turn with no tools and no MCP servers, from `cwd` (an empty folder outside any repo).
-    Returns the CLI's JSON (`result`, `session_id`, ...)."""
-    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config"]
+def claude_argv(prompt: str, *, model: str, system: str | None = None, session: str | None = None) -> list[str]:
+    """The `claude -p` command line. --safe-mode keeps the seat blind: no CLAUDE.md, skills, plugins or hooks."""
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json", "--safe-mode", "--tools", "",
+           "--strict-mcp-config"]
     if system:
         cmd += ["--append-system-prompt", system]
     if session:
         cmd += ["--resume", session]
+    return cmd
+
+
+def run_claude(prompt: str, *, model: str, cwd: str, system: str | None = None, session: str | None = None,
+               timeout_s: int = 1200) -> dict:
+    """One `claude -p` turn in safe mode with no tools and no MCP servers, from `cwd` (an empty folder outside any
+    repo). Returns the CLI's JSON (`result`, `session_id`, ...)."""
+    cmd = claude_argv(prompt, model=model, system=system, session=session)
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout_s, stdin=subprocess.DEVNULL)
     try:
         d = json.loads(p.stdout)
@@ -351,7 +359,27 @@ def verify(run: str, quiet: bool = False, gate_fn=None) -> bool:
     return ok
 
 
+def selftest() -> int:
+    """Offline: builds the claude command line, never runs it."""
+    results = []
+
+    def check(label: str, good: bool) -> None:
+        results.append(good)
+        print("ok  " if good else "FAIL", label)
+
+    cases = {"first turn": claude_argv("p", model="m"),
+             "resumed turn with system prompt": claude_argv("p", model="m", system="s", session="id")}
+    for name, cmd in cases.items():
+        check(f"{name}: --safe-mode", "--safe-mode" in cmd)
+        check(f'{name}: --tools ""', "--tools" in cmd and cmd[cmd.index("--tools") + 1] == "")
+        check(f"{name}: --strict-mcp-config", "--strict-mcp-config" in cmd)
+    print(f"selftest: {sum(results)}/{len(results)} passed")
+    return 0 if all(results) else 1
+
+
 def main(argv):
+    if "--selftest" in argv:
+        return selftest()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("start"); s.add_argument("brief"); s.add_argument("--rounds", type=int, default=2)
