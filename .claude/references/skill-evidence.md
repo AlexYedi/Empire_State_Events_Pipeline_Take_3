@@ -2,21 +2,23 @@
 
 Measured 1 Jan 2027 for YED-357, on Claude Code 2.1.358 and Opus 5.6 unless stated. Read this before adding a skill, a routing rule or a hook that loads skills. Rerun it when the default model changes.
 
-**Short version.** A short index placed next to each prompt does get the right skill loaded more often. Loading these skills did not make the answers better, so no such hook is wired.
+**Short version.** A short index placed next to each prompt does get the right skill loaded more often. Loading these skills made the answers worse more often than better, so no such hook is wired.
 
 ## Do they help?
 
-One question per skill (four for `alex:cto-architect`), 17 in all. Each was answered without the Skill tool and with the skill loaded first, both read-only, both capped at 500 words. Claude, Gemini and Codex ranked the answers blind in a shuffled order.
+One question per skill (four for `alex:cto-architect`), 17 in all, covering every skill in the index. Each was answered without the Skill tool and with the skill loaded first, both read-only, both capped at 500 words. Claude, Gemini and Codex ranked the answers blind in a shuffled order. The whole set was run twice with fresh answers.
 
-| Comparison | Judge votes: won / lost / tied | Questions: won / lost |
+| Comparison | Judge votes: won / lost / tied | Questions: won / lost / level |
 |---|---|---|
-| Skill loaded, against no skill (17 questions) | 14 / 34 / 3 | 5 / 12 |
-| `alex:cto-principal-architect` agent, against no skill (4 questions) | 0 / 12 / 0 | 0 / 4 |
+| Skill loaded, against no skill: first run | 14 / 34 / 3 | 5 / 12 / 0 |
+| Same, second run | 13 / 37 / 1 | 5 / 12 / 0 |
+| Both runs together | 27 / 71 / 4 | 3 / 12 / 2 |
+| `alex:cto-principal-architect` agent, against no skill (4 questions, one run) | 0 / 12 / 0 | 0 / 4 / 0 |
 
-- **By judge** (skill won / lost / tied): Claude 4 / 13 / 0, Gemini 2 / 12 / 3, Codex 8 / 9 / 0.
-- **Skill ahead on** two of the four architecture questions (`supervisor`, `missed-run`), the database question, one trade-off question and one evals question.
-- **How sure:** 5 against 12 questions could be chance (two-sided sign test, p = 0.14). Read it as "no sign that loading helps", not as proof that it hurts.
-- **Limits:** one answer per question; a 500-word cap; single questions, not long builds; the judges are models. Skills that hold steps, file formats or private context (the repo's own pipeline skills) were not tested, and this says nothing about them.
+- **By judge, both runs** (skill won / lost / tied): Claude 9 / 25 / 0, Gemini 6 / 24 / 4, Codex 12 / 22 / 0. All three lean the same way.
+- **How sure:** 3 questions against 12 is unlikely to be chance (two-sided sign test, p = 0.035), but single answers are noisy: 6 of the 17 questions changed sides between runs. Read the total, not one skill's row.
+- **The skill came out ahead on** `supervisor` and `missed-run` (`alex:cto-architect`) and the PRD question (`alex:writing-prds`).
+- **Limits:** a 500-word cap; single questions, not long builds; the judges are models, and one of them is the model that wrote the answers. Skills that hold steps, file formats or private context (the repo's own pipeline skills) were not tested, and this says nothing about them.
 
 ## Do they load?
 
@@ -40,4 +42,4 @@ python3 .claude/scripts/skill_quality_eval.py run --cases .claude/scripts/skill_
 python3 .claude/scripts/skill_routing_eval.py run --arm off --cases .claude/scripts/skill_routing_cases_heldout.json .claude/scripts/skill_routing_cases_guard.json --extra-arg=--model --extra-arg=claude-opus-5-6
 ```
 
-Add `--prompt-suffix .claude/scripts/skill_routing_index.md` to the second one for the index arm. The nine quality questions on the other skills are the held-out cases whose id ends in `-2`. The late runs add `--extra-arg=--resume --extra-arg=<session-id> --extra-arg=--fork-session`; those sessions are private and stay on the laptop. The published quality run used a scratch version of `skill_quality_eval.py` with the same prompts and judging text.
+Add `--prompt-suffix .claude/scripts/skill_routing_index.md` to the second one for the index arm. The nine quality questions on the other skills are the held-out cases whose id ends in `-2`. The late runs add `--extra-arg=--resume --extra-arg=<session-id> --extra-arg=--fork-session`; those sessions are private and stay on the laptop. The first quality run and the agent comparison used a scratch version of `skill_quality_eval.py` with the same prompts and near-identical judging text; the second run used the script as committed.
