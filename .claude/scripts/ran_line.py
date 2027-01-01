@@ -7,7 +7,8 @@ session transcript and the council run folder; the model never writes it and it 
   ran: reviewer 1 · general-purpose 2 · council 3/3 (after the draft, before you)
 
 Council states: none · running · 2/3 or 3/3 (with the missing seat named) · on an earlier version of the draft ·
-unknown. Anything that cannot be read is `unknown`, never a pass. With the recorder switched off in
+unknown. "After the draft" means the draft file is still byte for byte what the seats were sent. "Before you" means
+Claude went on working after the council finished; it cannot show that nothing was said earlier. Anything that cannot be read is `unknown`, never a pass. With the recorder switched off in
 settings.local.json the line is `ran: unknown (recorder switched off)`. Silent on a turn with no agent, no council
 and none of the three commands.
 
@@ -32,6 +33,7 @@ import dispatch_record  # noqa: E402
 
 COMMANDS = ("audit", "plan", "backlog-review")
 TYPED = re.compile(r"<command-name>/?([\w-]+)</command-name>")
+FAILED_STATUS = ("error", "failed", "killed", "timeout", "timed_out", "stalled")
 LAUNCH = re.compile(r"(?:^|[;&|\n(])\s*(?:\S*python[\d.]*\s+)?\S*council\.py\s+start\b")
 
 
@@ -48,6 +50,8 @@ class Work:
                 self._assistant(r)
             elif r.get("type") == "queue-operation":
                 self._note(r.get("content"))
+            elif r.get("type") == "attachment":    # the same notice, in other harness versions
+                self._note((r.get("attachment") or {}).get("prompt"))
 
     def _note(self, text):
         m = isinstance(text, str) and dispatch_record.TASK_ID.search(text)
@@ -76,8 +80,9 @@ class Work:
             if not isinstance(b, dict) or b.get("type") != "tool_use":
                 continue
             inp = b.get("input") or {}
-            if b.get("name") == "Skill" and inp.get("skill") in COMMANDS:
-                self.commands.append((ts, inp["skill"]))
+            skill = str(inp.get("skill") or "").lstrip("/")
+            if b.get("name") == "Skill" and skill in COMMANDS:
+                self.commands.append((ts, skill))
             elif b.get("name") == "Bash" and LAUNCH.search(inp.get("command") or ""):
                 self.launches.append((ts, b.get("id") if inp.get("run_in_background") else None))
             elif b.get("name") == "Workflow":
@@ -158,8 +163,10 @@ def launch_state(work: Work, start: str, runs: list[dict]) -> str | None:
     return "council unknown (started, but no run was found)"
 
 
-def draft_folder(st: dict) -> str:
-    return os.path.basename(os.path.dirname((st.get("draft") or {}).get("path") or ""))
+def command_of(st: dict) -> str | None:
+    """The command whose work folder holds this run's draft (`audit-…`, `plan-…`, `backlog-review-…`), if any."""
+    folder = os.path.basename(os.path.dirname((st.get("draft") or {}).get("path") or ""))
+    return next((c for c in COMMANDS if folder.startswith(c + "-")), None)
 
 
 def councils(work: Work, start: str, runs: list[dict]) -> list[str]:
@@ -170,16 +177,20 @@ def councils(work: Work, start: str, runs: list[dict]) -> list[str]:
     latest = {}
     for st in runs:                                # oldest first, so the newest run of a draft wins
         latest[(st.get("draft") or {}).get("path")] = st
-    left, out = list(latest.values()), []
+    used = False
+    left, out = sorted(latest.values(), key=lambda s: s["started_utc"]), []
     for name, ts in asked.items():
-        mine = [s for s in left if s["started_utc"] >= ts and draft_folder(s).startswith(name + "-")]
-        if not mine and len(asked) == 1 and len(left) == 1 and left[0]["started_utc"] >= ts:
+        mine = [s for s in left if s["started_utc"] >= ts and command_of(s) == name]
+        if not mine and len(asked) == 1 and len(left) == 1 and left[0]["started_utc"] >= ts and not command_of(left[0]):
             mine = left[:]                         # one command, one council: the draft just sits elsewhere
         left = [s for s in left if s not in mine]
-        text = council_state(mine[-1], work.last_action) if mine else (loose or "council none")
+        if mine and not (loose and len(asked) == 1):
+            text = council_state(mine[-1], work.last_action)
+        else:                                      # a newer launch replaces an older result: it is the one that counts
+            text, used = loose or "council none", True
         out.append(f"{name}: {text}" if len(asked) > 1 else text)
     out += [council_state(s, work.last_action) for s in left]
-    if loose and not asked:
+    if loose and not used:
         out.append(loose)
     return out or ["council none"]
 
@@ -191,7 +202,8 @@ def agents(dispatches: list[dict], start: str) -> list[str]:
             continue
         name = d["agent"].split(":")[-1]
         total[name] += 1
-        bad[name] += bool(d.get("is_error") or d.get("error_class"))
+        # not error_class: it is a guess from words in the reply, and a finding can contain those words
+        bad[name] += bool(d.get("is_error") or d.get("status") in FAILED_STATUS)
         live[name] += d.get("status") in ("async_launched", "dispatched")
     out = []
     for name, n in total.items():

@@ -23,7 +23,7 @@ An issue goes in "finished" only if every criterion is met. Anything else goes b
 
 ## 3. Draft
 
-- **Counts:** open issues read, finished (claimed and confirmed), stale, duplicate, still to do. They add up to the total.
+- **Counts:** open issues read, confirmed finished, stale, duplicate, still to do, and job search (the number only). Each issue is in one group, and the groups add up to the total.
 - **Finished:** each with its proof.
 - **Stale or duplicate:** each with what replaced it.
 - **Do next:** in order, with why this one first, its size, who (Alex or a session) and what blocks it.

@@ -166,6 +166,31 @@ def several(b):
        "ran: audit: council 3/3 (after the draft, before you) · plan: council none")
 
 
+def reviewed_defects(b):
+    """Found by the seats on the PR: each of these used to print a pass or a false failure."""
+    rows = [human(1), use(2, "Skill", skill="/audit"), launch(3), note(20, "c1"), say(21)]
+    b.run(3, 19, b.draft("plan-1"))
+    ck("another command's council does not count", b.line(*rows),
+       "ran: council none · council 3/3 (after the draft, before you)")
+    b.run(3, 19, b.draft("audit-1"))
+    ck("a failed rerun is not hidden by the earlier pass",
+       b.line(*rows, launch(25, "c2"), note(26, "c2"), say(27)).split(" · ")[0],
+       "ran: council unknown (started, but no run was found)")
+    ck("a rerun still starting says so", b.line(*rows, launch(25, "c2"), say(27)).split(" · ")[0],
+       "ran: council running")
+
+
+def notices(b):
+    shaped = {"type": "attachment", "timestamp": t(5), "attachment": {
+        "prompt": "<task-notification><tool-use-id>c1</tool-use-id><status>failed</status></task-notification>"}}
+    ck("completion notice as an attachment", b.line(human(1), launch(3), say(4), shaped, say(6)),
+       "ran: council unknown (started, but no run was found)")
+    reply = done(3, "a")
+    reply["message"]["content"][0]["content"] = "Finding: the spend alert has no limit."
+    ck("words in a finding do not make the agent failed", b.line(human(1), use(2, "Agent", "a"), reply, say(4)),
+       "ran: general-purpose 1 · council none")
+
+
 def hook(b):
     """Through the real hook, so the switch and the fallback are tested where they live."""
     repo = os.path.join(b.d, "repo")
@@ -192,7 +217,7 @@ def hook(b):
 
 
 if __name__ == "__main__":
-    for fn in (quiet, agents, council_ok, council_bad, council_live, council_dead, several, hook):
+    for fn in (quiet, agents, council_ok, council_bad, council_live, council_dead, several, reviewed_defects, notices, hook):
         case(fn)
     print(f"{len(FAILED)} failed" if FAILED else "all passed")
     sys.exit(1 if FAILED else 0)

@@ -307,6 +307,7 @@ def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), re
     if draft:
         raw = open(draft, "rb").read()
         drafted = {"path": os.path.abspath(draft), "sha256": hashlib.sha256(raw).hexdigest()}
+        so.gate("visibility: public\n" + raw.decode("utf-8"))      # on its own, so a refusal names the draft's line (+1)
         body += "\n\n## The draft under review\n\n" + raw.decode("utf-8")
     pin = sc.pin_main(repo)                        # fetch, then pin origin/main for the whole run
     extra, att = sc.attachments(list(attach), pin=pin, repo=repo, working=attach_working)
