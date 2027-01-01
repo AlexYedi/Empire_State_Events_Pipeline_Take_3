@@ -92,6 +92,7 @@ research — it aims it.
     (two anchors → two quoted excerpts on this one line, `"…" + "…"`, each with its card/claim id; Trust = the more cautious flag)
   - **Trust:** `[KNOWN|STALE|UNVERIFIED]` `[source · date · url]` — copied from the anchor, never upgraded
   - **Why this target:** [one line — what in their role / talk / the invite makes them the person to ask]
+- If earlier-room lines were carried but none fits a target: "No earlier-room question: [why]" (the check fails without it)
 - If nothing qualifies: "No aimed questions — no carried claim met the bar." (a valid, honest state)
 
 ## Graph Signals  (cross-cutting — for signal-scanner + synthesizer)
@@ -137,7 +138,8 @@ Distilling is half the job. The other half is **aiming**: turn the strongest car
 - **Provenance inheritance.** The question takes on its anchor's trust flag and `[source · date · url]` *unchanged*. An `UNVERIFIED` claim produces an `UNVERIFIED` question, a `STALE` claim a `STALE` question. If a question combines two anchors, it takes the more cautious flag.
 - **No laundering through phrasing.** A trust tag is not enough if the wording assumes the claim is true. For an `UNVERIFIED` or `STALE` anchor, phrase the question as a **test** of the claim ("Does the 30–50-tool degradation threshold hold on your stack, or is it model-specific?"). Do not phrase it as a **premise** ("Given that agents degrade past 30–50 tools, how do you…"). A premise-shaped question on an unverified claim reads as settled fact once it's in the room or in a post. That is the Rule 12 failure this step exists to prevent.
 - **Firm/person thesis claims** (always `UNVERIFIED` per the trust flags) may only be aimed as a test *at the person whose thesis it is*, e.g. "You've been quoted as betting on X over Y. Is that still the call?" Never aim one person's thesis at a different person as a premise.
-- **Budget:** at most 2 per named person and at most 6 in total. Take the strongest first: anchors that are fresh, specific (a number, a named mechanism, a dated event), and directly on this event's agenda. **Zero is a valid output.** A quota must never become a reason to pad. The cap also does not re-route anything: if the best-fit person is already at 2, **drop** the question. Don't pass it to a weaker-fit person (a host or program manager, say) just because they still have room.
+- **Earlier rooms first (YED-683).** What a speaker said in a room Alex was in is the one thing no other attendee has. For each named speaker, if a carried `From earlier rooms` or other first-hand line fits their talk, one of their questions is anchored on it, with its `c:` id, ahead of a fresher card anchor. Its `STALE` flag is no reason to skip it: that flag means ask it as a test. If no line fits any target, write `No earlier-room question: <why>` at the end of the section. Never force a weak match.
+- **Budget:** at most 2 per named person and at most 6 in total. After the earlier-room questions, take the strongest first: anchors that are fresh, specific (a number, a named mechanism, a dated event), and directly on this event's agenda. **Zero is a valid output.** A quota must never become a reason to pad. The cap also does not re-route anything: if the best-fit person is already at 2, **drop** the question. Don't pass it to a weaker-fit person (a host or program manager, say) just because they still have room.
 
 ## Relevance filter (the breadth-without-noise control)
 
