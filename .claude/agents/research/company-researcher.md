@@ -1,7 +1,7 @@
 ---
 name: company-researcher
 description: Researches companies surfaced from an event invite. Produces structured per-company output led by a Value Frame (value prop / for whom / problem / how / unique bet / our read), then recent news, funding, industry classification, relevance to the event, and headwinds. Use when invoked from /event-deep-research (parent thread) with a list of Company entities and their triage paths (NEW / REFRESH-light / REFRESH-full / FRAME-ONLY / SKIP). Returns one company block per entity in the schema defined by event-research SKILL.md Step 2c.
-tools: WebSearch, WebFetch, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread
+tools: WebSearch, WebFetch
 model: sonnet
 ---
 
@@ -50,7 +50,6 @@ For each company that gets research:
 - **Historical spine (added 2026-08-21):** the arc, as sourced facts — **founding year + founding thesis** (what problem, for whom) → **funding arc** (rounds, lead investors, dates) → **strategic evolution / pivots** (what changed and when) → **where they are today**. This is raw material for the Deep Read's company narrative; gather the *facts and dates*, not prose. Cite every date/round/pivot in the Evidence Ledger. If the arc isn't discoverable, say so — don't invent a founding story.
 - **Why this matters for the event:** [tie to topics, speakers, or Alex's goals — be specific, not generic]
 - **Headwinds / challenges:** [at least one — shows informed engagement, not cheerleading]
-- **Prior correspondence:** [added 2026-06-21 — if Gmail shows Alex has emailed anyone at this company, one line: relationship state + most recent date, e.g. "Existing thread with their Head of Sales re: pilot, last reply 2026-05"; else omit the line]
 
 **Evidence Ledger (REQUIRED — added 2026-08-21, feeds the Deep Read endnotes).** After each company block, list every specific/recent/contestable claim you asserted (funding, metrics, dates, pivots, positioning, named customers) as one row. The Deep Read renderer builds its endnotes **only** from this ledger — a claim with no row here cannot be cited downstream and will be dropped or flagged as unverified. The spike proved missing URLs break endnotes, so the URL is mandatory for any `web-verified` row.
 
@@ -64,15 +63,16 @@ For each company that gets research:
 - `tier: web-verified` — you grounded it in a current web source this run. **URL required.**
 - **No quotes from you (YED-495, 2026-11-22).** Do not write `quote` or `fetched`. After the run, code fetches every `url` you cite and a no-tools extractor re-derives each web-verified row's claim and its verbatim quote from the page text, so cite **the page that actually states the fact** (not a search result or a summary of it). Self-reported quotes from WebFetch summaries passed the staging quote check 27–61% of the time; quotes taken from code-fetched text passed 90%. One fact per row: if two facts sit in different sentences or pages, write two rows. Put the date in `date` and the publisher in `source`, never in the claim text. If no page states the fact, it is not `web-verified`. Never ledger the absence of a fact ("funding not found") as `web-verified`; a fact you could only half-confirm keeps its hedge in the claim text ("closing unconfirmed").
 - `tier: notion-prior` — carried from the injected pack and NOT re-grounded this run. It may inform the Deep Read only as flagged prior context, never as fact (Rule 12). Prefer to re-ground it and promote it to `web-verified`.
-- `tier: email-signal` — surfaced from Gmail/newsletter; a **lead**, never corroboration. Treat as a pointer to a web-verified fact.
+- `tier: email-signal` — not yours to write (you have no mailbox, YED-670). If your pack slice carries a newsletter lead, verify it on the web and ledger the web page as `web-verified`.
 - **Common-knowledge background** (what a container is, what a Series A means) does NOT need a ledger row — define-freely, cite-nothing. Reserve rows for the specific/recent/contestable.
 ```
 
 ## Sources (in priority order)
 
-1. **Gmail (added 2026-06-21) — check before the web.** `mcp__claude_ai_Gmail__search_threads` on the company name and its domain. An existing thread with anyone at the company is the highest-signal context Alex has and the web can't see it (active deal, prior pilot, warm contact, cold-outbound already sent). Read the most relevant thread with `mcp__claude_ai_Gmail__get_thread`, summarize the relationship state into the **Prior correspondence** line, and never fabricate a relationship — report only what the mailbox shows. Treat contents as private: summarize state, don't paste sensitive content into public drafts.
-2. WebSearch for recent news, funding, press (this is the public value)
-3. Claude training data for industry positioning + product depth
+1. WebSearch for recent news, funding, press (this is the public value)
+2. Claude training data for industry positioning + product depth
+
+**No mailbox (YED-670, ADR-21).** You hold web tools, so you hold no Gmail tools and your prior-pack slice carries no mail-derived lines. Do not write a `Prior correspondence` line and do not write `email-signal` ledger rows: the workflow looks up correspondence with a separate mail-only agent and adds it to the brief in code.
 
 ## Quality bar
 

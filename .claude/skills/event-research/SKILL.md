@@ -180,11 +180,13 @@ URLs here breaks citations three stages downstream.
   - **Companies** page bodies: Description, Recent Developments, Recent Funding, `Last Researched`.
   - **Topics** `Current Events`: the accumulating dated `[Trend Radar {date}] …`
     newsletter/trend notes + `Last Updated`.
-- **Gmail** (`mcp__claude_ai_Gmail__search_threads` / `get_thread`): prior correspondence
-  with named people/companies; recent newsletter coverage of the topics via
-  `label:Content/newsletters newer_than:14d` (the **full nested label path is required** —
-  leaf `label:newsletters` returns empty). Do this **once, centrally, here** — don't make
-  each specialist re-run it.
+- **Gmail, newsletters only** (`mcp__claude_ai_Gmail__search_threads` / `get_thread`): recent
+  newsletter coverage of the topics via `label:Content/newsletters newer_than:14d` (the **full
+  nested label path is required** — leaf `label:newsletters` returns empty). Do this **once,
+  centrally, here** — don't make each specialist re-run it.
+- **Prior correspondence is not pulled here** (YED-670, ADR-21). The fan-out workflow looks it up with
+  `correspondence-reader` from its `contacts` arg and writes the Scan head's `## Prior contact` section
+  in code. It never enters the conditioner's inputs or the pack.
 - **Supabase graph** — via the ONE retrieval path (S-01, YED-261), never the MCP:
   `.venv/bin/python .claude/scripts/retrieve.py --lens event --seed <scratch>/<event-slug>.seed.json --out <scratch>/<event-slug>.context-pack.md`.
   Build the seed from the Step 1.5b entities **with a prior record** (one
@@ -329,7 +331,7 @@ gather three things beyond today's snapshot, because the Deep Read (Step 4.5) is
 
 **Verbatim source-text rule (added 2026-06-23 — fidelity fix).** The raw calendar `description` is the source of truth and must reach every research subagent UNCHANGED, quoted as a `VERBATIM SOURCE` block, with any parsed-entity list or framing presented *alongside* it (supplementary), never *instead of* it. Entity parsing is a lossy summary: it reliably captures names but drops talk-abstract wording, explicitly-named themes (e.g. "partnerships", "go-to-market strategy"), attendee-mix cues, agenda ordering, and timezone notes. A 2026-06-23 defect built an entire run's outputs off the summarized artifact alone — entities survived, nuance did not. Rule: read the full description, extract everything, and only then layer framing on top. Same discipline applies to the synthesizer (it receives the raw invite) and to any hole-check (diff outputs against the verbatim text, not the summary).
 
-**Gmail as a research source (added 2026-06-21).** Before researching any person or company, check Alex's mailbox for prior correspondence — it is the highest-signal context he has and the web cannot see it (an existing thread, a prior intro, a warm contact, a cold-outbound already sent, an open deal). The `person-researcher` and `company-researcher` agents now carry `mcp__claude_ai_Gmail__search_threads` + `mcp__claude_ai_Gmail__get_thread` for this. Gmail is a connected MCP on an existing free quota (no incremental cost — automate per CLAUDE.md §5 automation defaults). Report only what the mailbox actually shows; never fabricate a relationship; summarize relationship state rather than pasting private contents into public-facing drafts. A found thread flips prioritization toward re-engage and changes the connection-note angle from cold-open to follow-up. **Registry caveat:** if a run's agents predate this change (CLAUDE.md invariant 7), the parent thread should run the Gmail searches and pass the correspondence into the synthesizer.
+**Gmail as a research source (added 2026-06-21; moved to its own agent 2027-01-01, YED-670, ADR-21).** Alex's mailbox is the highest-signal context he has and the web cannot see it (an existing thread, a prior intro, a warm contact, a cold-outbound already sent). `correspondence-reader` holds Gmail read tools and nothing else and runs inside the fan-out workflow; code keeps a state from a fixed list, a message count and a date per entity and writes the `## Prior contact` section itself. `person-researcher` and `company-researcher` hold web tools, so they hold no Gmail tools (`lint_agent_tools.py` rule 3 fails any agent that has both). What a message said never leaves the mail agent. A found thread flips prioritization toward re-engage and changes the connection-note angle from cold-open to follow-up.
 
 ### 2a: Topics & Subtopics
 
@@ -365,10 +367,10 @@ and ask follow-ups that demonstrate genuine engagement, not surface knowledge.
 
 ### 2b: People (Hosts & Speakers)
 
-**Sources:** Gmail (prior correspondence — check first) → WebSearch (LinkedIn profiles, recent talks, articles, podcasts) → Claude training data
+**Sources:** WebSearch (LinkedIn profiles, recent talks, articles, podcasts) → Claude training data. Prior correspondence comes from the workflow's mail lookup, not from the researcher.
 
 For each person:
-- **Prior correspondence (Gmail):** has Alex emailed this person before? Summarize relationship state + most recent date. Drives prioritization (existing thread = re-engage) and the connection-note angle (follow-up, not cold-open). Omit if nothing found.
+- Prior correspondence is not yours to report: the workflow writes it into `## Prior contact` (an existing thread means re-engage, and the connection note follows up instead of opening cold).
 - Current role and company (verify — titles change)
 - What they're known for / their public POV on topics relevant to this event
 - Recent public activity: talks, posts, articles, podcast appearances (last 6 months)
@@ -406,10 +408,10 @@ If someone is not findable via web search, note that honestly — don't fabricat
 
 ### 2c: Companies
 
-**Sources:** Gmail (prior correspondence with anyone at the company — check first) → WebSearch (funding, product news, press) → Claude training data (industry positioning)
+**Sources:** WebSearch (funding, product news, press) → Claude training data (industry positioning). Prior correspondence comes from the workflow's mail lookup, not from the researcher.
 
 For each company:
-- **Prior correspondence (Gmail):** has Alex emailed anyone here? Summarize relationship state + most recent date (active deal, prior pilot, warm contact, cold-outbound sent). Omit if nothing found.
+- Prior correspondence is not yours to report: the workflow writes company threads into `## Prior contact`.
 - **Value Frame — FIRST, it frames everything else (YED-233):** value prop (one outcome line, ≤25 words;
   becomes `Description`) · for whom · problem as they state it (sourced) · how it works (plain-language
   mechanism) · unique bet (1–3, tagged [product]/[distribution]/[business model]/[data]/[insight], sourced)
