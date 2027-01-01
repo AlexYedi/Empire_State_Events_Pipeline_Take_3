@@ -27,6 +27,7 @@ reflected in this table until the 2026-07-11 refresh (the doc had drifted ~2 mon
 | `/ingest-recording` | ✅ Wired | Any event audio (phone `.m4a`, or a Supercut audio asset) → ElevenLabs scribe_v2 roster-seeded, diarized transcript (feeds `/post-event-content`). |
 | `/interview-prep` | ✅ Wired | **Job-Search lens.** 4-axis dossier: 4 research specialists in parallel → synthesis in the parent against `me-model.md` §1.5 (skill `interview-prep-dossier`) → Notion. Judge gate, Postgres persist and `dossier-synthesizer` retired 2026-09-28. |
 | `/scan-roles` | ✅ Wired | Job-search signal scanner (skill `role-radar`), Notion-only, HITL, legitimate-sources only. |
+| `/audit` · `/plan` · `/backlog-review` | ✅ Wired | Evidence → draft → all three models answer the draft (`council.py start --draft`) → merge → Alex (YED-681; shared ending in `.claude/references/council-ending.md`). Also run when Alex asks in plain words. `/plan` replaces Claude Code's built-in one in this repo. |
 | `/judge-build` | ✅ Wired (on demand) | One Sonnet reviewer scores a build artifact vs `build-quality@6` (frozen) and raises flags; never rewrites, never blocks. Run only on the artifact-class triggers in its SKILL.md; Alex is asked only on a flag. Spec: `.claude/references/judge.md`. |
 | `tag-outcome` (skill) | ✅ Wired | Manual outcome-tagging ritual — closes the acted-on-value loop (Goal vs realized Outcome). Still invocable as `/tag-outcome`; the wrapper command file was pruned 2026-09-28. |
 
