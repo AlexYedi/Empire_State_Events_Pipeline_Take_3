@@ -46,7 +46,6 @@ REVIEWED = {
                 "~/Developer/**/.envrc"
             ],
             "allowWrite": [
-                "~/Documents/GitHub/esep-wt-*",
                 "~/Documents/GitHub/Empire_State_Events_Pipeline_Take_3/.git",
                 "~/Developer/Empire_State_Events_Pipeline_Take_3/.git",
                 "~/Developer/Empire_State_Events_Pipeline_Take_3-rc/.git",
