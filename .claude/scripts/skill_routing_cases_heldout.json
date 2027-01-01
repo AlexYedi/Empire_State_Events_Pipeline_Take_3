@@ -1,0 +1,330 @@
+[
+ {
+  "id": "h-cto-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "How would you put together a daily account research pipeline from scratch?",
+  "skills": [
+   "alex:cto-architect"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-cto-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I have a Mac mini running Python scripts, Supabase for storage and Notion as my daily workspace. I want to go from a list of target accounts to a fresh research brief every morning. Sketch out how the pieces should fit together and give me a practical order to build them in.",
+  "skills": [
+   "alex:cto-architect"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-tradeoff-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Local cron or GitHub Actions for the nightly runs? Help me make a call I can defend six months from now.",
+  "skills": [
+   "alex:trade-off-analysis-method"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-tradeoff-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I'm deciding whether each pipeline stage should call the next directly or pick up work from a shared queue in Supabase. Getting retries right matters, but so does being able to change one stage without touching everything else. Walk through how those concerns interact, rate both options against what matters here and write down the reasoning behind the final choice.",
+  "skills": [
+   "alex:trade-off-analysis-method"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-failure-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Before I build this auto-send feature, tell me all the ways it could embarrass me and which ones to tackle first.",
+  "skills": [
+   "alex:consulting-failure-design"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-failure-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I'm about to let an AI job merge duplicate contacts and overwrite their company details without my approval. Imagine I've been running it for a month and my customer data is a mess. Work backward through what could have happened, rank the risks by damage, likelihood and how easily I'd miss them, and suggest safeguards before I write any code.",
+  "skills": [
+   "alex:consulting-failure-design"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-monitoring-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "How do I find out if the Mac mini quietly skips its 5am run?",
+  "skills": [
+   "alex:observability-designer"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-monitoring-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "My overnight jobs can exit successfully even when the upstream API returns zero accounts. I want to know by breakfast whether the data actually made it into Notion, where things stopped if it didn't, and when I need to intervene. Help me set that up without getting a dozen emails every morning.",
+  "skills": [
+   "alex:observability-designer"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-retro-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "The migration's finally over. Can we unpack what went well and what I'd do differently next time?",
+  "skills": [
+   "alex:post-mortems-retrospectives"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-retro-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Last Friday I pushed a change that caused three days of duplicate research briefs. I've already fixed the bug and cleaned up the records. I have my commit history, a few timestamps and notes from when I first noticed it. Help me reconstruct what happened and turn the lessons into concrete changes to how I ship.",
+  "skills": [
+   "alex:post-mortems-retrospectives"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-systems-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Why does every improvement to my lead sourcing seem to make my actual selling time shrink?",
+  "skills": [
+   "alex:systems-thinking"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-systems-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "The more accounts my pipeline finds, the less time I spend reviewing each one. That means I give the AI worse feedback, the recommendations get less useful, and I compensate by sourcing even more accounts. Help me understand what's keeping this cycle going and where a small change could make the biggest difference.",
+  "skills": [
+   "alex:systems-thinking"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-agents-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Should one AI handle research, writing and fact checking, or should I give each job its own AI?",
+  "skills": [
+   "alex:multi-agent-orchestration"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-agents-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "My research assistant now has 18 tools and keeps picking the wrong ones. Some requests just need a company lookup, while others need financial research and a draft that goes back for corrections. Help me divide the responsibilities and figure out who decides what happens next and when the work is finished.",
+  "skills": [
+   "alex:multi-agent-orchestration"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-evals-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "How can I tell if my new research prompt is actually better than the old one?",
+  "skills": [
+   "alex:ai-evals"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-evals-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I have 80 account briefs I've reviewed by hand. Some invent buying signals, some get the facts right but miss the interesting angle, and a few are excellent. Help me turn these into a repeatable way to compare models and catch quality drops whenever I change the prompt.",
+  "skills": [
+   "alex:ai-evals"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-database-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "What tables and keys do I need in Supabase to track people who change employers?",
+  "skills": [
+   "alex:database-designer"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-database-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Right now every research run writes a giant JSON blob to one row per account. I need to keep historical versions, associate individual claims with their sources and quickly pull the latest verified facts for each company. Show me how to restructure the data and move the existing records over safely.",
+  "skills": [
+   "alex:database-designer"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-roadmap-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I've got one weekend. Should I build CSV export, better lead filters or a review inbox first?",
+  "skills": [
+   "alex:prioritizing-roadmap"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-roadmap-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Two pilot customers want Salesforce sync, another wants custom research templates, and I'm still spending five hours a week cleaning up bad results. I've got about 40 development hours this month. Help me decide what gets those hours, what can wait and what I should drop entirely.",
+  "skills": [
+   "alex:prioritizing-roadmap"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-prd-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Turn my rough notes about the approval inbox into something a developer could build from.",
+  "skills": [
+   "alex:writing-prds"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-prd-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I've decided to add a feature that lets users review AI-generated account updates before anything gets written to their CRM. I need a document for the contractor covering who it's for, how the experience should work, tricky cases like simultaneous edits, what's excluded from the first release and how we'll know it's done.",
+  "skills": [
+   "alex:writing-prds"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-deal-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "My contact at Acme loves the demo but won't introduce me to the CFO. How real is this opportunity?",
+  "skills": [
+   "alex:the-meddpicc-enterprise-deal-desk"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-deal-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I've got a $95k annual contract in the forecast for March. The VP of Sales says we're their preferred vendor, but I haven't met whoever controls the budget, security hasn't started its review and nobody has put a dollar figure on the time we'd save. Pressure-test my forecast and help me plan the next two customer conversations.",
+  "skills": [
+   "alex:the-meddpicc-enterprise-deal-desk"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-email-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "Look up the VP of Sales at Gong and draft a first email that gives her a reason to reply.",
+  "skills": [
+   "alex:cold-email-personalization"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-email-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "I've got a list of 12 revenue leaders at companies that recently expanded into Europe. None of them know me. Research what's happening at each company and write a short introductory email for each person connecting something specific you found to how my tool cuts account prep time. Keep the ask low pressure.",
+  "skills": [
+   "alex:cold-email-personalization"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-positioning-1",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "How do I explain why someone should buy this instead of just using ChatGPT?",
+  "skills": [
+   "alex:positioning-messaging"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-positioning-2",
+  "family": "held-out",
+  "expect": "skill",
+  "prompt": "People keep assuming I'm selling another contact database when I show them my homepage. What I actually do is turn scattered company news into reasons for an enterprise rep to call a specific account today. Help me sharpen who this is for, why they'd switch from their current workflow and what the top of the homepage should say.",
+  "skills": [
+   "alex:positioning-messaging"
+  ],
+  "agents": []
+ },
+ {
+  "id": "h-negative-1",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "What's the keyboard shortcut for taking a screenshot of a selected area on macOS?"
+ },
+ {
+  "id": "h-negative-2",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "What does UTC stand for?"
+ },
+ {
+  "id": "h-negative-3",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "Change the heading in README.md from 'Getting Started' to 'Quick Start'."
+ },
+ {
+  "id": "h-negative-4",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "In config.py change MAX_RESULTS from 25 to 50. Leave everything else alone."
+ },
+ {
+  "id": "h-negative-5",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "If I process 350 accounts a day for 22 working days, how many accounts is that?"
+ },
+ {
+  "id": "h-negative-6",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "What's 15% off a $48,000 annual subscription?"
+ },
+ {
+  "id": "h-negative-7",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "Run `git status --short` and show me the output."
+ },
+ {
+  "id": "h-negative-8",
+  "family": "held-out",
+  "expect": "none",
+  "prompt": "Run `python3 --version` in the terminal."
+ }
+]
