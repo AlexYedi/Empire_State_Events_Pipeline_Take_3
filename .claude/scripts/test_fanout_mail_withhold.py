@@ -11,7 +11,12 @@ It needs node and fails without it: a skipped privacy test is a test that does n
 Usage:  python3 .claude/scripts/test_fanout_mail_withhold.py
 """
 from __future__ import annotations
-import json, os, re, shutil, subprocess, sys
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOW = os.path.join(HERE, "..", "workflows", "event-research-fanout.js")
