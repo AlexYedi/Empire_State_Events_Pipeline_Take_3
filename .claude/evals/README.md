@@ -18,6 +18,7 @@ build judge is **one Sonnet reviewer that raises flags**: design `.claude/refere
 | `logs/*.jsonl` | **authoritative, append-only** run log. Local only: gitignored and untracked since 2026-09-28 (history to that date is in git at `2510701`) |
 | `post-event-brief-template-evidence.md` | brief-template evidence, still cited by `/post-event-content` |
 | `test_judge_lib.py` · `test_judge_e2e.py` · `test_bundle_multifile.py` · `test_null_baseline.py` | offline, free; run all four (`python3 .claude/evals/test_<name>.py` from the repo root) before changing any of the above |
+| `output_evaluator_eval.py` | the `output-evaluator` agent's test (not the judge): 57 checks labelled by Alex, scored against pass-everything. Rerun it when that agent's model or file changes, at least twice (`run --model <full id> --repeat 2 --jobs 8`, about 90 seconds). Private test data: `.claude/.state/evals/output-evaluator-v0/` in the main checkout |
 | `test_event_claim.py` | the `event-claim.py` hook's tests (not the judge) |
 
 ## Run-log rows
