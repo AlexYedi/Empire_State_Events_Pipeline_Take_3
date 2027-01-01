@@ -15,6 +15,10 @@ PY="${PY:-.venv/bin/python}"
 N="${SWEEP_THEMES:-3}"             # themes per run
 CAP="${SWEEP_CAP:-15}"             # items per theme
 BUDGET="${SWEEP_BUDGET_USD:-4}"    # per-theme ceiling on the list-price estimate (a guardrail, not a bill)
+# Wall-clock limit per theme (YED-673). `claude` once sat for 7.2 days before its session started, and launchd starts no
+# new run while the old one lives. 102 themes to 31 Dec took 3.2 min at most. Keep 3 x this under 28 min: Monday's brief
+# reads the manifests at 06:00.
+LIMIT="${SWEEP_TIMEOUT_S:-540}"
 TODAY="${SWEEP_TODAY:-$(date +%F)}"
 OUT=".claude/.state/sweeps/$TODAY"
 mkdir -p "$OUT"
@@ -32,12 +36,18 @@ fi
 
 FAILS=0; TOTAL=0
 while IFS=$'\t' read -r SLUG TID FROM TO THEME; do
+  # claude gets /dev/null as stdin because this loop reads plan.tsv on stdin and claude must not eat its lines.
   echo "-- $THEME ($FROM..$TO)"
-  claude -p --agent theme-sweeper --model sonnet --permission-mode dontAsk --strict-mcp-config \
+  "$PY" ops/mini-runner/run_limited.py "$LIMIT" claude -p --agent theme-sweeper --model sonnet --permission-mode dontAsk --strict-mcp-config \
     --no-session-persistence --allowedTools WebSearch WebFetch --max-budget-usd "$BUDGET" --output-format json -- \
     "Sweep this theme. Inputs as JSON; return only the manifest JSON per your contract:
-$(cat "$OUT/$SLUG.input.json")" > "$OUT/$SLUG.envelope.json" 2> "$OUT/$SLUG.stderr"
+$(cat "$OUT/$SLUG.input.json")" < /dev/null > "$OUT/$SLUG.envelope.json" 2> "$OUT/$SLUG.stderr"
   RC=$?
+  # Before the envelope is read: a stopped theme must not leave a raw manifest for the Monday brief to pick up.
+  if [[ $RC -eq 124 ]]; then
+    echo "   TIMED OUT: stopped after $LIMIT s (a theme normally takes under 4 min; stderr in $OUT/$SLUG.stderr). Next theme continues. If this repeats, look at the mini's screen for a macOS prompt waiting for a click."
+    FAILS=$((FAILS+1)); continue
+  fi
   # The envelope carries run metadata (subtype, turns, list-price estimate) and the final message in `result`.
   # Log only the metadata; the result is page-derived and goes to the validator, never to this log.
   "$PY" - "$OUT/$SLUG.envelope.json" "$OUT/$SLUG.raw.json" <<'PYEOF'
