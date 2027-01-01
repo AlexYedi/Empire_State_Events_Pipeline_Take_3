@@ -77,7 +77,7 @@ picking between options). Alex may answer any subset, or skip entirely.
 | 3 | **Additional research** | **the research fan-out** | the `/event-deep-research` specialist prompts (company/person/topic/signal scope) |
 | 4 | **Anything else** | everywhere | research + content + the voice corpus |
 | 5 | **Audience** | content generation | which segment's job the post serves → what to surface + which variant carries the HM-activation angle |
-| 6 | **Character** | content generation | the personal line, in any variant; absent → asked once in Touch 2 |
+| 6 | **Character** | content generation | the personal line, in any variant; absent → Touch 2 rule 5 |
 
 ---
 
@@ -97,17 +97,24 @@ forks** to Alex before a single draft is written.
    - *"The brief found two documentarian cuts: [the contrarian one] vs [the synthesis one]. Which is the post, and does the other become a synthesis candidate?"*
    - *"Research surfaced [non-obvious fact] that isn't in your slug — worth making the hook, or keep your original angle?"*
 2. **Keep it to ≤3 forks**, ranked — the ones the draft genuinely hinges on. If the prep surfaced
-   **no real fork**, say so in one line, ask only for the personal line (rule 5), then draft: *"Brief is
+   **no real fork**, say so in one line, settle the personal line (rule 5), then draft: *"Brief is
    unambiguous — no forks worth your time."* A manufactured question is worse than none.
 3. **Present as forks, not a fill-in-the-blank.** These CAN use `AskUserQuestion` when they're
    genuine either/or choices (unlike Touch 1's open elicitation) — a fork is exactly a pick-between.
    Use free-text when the answer is open.
 4. **Keep the loop open.** Incorporate the answer/pushback, adjust the plan, confirm, *then* draft.
-5. **Ask for the personal line, once per post (FMT-19).** In the same message as the forks, or alone when
-   there are none: *"One line only you would write? For example: [prompt from the brief], or [second prompt]."*
-   It does not count toward the 3 forks. Skip it when Aim #6 or Field Color already gave one. Use Alex's words
-   as given; the same line can run in all three variants. **Never hold the draft for it:** if Alex skips, says
-   "just draft it" or isn't there, draft with `[PERSONALITY LINE NEEDED: <prompt>]` and don't ask again.
+5. **Settle the personal line (FMT-19), fork or no fork.** This rule is its only home; callers point here.
+   - **Already have it?** Use the first that exists for this post: the saved `Personal line`, Aim #6
+     (Character), or Alex's dictation (Field Color). Copy it verbatim into `Personal line` and don't ask.
+   - **Already declined?** `Personal line: skipped`, or Alex skipped the whole Aim or said "just draft it":
+     don't ask. An Aim #6 left blank among other answers is not a decline.
+   - **Otherwise, if Alex is here,** ask once, in the same message as any forks, and wait for the reply: *"One
+     line only you would write? For example: [prompt from the brief], or [second prompt]. Or skip."* It does not
+     count toward the 3 forks. Save the answer, or `skipped`.
+   - **Unattended run:** don't wait. Save `not asked`.
+   - **Drafting:** Alex's words as given, in any or all of the three variants. With none, draft with
+     `[PERSONALITY LINE NEEDED: <prompt>]`. The draft is never held for it.
+   - The pre-event and post-event posts each have their own line; one never answers for the other.
 
 **Timing:** runs **after** the brief is synthesized and **before** generation — never after a draft
 exists (that's the reactive Notion-comment channel, which this is meant to front-run).
@@ -130,7 +137,7 @@ Capture answers verbatim (lightly cleaned) into a structured **Author Steer** bl
 **Sharpen (post-brief forks):**
 - [fork put] → [Alex's call / pushback, verbatim]
 - …
-**Personal line:** [verbatim, or "skipped"]
+**Personal line (pre-event | post-event):** [verbatim, "skipped", or "not asked"]
 ```
 
 **Where it lands:**
@@ -167,8 +174,8 @@ and `content-anti-patterns.md`.
 - **Never a subagent.** Run in the main conversation (see architectural note).
 - **Always skippable**, per-question and overall — both touches. No friction when Alex has nothing.
 - **Touch 1:** one batched prompt, free-text (not multiple-choice), runs before research.
-- **Touch 2:** ≤3 forks, each grounded in a specific brief section; with no real fork, ask only for
-  the personal line; may use `AskUserQuestion` for genuine either/or picks; keep the loop open (responsive,
+- **Touch 2:** ≤3 forks, each grounded in a specific brief section; with no real fork, go straight to
+  the personal line (rule 5); may use `AskUserQuestion` for genuine either/or picks; keep the loop open (responsive,
   not infinite).
 - **Prep-then-ask:** a question that isn't derived from the prep is a Touch-1 question or no
   question. Never ask a generic Touch-2 question; the personal-line prompts come from the brief too.
