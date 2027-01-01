@@ -57,7 +57,7 @@ Optional: **`--no-graph`** skips the room block (Step 1.3c), the follow-up quest
    - Pre-Event LinkedIn post
    - Speaker/Host DMs
    - All of the above
-5. **Check for an `## Author Steer — [date]` block** on the Event page (from the `steering-interview` skill). If present, honor it: answer #1 steers the content/angle/what-to-avoid, #2 steers structure/format, #4 is context to keep top of mind. If no steer block exists and Alex is present, offer to run `steering-interview` first ("anything you want to steer before I draft? or skip").
+5. **Check for an `## Author Steer — [date]` block** on the Event page (from the `steering-interview` skill). If present, honor it: answer #1 steers the content/angle/what-to-avoid, #2 steers structure/format, #4 is context to keep top of mind, #5 is the audience, and #6 or the `Personal line` is Alex's own line for any variant. If no steer block exists and Alex is present, offer to run `steering-interview` first ("anything you want to steer before I draft? or skip").
 6. **Build the provenance exclusion list + apply it as a standing rule (v1.2, YED-132).** From the Verification Flags + `prior_context_pack` items collected in (3), assemble this run's **do-not-assert list**. Standing rule for Steps 2–5: **no item on the exclusion list appears in public copy as a stated fact.** For each, choose exactly one — (a) **drop it** (default; a `do-not-cite` benchmark like unverified deliverability stats is dropped, never paraphrased); (b) **attribute it explicitly** to its primary source, and only if one exists ("Attention's own release says…"); or (c) **soften to Alex's own observation**, never a factual claim about the firm/person (the source-check rule, CLAUDE.md §6). Thesis/positioning claims default to (b) or (c), never bare assertion. Surface the honored exclusions at the Step 6 write — a one-line `Excluded per provenance: […]` — so Alex sees what was kept out and why.
 
 ---
@@ -71,7 +71,7 @@ surfaced** and put them to Alex — e.g. *"the brief found a non-obvious angle o
 your usual framing — make it the hook, or keep the event-forward frame?"*, *"two speakers you'd tag
 have opposing takes on [Y] — which do you foreground?"*, *"which segment is this one for — the fork
 changes how far each variant leans into its reader?"* Grounded in a brief section, never generic
-(prep-then-ask). **If the brief has no real fork, say so and proceed.** Keep the loop open; persist
+(prep-then-ask). **In the same message, ask once for the personal line (Touch 2 rule 5).** If the brief has no real fork, say so and ask only that. Keep the loop open; persist
 the forks + Alex's calls into the `## Author Steer` (Sharpen) block and honor them below. Skippable.
 
 **Forks from earlier rooms (YED-567).** When the Step 1.3c room block holds a line that bears on this event,
@@ -200,7 +200,7 @@ CTA — "If you're deep into [topic], what are you most looking forward to learn
 
 Each opener is a pattern break: a take, a number with its baseline, or a specific question, using a hook formula from message-architecture. All three use the same evidence. If two variants make the same point once their opening lines are removed, redraft one.
 
-**Personality.** Never invent a joke, confession or reaction. If no steer or dictation supplied one, write the rest and leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]` in place.
+**Personality.** Never invent a joke, confession or reaction. Use the `Personal line` or Character answer from the Author Steer block, in Alex's words. If there is none, write the rest and leave `[PERSONALITY LINE NEEDED: <what kind of line, where>]` in place.
 
 Every variant carries the same `Additional notable events today:` tail. Present them as inline options. Step 5.5 edits and ranks them, and all three ship to Notion. Never pre-select.
 
