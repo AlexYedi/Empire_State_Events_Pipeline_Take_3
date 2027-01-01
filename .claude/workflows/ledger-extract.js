@@ -3,6 +3,8 @@ export const meta = {
   description: 'YED-495: re-derive Evidence Ledger quotes from page text that code fetched, one no-tools agent per batch',
   phases: [{ title: 'Extract' }],
 }
+// TEMPLATE (YED-683): `ledger_refetch.py prepare` copies this file with its input written in place of the one
+// line that reads `args` into A, and renames each copy. Change that line or `name` only together with that script.
 // Input (args): the "workflow_args" key that `.claude/scripts/ledger_refetch.py prepare` writes:
 //   { batches: [[{ url, fetched, text, claims: [{ rid, entity, claim }] }, ...], ...] }
 // Output: { rows: [{ rid, claim, quote } | { rid, none: true }] } for `ledger_refetch.py swap`.

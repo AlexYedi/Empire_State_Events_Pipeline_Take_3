@@ -10,13 +10,15 @@ tools gave 60/62 passes. This moves the proof into code:
               (substrate.fetch_page) and writes the extractor's input: per URL, the page text plus the specialist
               claims that cite it. It also writes that input into ready-to-run copies of the workflow
               (<out>.extract-1.js, -2.js, …), because the page text is too big to pass as `args` by hand (1.6 MB on
-              2027-01-01) and the Workflow tool refuses a script over 524,288 bytes (YED-683)
+              2027-01-01) and the Workflow tool refuses a script over 524,288 bytes (YED-683). It stays a workflow
+              so the extractor has no tools and runs on the plan, not on API credits
   2 extract   the `ledger-extract` workflow (.claude/workflows/ledger-extract.js): one no-tools agent per batch of
               pages writes, for each claim, a quote copied from the fetched text and a claim written from that quote,
               or "none". Run every copy prepare wrote
   3 swap      code rewrites the Evidence Set: each extracted row gets the new claim + quote + the fetch stamp; a row
               with no extraction keeps its claim, source, url and date but loses its quote (an unapproved candidate).
-              Takes every copy's result; refuses to write if a whole copy's claims are absent (a result left out)
+              Takes every copy's result; refuses to write if one was left out. A claim whose agent failed is counted
+              and treated as "none"
 
 The specialists' claim/url/source/date still say WHAT to fetch; quote_check at staging stays the deterministic gate.
 Runs in the parent between the Scan-head approval and Step 4.2a. Network: GET only (fetch_page). No graph, Notion or
@@ -96,13 +98,18 @@ def _embed(batch_list: list[list[dict]]) -> str:
     return json.dumps({"batches": batch_list}).replace("\x7f", "\\u007f")
 
 
+def label(template: str, i: int, n: int) -> str:
+    """Name each copy, so parallel runs can be told apart."""
+    return template if n == 1 else template.replace("name: 'ledger-extract'", f"name: 'ledger-extract-{i}-of-{n}'", 1)
+
+
 def scripts(template: str, batch_list: list[list[dict]], cap: int = SCRIPT_CAP) -> list[tuple[str, list[str]]]:
     """The workflow with its input written in, as many copies as the size cap needs: [(script, its claim ids)].
     Batches stay whole where they fit, so each agent sees what it would have seen. A batch too big on its own (text
     that escapes to several bytes a character) is split by page."""
     if template.count(ARGS_LINE) != 1:
         raise SystemExit(f"ledger_refetch: expected exactly one `{ARGS_LINE}` in ledger-extract.js; update ARGS_LINE")
-    room = cap - len(template.encode())
+    room = cap - len(template.encode()) - 50      # 50: the longer name label() gives each copy
     size = lambda bl: len(_embed(bl))
     units: list[list[dict]] = []
     for b in batch_list:
@@ -124,24 +131,28 @@ def scripts(template: str, batch_list: list[list[dict]], cap: int = SCRIPT_CAP) 
             groups[-1].append(u)
         else:
             groups.append([u])
-    return [(template.replace(ARGS_LINE, "const A = " + _embed(g)),
-             [c["rid"] for b in g for p in b for c in p["claims"]]) for g in groups]
+    return [(label(template, i, len(groups)).replace(ARGS_LINE, "const A = " + _embed(g)),
+             [c["rid"] for b in g for p in b for c in p["claims"]]) for i, g in enumerate(groups, 1)]
 
 
-def merge_results(results: list[dict]) -> dict:
-    """Join the runs' results. Each is the workflow's result, or the run's output file, which holds it under `result`."""
-    rows = []
-    for r in results:
+def merge_results(results: list[dict], names: list[str] | None = None) -> dict:
+    """Join the runs' results. Each is the workflow's result, or the run's output file, which holds it under `result`.
+    `missing` is the workflow's own list of claims whose agent returned nothing."""
+    rows, missing = [], []
+    for i, r in enumerate(results):
         r = r["result"] if isinstance(r.get("result"), dict) else r
         if not isinstance(r.get("rows"), list):
-            raise SystemExit("ledger_refetch: an --extracted file has no `rows`; pass each run's output file")
+            raise SystemExit(f"ledger_refetch: no `rows` in {names[i] if names else f'result {i + 1}'}; pass each run's "
+                             "output file")
         rows += r["rows"]
-    return {"rows": rows}
+        missing += r.get("missing") or []
+    return {"rows": rows, "missing": missing}
 
 
 def absent_parts(prepared: dict, extracted: dict) -> list[int]:
-    """1-based numbers of the generated scripts with no claim in the results: that run's file was not passed."""
-    got = {e.get("rid") for e in extracted["rows"]}
+    """1-based numbers of the generated scripts whose claims appear nowhere, not even as missing: that run's file was
+    not passed."""
+    got = {e.get("rid") for e in extracted["rows"]} | set(extracted.get("missing") or [])
     return [i for i, rids in enumerate(prepared.get("parts") or [], 1) if rids and not got & set(rids)]
 
 
@@ -228,7 +239,7 @@ def split_checks(md: str, p: dict) -> list[tuple[str, bool]]:
     bs = scripts(template, big)
     dirty = batches([page(0, "a\x1b\x7f\r\u2028`${x}` \"q\" </script> é")])
     ds = scripts(template, dirty)
-    wide = batches([page(i, "日" * 40_000) for i in range(4)])           # 6 bytes a character once escaped
+    wide = batches([page(i, "日" * 30_000) for i in range(6)])           # 6 bytes a character: a batch is over the cap
     ws = scripts(template, wide)
     two = {"rows": p["rows"], "parts": [["r0"], ["r1"]]}
     one = {"rows": [{"rid": "r0", "none": True}]}
@@ -237,16 +248,23 @@ def split_checks(md: str, p: dict) -> list[tuple[str, bool]]:
          and len(bs) > 1),
         ("split: no page lost, repeated or reordered", flat(bs) == [pg for b in big for pg in b]
          and flat(ws) == [pg for b in wide for pg in b]),
+        ("split: a batch over the cap once escaped is split by page", len(wide) == 2
+         and sum(len(read(s)["batches"]) for s, _ in ws) > 2),
+        ("split: nothing fetched, no scripts", scripts(template, []) == []),
+        ("split: copies are named apart", "ledger-extract-2-of-" in bs[1][0] and "ledger-extract-1-of-" in bs[0][0]),
         ("split: batches that fit stay whole", [b for s, _ in bs for b in read(s)["batches"]] == big),
         ("split: control characters are escaped, text unchanged", flat(ds)[0]["text"] == dirty[0][0]["text"]
          and not re.search(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]", ds[0][0])),
-        ("split: the rest of the workflow is untouched", all(s.split("\n")[:5] == template.split("\n")[:5]
-         and s.endswith(template[-400:]) for s, _ in bs)),
+        ("split: the rest of the workflow is untouched", all(
+            [l for l in s.splitlines() if not l.startswith(("const A = ", "  name: "))]
+            == [l for l in template.splitlines() if not l.startswith(("const A = ", "  name: "))] for s, _ in bs)),
         ("split: small input is one script", len(scripts(template, p["workflow_args"]["batches"])) == 1),
         ("merge: result files and bare results join", merge_results([{"result": one}, {"rows": [{"rid": "r1"}]}])["rows"]
          == one["rows"] + [{"rid": "r1"}]),
         ("merge: a left-out run is named", absent_parts(two, one) == [2] and absent_parts(two, {"rows": [
             {"rid": "r0"}, {"rid": "r1", "none": True}]}) == []),
+        ("merge: a run whose agents all failed is not a left-out run", absent_parts(two, merge_results(
+            [one, {"result": {"rows": [], "missing": ["r1"]}}])) == []),
         ("merge: files prepared before the split still swap", absent_parts({"rows": []}, one) == []),
     ]
 
@@ -269,9 +287,10 @@ def main(argv=None) -> int:
         import substrate
         p = prepare(md, substrate.fetch_page)
         stem = re.sub(r"\.json$", "", a.out)
-        for old in glob.glob(glob.escape(stem) + ".extract-*.js"):   # a rerun may need fewer
-            os.remove(old)
         made = scripts(open(WORKFLOW, encoding="utf-8").read(), p["workflow_args"]["batches"])
+        for old in glob.glob(glob.escape(stem) + ".extract-*.js"):   # a rerun may need fewer
+            if re.fullmatch(r"\.extract-\d+\.js", old[len(stem):]):
+                os.remove(old)
         p["parts"] = [rids for _, rids in made]
         for i, (text, _) in enumerate(made, 1):
             open(f"{stem}.extract-{i}.js", "w", encoding="utf-8").write(text)
@@ -281,19 +300,26 @@ def main(argv=None) -> int:
               f"{len(p['fetch_failed'])} fetch failed · {n} claims to extract · {len(p['workflow_args']['batches'])} batches")
         for i in range(1, len(made) + 1):
             print(f"run: {os.path.abspath(stem)}.extract-{i}.js")
+        if not made:
+            print("run: nothing to extract; go straight to swap, without --extracted")
         return 0
-    if not (a.prepared and a.extracted):
-        ap.error("swap needs --prepared and --extracted")
+    if not a.prepared:
+        ap.error("swap needs --prepared")
     prepared = json.load(open(a.prepared, encoding="utf-8"))
-    extracted = merge_results([json.load(open(f, encoding="utf-8")) for f in a.extracted])
+    if not a.extracted and prepared["workflow_args"]["batches"]:
+        ap.error("swap needs --extracted: every run's output file")
+    files = a.extracted or []
+    extracted = merge_results([json.load(open(f, encoding="utf-8")) for f in files], files)
     absent = absent_parts(prepared, extracted)
     if absent:
-        print(f"swap: NOT WRITTEN. No result for extract-{', extract-'.join(map(str, absent))}.js: run it, or pass its "
+        print(f"swap: NOT WRITTEN. No result for {', '.join(f'extract-{i}.js' for i in absent)}: run it, or pass its "
               "output file to --extracted", file=sys.stderr)
         return 3
     out, st = swap(md, prepared, extracted)
     open(a.out, "w", encoding="utf-8").write(out)
-    print("swap: " + " · ".join(f"{k} {v}" for k, v in st.items()))
+    lost = len(extracted["missing"])
+    print("swap: " + " · ".join(f"{k} {v}" for k, v in st.items())
+          + (f" · {lost} of the none: agent returned nothing, rerun that script to recover them" if lost else ""))
     return 0
 
 

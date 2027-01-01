@@ -157,6 +157,7 @@ self-report (A/B 2026-11-22, Madison Avenue: staging quote-check pass 40/66 → 
    (GET only; one fetch per distinct URL; prints rows, pages, fetch failures, batches, then one `run:` line per script it
    wrote: `ledger-extract` with its input inside, split to fit the Workflow tool's size limit, YED-683).
 2. Run **every** script on a `run:` line with the `Workflow` tool (`scriptPath`, no `args`), in parallel. Note each run's output file.
+   `run: nothing to extract` = no page could be fetched: skip to 3 and leave `--extracted` out.
 3. `.venv/bin/python .claude/scripts/ledger_refetch.py swap --evidence <scratch>/<slug>.evidence.md --prepared <scratch>/<slug>.refetch.json --extracted <every run's output file> --out <scratch>/<slug>.evidence.md`
    Exit 3 = a run's result is missing; nothing was written, and it names the script.
    Each extracted row gets the extractor's claim + quote and code's fetch stamp. A row with no extraction keeps its
