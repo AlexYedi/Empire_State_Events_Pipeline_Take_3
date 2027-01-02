@@ -245,7 +245,7 @@ until it is unlocked.
   notification and appends to `~/Library/Logs/esep-runner/ALERTS.txt`. While a job is failing,
   `~/Library/Logs/esep-runner/.alerts/job-<job>.json` names its issue (YED-680): later days comment on that issue, and the
   next successful run closes it and deletes the file. Don't close these issues by hand. A run that exits 0 without doing
-  its work (sync lock held, no inbox checkpoint due, dispatcher retry) is reported as `skip` and closes nothing. After `sweep`, `smoke` and `brief` it also checks `claude auth status` and alerts when the
+  its work (sync lock held, no inbox checkpoint due, dispatcher retry or STOP, parity with the laptop asleep) is reported as `skip` and closes nothing. After `sweep`, `smoke` and `brief` it also checks `claude auth status` and alerts when the
   mini's login expires within 5 days. Test with `ALERT_DRY_RUN=1`.
   A dry run writes no alert state. One test trap: `claude auth status` over SSH reads "logged out" because an SSH
   session cannot reach the login keychain. Only the launchd run's login check is meaningful.

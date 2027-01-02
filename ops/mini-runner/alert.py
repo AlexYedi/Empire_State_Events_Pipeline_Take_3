@@ -244,7 +244,7 @@ def job_failed(job, rc, log, rec):
     save_record(job, rec)
     save = functools.partial(save_record, job)
     if repeat:   # alerted today, but Linear was down: only the issue is still owed
-        print(f"ALERT: {title} -> {linear_issue(title, body, rec, save)} (Slack already sent today)")
+        print(f"ALERT: {title} -> {linear_issue(title, body, rec, save)} (Slack was tried earlier today)")
     else:
         notify(title, body, rec, save)
 

@@ -19,7 +19,8 @@ case "$1" in
   */alert.py) echo "$2 $3 $4" >> "$HOME/alerts" ;;
   */gate_watch.py) exit ${GATE_RC:-0} ;;
   */missed_runs.py) exit ${MISSED_RC:-0} ;;
-  */inbox_refresh.py) [ "$2" = due ] && printf "$DUE"; exit ${INBOX_RC:-0} ;;
+  */inbox_refresh.py) [ "$2" = due ] && { printf "$DUE"; exit ${DUE_RC:-0}; }; echo "ran $4"; exit ${INBOX_RC:-0} ;;
+  */parity_check.py) echo "$PARITY_SAYS"; exit ${PARITY_RC:-0} ;;
 esac
 exit 0
 '''
@@ -37,7 +38,7 @@ def git_repo(path, branch):
                     "--allow-empty", "-m", "x"], check=True)
 
 
-def run(job, env=None, lock=False, dispatch_rc=0, times=1):
+def run(job, env=None, lock=False, dispatch_rc=0, dispatch_says="", times=1):
     """Run a job in a new fake home; return (exit code of the last run, alert.py's job calls)."""
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
@@ -48,9 +49,10 @@ def run(job, env=None, lock=False, dispatch_rc=0, times=1):
         for name in ("run-job.sh", "inbox-refresh.sh"):
             write(repo / "ops/mini-runner" / name, (HERE / name).read_text())
         write(repo / ".venv/bin/python", PY_STUB, 0o755)
-        write(factory / "factory/factory_dispatch.py", f"raise SystemExit({dispatch_rc})\n")
+        write(factory / "factory/factory_dispatch.py", f"print({dispatch_says!r})\nraise SystemExit({dispatch_rc})\n")
         (home / "Developer/esep-private/factory").mkdir(parents=True)
         write(home / ".local/bin/sleep", "#!/bin/sh\n", 0o755)   # the lock wait, without waiting
+        write(home / ".local/bin/claude", '#!/bin/sh\necho "$CLAUDE_SAYS"\n', 0o755)
         if lock:
             (home / "Developer/esep-private/.sync.lock").mkdir()
         full = dict(os.environ, HOME=tmp, ESEP_LAPTOP="laptop.invalid", **(env or {}))
@@ -70,6 +72,21 @@ CASES = [
      ["inbox 1"]),
     ("dispatcher retries 1 and 2: skip; 3: 12", dict(job="build-dispatch", dispatch_rc=12, times=3), 12,
      ["build-dispatch skip", "build-dispatch skip", "build-dispatch 12"]),
+    ("inbox whose due check crashes: 9", dict(job="inbox", env={"DUE": "", "DUE_RC": "1"}), 9, ["inbox 9"]),
+    ("inbox with two checkpoints that pass: 0", dict(job="inbox", env={"DUE": "a\\t11:00\\nb\\t12:00\\n", "INBOX_WRITE": "0"}),
+     0, ["inbox 0"]),
+    ("dispatcher stopped by the STOP file: skip",
+     dict(job="build-dispatch", dispatch_says="factory-dispatch: STOP file present; doing nothing"), 0,
+     ["build-dispatch skip"]),
+    ("dispatcher already running: skip",
+     dict(job="build-dispatch", dispatch_says="factory-dispatch: another tick is running"), 0, ["build-dispatch skip"]),
+    ("smoke that says ALL PASS: 0", dict(job="smoke", env={"CLAUDE_SAYS": "SMOKE: ALL PASS"}), 0, ["smoke 0"]),
+    ("smoke that says FAIL: 15, though claude exits 0", dict(job="smoke", env={"CLAUDE_SAYS": "SMOKE: FAIL (b)"}), 15,
+     ["smoke 15"]),
+    ("parity with the laptop asleep: skip", dict(job="parity", env={
+        "PARITY_SAYS": "private SKIP laptop unreachable (asleep or off Tailscale); compared next run"}), 0, ["parity skip"]),
+    ("parity failure with the laptop asleep: 11", dict(job="parity", env={"PARITY_RC": "11",
+        "PARITY_SAYS": "memory SKIP laptop unreachable (asleep or off Tailscale); compared next run"}), 11, ["parity 11"]),
     ("dispatcher success: 0", dict(job="build-dispatch"), 0, ["build-dispatch 0"]),
     ("missed-runs reports a success too", dict(job="gate-watch"), 0, ["missed-runs 0", "gate-watch 0"]),
     ("missed-runs and the gate keep separate results", dict(job="gate-watch", env={"GATE_RC": "12", "MISSED_RC": "14"}),
