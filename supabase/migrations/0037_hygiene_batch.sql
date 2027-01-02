@@ -32,7 +32,7 @@
 --      (ADR-10 S1b; 0 rows; no view, function or foreign key uses it). PART 1 refuses if it holds a row.
 --   NOT HERE: YED-393 (a 'superseded' claim status) conflicts with ADR-15 d7; see the issue.
 --
--- LOCKS: short ACCESS EXCLUSIVE locks. The widest scan is claim.judge_model (about 12,200 rows, mostly NULL).
+-- LOCKS: short ACCESS EXCLUSIVE locks. The widest scan is claim.judge_model (about 12,200 rows, 6,900 with a value).
 -- PREREQUISITES: 0013, 0016, 0022, 0023, 0025, 0036. PART 1 raises unless each holds.
 -- =============================================================================
 
