@@ -63,7 +63,7 @@ insert into public.lane_run (lane, started_at, finished_at, status, items_seen, 
  ('research_frontier', '{AT}', '{AT}', 'success', 250, 0, 0, 0), ('research_frontier', '{AT}'::timestamptz + interval '7 days', '{AT}'::timestamptz + interval '7 days', 'success', 260, 0, 0, 0),
  ('hiring_pulse', '{AT}', '{AT}', 'success', 4000, 0, 0, 0);
 commit;"""
-TEAR = f"""begin; delete from public.lane_run where started_at < '2001-03-01';
+TEAR = """begin; delete from public.lane_run where started_at < '2001-03-01';
 delete from public.doc_claims where claim_key = 'rehearse_0037'; grant select on public.doc_claims to anon, authenticated; commit;"""
 FAULTS = [
     ("alter table public.judge_audit drop constraint judge_audit_batch_no_pii;", "pii_judge_audit_batch",
@@ -97,14 +97,14 @@ def verify() -> dict:
     checks = body.split("\nunion all ")
     p = subprocess.run([r36.PSQL, r36.TWIN_CONN, "-X", "-tA", "-F", "\t"], text=True, capture_output=True, env=r36.child_env(),
                        input="set session characteristics as transaction read only;\n" + "\n".join(c + ";" for c in checks))
-    got = dict(l.split("\t", 1) for l in p.stdout.splitlines() if "\t" in l)
+    got = dict(ln.split("\t", 1) for ln in p.stdout.splitlines() if "\t" in ln)
     return {re.match(r"select '(\w+)'", c).group(1): got.get(re.match(r"select '(\w+)'", c).group(1), "err") for c in checks}
 
 
 def verify_whole_file() -> bool:
     """The file exactly as Alex pastes it: one result set, every row t."""
     out = r36.psql(["-tA", "-F", "\t", "-f", VERIFY]).stdout.splitlines()
-    return len(out) == len(verify()) and all(l.endswith("\tt") for l in out)
+    return len(out) == len(verify()) and all(ln.endswith("\tt") for ln in out)
 
 
 def refused(sql: str) -> str:
