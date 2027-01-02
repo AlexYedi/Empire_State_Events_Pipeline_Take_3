@@ -486,7 +486,7 @@ aim for, and what to pay attention to. No bullet points, no hedging. Three sente
 
 ## Step 3: Present the Brief — the SCAN HEAD (ADR-5)
 
-The brief is **one artifact with two layers** (ADR-5 · `docs/archive/proposals/event-field-guide.md`): a **Scan head** (in-room, phone-glanceable) and a **Deep Read** (the prose commute read). **Step 3 presents and commits the Scan head. The Deep Read is rendered and appended later, in Step 4.5, decoupled — a render failure never blocks this.**
+The brief is **one artifact with two layers** (ADR-5 · `docs/archive/proposals/event-field-guide.md`): a **Scan head** (in-room, phone-glanceable) and a **Deep Read** (the prose morning read). **Step 3 presents and commits the Scan head. The Deep Read is rendered and appended later, in Step 4.5, decoupled — a render failure never blocks this.**
 
 The synthesizer returns two blocks: the **Scan head** and a `## Evidence Set` (URL-carrying, organized by render section). **Display only the Scan head to Alex** — the Evidence Set is internal fuel for Step 4.5, not brief content. Use this exact head structure:
 
@@ -521,7 +521,7 @@ unsourced thesis/positioning claims. Surfaced here, never silently resolved.]
 ---
 
 **This is the scan layer.** On approval I'll (1) write entities to Notion + HubSpot, then
-(2) render and append the prose **Deep Read** (~45-min commute read) beneath it.
+(2) render and append the prose **Deep Read** (~20-min morning read) beneath it.
 Any changes before I proceed?
 ```
 
@@ -874,7 +874,8 @@ manifest is the record; a `failed` row is reported, never rounded up to done):
 
 ## Step 4.5: Render + append the Deep Read (ADR-5 — decoupled, additive)
 
-The Deep Read is the prose "commute read" half of the one brief. It is rendered **after** Step 4
+The Deep Read is the prose "morning read" half of the one brief: about 4,000 words, a first pass that Alex reads and
+then asks about. It is rendered **after** Step 4
 has committed the Scan head + entity records, and **appended** under the `## Deep Read` marker.
 This phase is **decoupled and non-blocking**: a render failure is a warning, never a pipeline
 failure — the Scan head, the entity records, and the content pipeline are already intact and
@@ -919,6 +920,9 @@ half (renderer contract). One section per call. If a section's evidence slice is
 renderer's anti-padding gate makes it write 2–3 honest sentences and stop — that's correct, not
 a failure. If a renderer call returns a `> Gap:` note (e.g. a `web-verified` fact missing its
 URL), keep it in the output and surface it to Alex; it flags a URL to attach before public reuse.
+
+**Check the length:** count each section with `wc -w`, leaving out its endnotes and `Left out:` line. Over the
+renderer's hard max by more than 10%: re-render that section once, giving the count.
 
 ### 4.5c: Stitch
 
