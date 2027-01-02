@@ -85,7 +85,7 @@ if [[ "$M" == "catchup" ]]; then
   [[ $RRC -ne 0 && $RRC -ne 10 ]] && soft revisit "revisit failed (exit $RRC)"
 fi
 [[ $FAIL -eq 0 ]] && FAIL=$TFAIL
-record $FAIL
+record $FAIL || { soft lane-run "the run was not recorded in lane_run"; [[ $FAIL -eq 0 ]] && FAIL=$TFAIL; }
 (( ${#STEPS} )) && echo "   finished with failures: ${(j:, :)STEPS}"
 [[ $RC -eq 10 ]] && echo "EMAIL: nothing to read"   # run-job.sh looks for this line (YED-680)
 echo "EMAIL: done ($M), exit $FAIL"
