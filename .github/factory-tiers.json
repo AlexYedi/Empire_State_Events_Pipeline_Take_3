@@ -61,7 +61,8 @@
       ".claude/scripts/company_signals.py",
       ".claude/scripts/dockb_common.py",
       ".claude/scripts/recompute_relevance.py",
-      ".claude/scripts/slice.py"
+      ".claude/scripts/slice.py",
+      ".claude/scripts/claim_regrade.py"
     ]
   },
   "t2_new_file_globs": [

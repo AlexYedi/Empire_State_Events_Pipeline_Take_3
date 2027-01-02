@@ -6,7 +6,7 @@ Nothing passes through the orchestrating session. Every turn is written word for
 manifest.json, so Alex reads every voice directly (`tail -f` the transcript while it runs).
 
   python3 .claude/scripts/council.py start BRIEF.md [--rounds 2] [--seats gemini,claude,codex]
-                                     [--attach PATH ...] [--repo-context] [--repo PATH]
+                                     [--draft DRAFT.md] [--attach PATH ...] [--repo-context] [--repo PATH]
                                      [--claude-model fable] [--gemini-model gemini-4-neon-high] [--codex-model M]
   python3 .claude/scripts/council.py say RUN_DIR "Alex's message"   (every seat answers Alex)
   python3 .claude/scripts/council.py round RUN_DIR                   (one more exchange: each answers the others' last turns)
@@ -16,6 +16,11 @@ manifest.json, so Alex reads every voice directly (`tail -f` the transcript whil
 Round 0: every seat answers the brief blind. Each later round: each model gets every other seat's previous turn
 verbatim and responds to it, then gives its updated position. Each is asked to speak in its own voice and
 to disagree where it disagrees. No seat judges another's survival.
+
+`--draft` (YED-681) appends that file to the brief, so the seats answer the draft itself, and records its path and
+sha256. With the session id, the seats that failed and the start and finish times, that is what ran_line.py reads to
+say what ran. A seat that fails or times out is left out of later rounds and named in the transcript and in the last
+line printed ("council: 2 of 3 models"); the others carry on.
 
 Privacy: the brief, every prompt bound for a non-Anthropic model (it carries the other seats' text), and every Alex
 message pass the second_opinion gate (public-only, fail closed). A refused turn stops the council and says why in
@@ -87,6 +92,27 @@ def run_claude(prompt: str, *, model: str, cwd: str, system: str | None = None, 
     return d
 
 
+def utc() -> str:
+    """UTC, in the format Claude Code transcripts use, so ran_line.py can compare the two."""
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def why(e: BaseException) -> str:
+    """A seat failure in one line. TimeoutExpired's own text repeats the whole prompt, so it is not used."""
+    if isinstance(e, subprocess.TimeoutExpired):
+        return f"timed out after {int(e.timeout)}s"
+    return (str(e) or type(e).__name__)[:300]
+
+
+def tally(state: dict) -> tuple[list[str], list[str]]:
+    """(seats that answered every planned round, the rest of the three). A seat left out with --seats is missing."""
+    answered = {s: sum(1 for t in state.get("turns", []) if t["speaker"] == s and t["label"].startswith("round"))
+                for s in SEATS}
+    need = state.get("rounds_planned", max([*answered.values(), 1]) - 1) + 1
+    ok = [s for s in SEATS if answered[s] >= need and s not in state.get("failed", {})]
+    return ok, [s for s in SEATS if s not in ok]
+
+
 def now() -> str:
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -102,6 +128,17 @@ class Council:
     @property
     def seats(self) -> list[str]:
         return self.state.get("seats", ["gemini", "claude"])
+
+    @property
+    def live(self) -> list[str]:
+        return [s for s in self.seats if s not in self.state.get("failed", {})]
+
+    def drop(self, seat: str, label: str, e: BaseException):
+        """This seat failed: say so and go on without it. Its earlier turns stay."""
+        self.state.setdefault("failed", {})[seat] = {"label": label, "error": why(e), "at": utc()}
+        self.save()
+        self.log(f"\n> **{PEERS[seat]} did not answer** ({label}): {why(e)}. The council goes on without it.\n")
+        print(f"council: {seat} failed in {label}: {why(e)}", file=sys.stderr, flush=True)
 
     def save(self):
         json.dump(self.state, open(self.state_path, "w"), indent=1)
@@ -198,14 +235,16 @@ class Council:
 
     def exchange(self, label: str, prompts: dict):
         out, sent = {}, {}
-        for seat in self.seats:                    # every call finishes before anything is written: same footing
+        for seat in self.live:                     # every call finishes before anything is written: same footing
             try:
                 out[seat], sent[seat] = self.call(seat, prompts[seat])
             except so.Refused as e:
                 self.log(f"\n> **Stopped:** the prompt for {PEERS[seat]} was refused by the public-only gate ({e}).\n")
                 raise
+            except (SystemExit, subprocess.TimeoutExpired, OSError) as e:
+                self.drop(seat, label, e)
         served = False
-        for seat in self.seats:
+        for seat in [s for s in self.seats if s in out]:
             self.record(seat, out[seat][0], out[seat][1], label)
             if self.state.get("pin"):
                 served |= self.fetch(seat, out[seat][0], sent[seat])
@@ -214,11 +253,14 @@ class Council:
         self.save()
 
     def round(self):
-        k = sum(1 for t in self.state["turns"] if t["speaker"] == self.seats[0])
-        prev = {s: self.last(s) for s in self.seats}
+        live = self.live
+        if len(live) < 2:
+            return
+        k = sum(1 for t in self.state["turns"] if t["speaker"] == live[0])
+        prev = {s: self.last(s) for s in live}
         prompts = {}
-        for seat in self.seats:
-            blocks = "\n\n".join(f"{PEERS[o]}:\n<<<\n{prev[o]}\n>>>" for o in self.seats if o != seat)
+        for seat in live:
+            blocks = "\n\n".join(f"{PEERS[o]}:\n<<<\n{prev[o]}\n>>>" for o in live if o != seat)
             prompts[seat] = REPLY.format(blocks=blocks)
         self.exchange(f"round {k}", prompts)
 
@@ -257,10 +299,16 @@ def resolve_repo(path: str | None) -> str:
 
 
 def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), repo_context=False,
-          attach_working=False, repo: str = so.ROOT) -> str:
+          attach_working=False, repo: str = so.ROOT, draft: str | None = None) -> str:
     text = open(brief, encoding="utf-8").read()
     so.gate(text)
     body = text.split("\n", 1)[1]
+    drafted = None
+    if draft:
+        raw = open(draft, "rb").read()
+        drafted = {"path": os.path.abspath(draft), "sha256": hashlib.sha256(raw).hexdigest()}
+        so.gate("visibility: public\n" + raw.decode("utf-8"))      # on its own, so a refusal names the draft's line (+1)
+        body += "\n\n## The draft under review\n\n" + raw.decode("utf-8")
     pin = sc.pin_main(repo)                        # fetch, then pin origin/main for the whole run
     extra, att = sc.attachments(list(attach), pin=pin, repo=repo, working=attach_working)
     ctx, ctx_recs = sc.repo_context(pin, diff=False, repo=repo) if repo_context else ("", {})
@@ -271,16 +319,31 @@ def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), re
     open(os.path.join(run, "brief.md"), "w", encoding="utf-8").write(text)
     c = Council(run)
     c.state = {"brief": "brief.md", "seats": seats, "turns": [], "pin": pin, "attachments": att,
+               "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"), "draft": drafted, "rounds_planned": rounds,
+               "status": "running", "pid": os.getpid(), "started_utc": utc(), "finished_utc": None, "failed": {},
                "repo_context": ctx_recs, "repo": repo, "repo_label": repo_label(repo),
                **{f"{k}_model": v for k, v in models.items()}}
     c.save()
     c.log(f"# Council transcript\n\nBrief: `brief.md` · seats: {', '.join(c.name(s) for s in seats)} · repo: "
           f"`{c.state['repo_label']}` @ {pin[:12]} · started {now()}\n\nEvery turn below is verbatim model output. Hashes: manifest.json.\n\n## Brief\n\n{body}\n\n---\n")
     print(run, flush=True)
-    c.exchange("round 0 (blind)", {s: (body if s == "claude" else frame(s, seats) + "\n\n" + body) for s in seats})
-    for _ in range(rounds):
-        c.round()
+    try:
+        c.exchange("round 0 (blind)",
+                   {s: (body if s == "claude" else frame(s, seats) + "\n\n" + body) for s in seats})
+        for k in range(rounds):
+            if len(c.live) < 2:                    # nobody left to answer: count the seat on the rounds it had
+                c.state["rounds_planned"] = k
+                break
+            c.round()
+        c.state["status"] = "done"
+    finally:
+        if c.state["status"] != "done":
+            c.state["status"] = "stopped"
+        c.state["finished_utc"] = utc()
+        c.save()
     write_manifest(c)
+    ok, missing = tally(c.state)
+    print(f"council: {len(ok)} of {len(SEATS)} models" + (f" (missing: {', '.join(missing)})" if missing else ""))
     return run
 
 
@@ -289,13 +352,14 @@ def say(run: str, message: str):
     so.gate("visibility: public\n" + message)
     c.record("alex", message, {"from": "alex"}, "message")
     prompt = f"Alex says:\n\n<<<\n{message}\n>>>\n\nAnswer Alex directly."
-    c.exchange("reply to Alex", {s: prompt for s in c.seats})
+    c.exchange("reply to Alex", {s: prompt for s in c.live})
     write_manifest(c)
 
 
 def write_manifest(c: Council):
     m = {"pin": c.state.get("pin"), "attachments": c.state.get("attachments", []),
          "repo_context": c.state.get("repo_context", []),
+         "draft": c.state.get("draft"), "failed": c.state.get("failed", {}),
          "turns": [{k: t[k] for k in ("n", "speaker", "label", "at", "sha256", "raw")} for t in c.state["turns"]],
          "fetches": c.state.get("fetches", []),       # real denial reasons live here, never in the transcript
          "outbound": c.state.get("outbound", [])}
@@ -359,6 +423,48 @@ def verify(run: str, quiet: bool = False, gate_fn=None) -> bool:
     return ok
 
 
+def selftest_seats(check) -> None:
+    """A whole run with stub seats: one that fails must not take the others down, and the draft must reach them."""
+    stub = {"ALT_DIR": so.ALT_DIR, "gate": so.gate, "pin": sc.pin_main}
+    seen = []
+
+    class Stub(Council):
+        bad: dict = {}
+
+        def call(self, seat, prompt):
+            n = sum(1 for t in self.state["turns"] if t["speaker"] == seat)
+            seen.append((seat, prompt))
+            if self.bad.get(seat) == n:
+                raise subprocess.TimeoutExpired(["x", "SECRET PROMPT"], 9) if n else SystemExit("no result event")
+            return (f"{seat} {n}", {}), prompt
+
+        def fetch(self, *a, **k):
+            return False
+
+    real = globals()["Council"]
+    with tempfile.TemporaryDirectory() as d:
+        brief, draft = os.path.join(d, "b.md"), os.path.join(d, "draft.md")
+        open(brief, "w").write("visibility: public\nReview this.")
+        open(draft, "w").write("DRAFT BODY 42")
+        try:
+            so.ALT_DIR, so.gate, sc.pin_main = d, lambda t: None, lambda repo: "0" * 40
+            globals()["Council"] = Stub
+            for name, bad, want in (("all answer", {}, []), ("one fails blind", {"gemini": 0}, ["gemini"]),
+                                    ("one times out in round 1", {"codex": 1}, ["codex"]),
+                                    ("two fail", {"gemini": 0, "codex": 0}, ["gemini", "codex"])):
+                Stub.bad, seen[:] = bad, []
+                so.ALT_DIR = os.path.join(d, name)
+                run = start(brief, 2, list(SEATS), {"claude": "m"}, draft=draft)
+                st = json.load(open(os.path.join(run, "state.json")))
+                check(f"{name}: missing {want or 'none'}, run done", tally(st)[1] == want and st["status"] == "done")
+                check(f"{name}: failure text carries no prompt", "SECRET" not in json.dumps(st["failed"]))
+            check("the draft reached every seat", all("DRAFT BODY 42" in p for _, p in seen[:3]))
+            check("the draft hash is recorded", st["draft"]["sha256"] == hashlib.sha256(b"DRAFT BODY 42").hexdigest())
+        finally:
+            so.ALT_DIR, so.gate, sc.pin_main = stub["ALT_DIR"], stub["gate"], stub["pin"]
+            globals()["Council"] = real
+
+
 def selftest() -> int:
     """Offline: builds the claude command line, never runs it."""
     results = []
@@ -373,6 +479,7 @@ def selftest() -> int:
         check(f"{name}: --safe-mode", "--safe-mode" in cmd)
         check(f'{name}: --tools ""', "--tools" in cmd and cmd[cmd.index("--tools") + 1] == "")
         check(f"{name}: --strict-mcp-config", "--strict-mcp-config" in cmd)
+    selftest_seats(check)
     print(f"selftest: {sum(results)}/{len(results)} passed")
     return 0 if all(results) else 1
 
@@ -386,6 +493,7 @@ def main(argv):
     s.add_argument("--seats", default=",".join(SEATS))
     s.add_argument("--claude-model", default="fable"); s.add_argument("--gemini-model", default=so.DEFAULT_MODEL)
     s.add_argument("--codex-model", default=None)
+    s.add_argument("--draft", default=None, help="the draft under review: appended to the brief, its hash recorded")
     s.add_argument("--attach", action="append", default=[], help="a git-tracked repo file to inline (repeatable)")
     s.add_argument("--repo-context", action="store_true", help="add the origin/main file manifest to the brief")
     s.add_argument("--repo", default=None, help="serve REQUEST, --attach and --repo-context from this local "
@@ -405,7 +513,7 @@ def main(argv):
                 raise SystemExit(f"--seats needs 2+ of {SEATS}; got {seats}")
             models = {"claude": a.claude_model, "gemini": a.gemini_model, "codex": a.codex_model}
             run = start(a.brief, a.rounds, seats, {k: v for k, v in models.items() if k in seats}, a.attach,
-                        a.repo_context, a.attach_working, resolve_repo(a.repo))
+                        a.repo_context, a.attach_working, resolve_repo(a.repo), a.draft)
             print(os.path.join(run, "transcript.md"))
         elif a.cmd == "say":
             say(a.run, a.message)
