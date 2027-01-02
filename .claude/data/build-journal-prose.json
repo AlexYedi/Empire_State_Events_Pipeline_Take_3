@@ -50,7 +50,7 @@
   },
   "2026-10-24": {
     "headline": "I graded my own AI checker, then made the one Notion writer prove itself against the real thing",
-    "summary": "I labelled 58 of my output-evaluator's verdicts myself. It agreed with me on 54 of 57, against 37 with no checker, so it now does the first pass on every public draft. Then I closed the gaps the audit had found. Every Notion write now goes through one writer that a tested validator constrains: known databases only, approved pages only, no contact details I didn't supply. CI now blocks any agent that can both read the web and write. And I cut the skill library from 278 to 189. The lesson of the day came from testing on a real scratch page: Notion silently escapes HTML comments, which would have broken every edit the design depended on. It passed review and failed on contact with the real system."
+    "summary": "I labelled 58 of my output-evaluator's verdicts myself. It agreed with me on 54 of 57, against 32 with no checker, so it now does the first pass on every public draft. Then I closed the gaps the audit had found. Every Notion write now goes through one writer that a tested validator constrains: known databases only, approved pages only, no contact details I didn't supply. CI now blocks any agent that can both read the web and write. And I cut the skill library from 278 to 189. The lesson of the day came from testing on a real scratch page: Notion silently escapes HTML comments, which would have broken every edit the design depended on. It passed review and failed on contact with the real system."
   },
   "2026-10-21": {
     "headline": "A 62-minute recording became three posts, and the checkers earned their keep",
