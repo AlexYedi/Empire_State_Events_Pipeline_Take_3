@@ -135,10 +135,12 @@ differ in a meaningful way, not just wording:
 All three variants must pass the voice rules: name names, no throat-clearing, first
 person singular, specific over clever, no consultant-ese.
 
-### Step 6b — Draft the visual carousel brief
+### Step 6b — Offer creative directions, then draft the brief
 
-Every synthesis post ships with a visual carousel brief. This step is **not
-optional**. Read `../content-patterns/visual-briefs.md` in full before drafting.
+Every synthesis post ships with supporting creative, and the idea picks its form. Read
+`../content-patterns/visual-briefs.md` → *Default output* and *Option framework*, put two or three
+directions on the draft under `## Creative directions`, and wait for Alex's direction before any brief or
+render. **The rest of this step and Step 6c apply when Alex picks a carousel.**
 
 The default arc for pattern-synthesis output is **Arc 2 — Thesis A → Thesis B →
 Tension → Take → Invitation** because the post structure already maps onto this
@@ -181,7 +183,7 @@ If any gate fails, redraft before moving to Step 6c.
 
 After the brief passes Step 6b's quality gates AND Step 8 writes the Content Draft to Notion, render
 the carousel per `../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) +
-Gemini (pictorial)`: Claude authors a self-contained 4:5 HTML/SVG design and exports it to PDF. **Do
+Higgsfield (pictorial)`: Claude authors a self-contained 4:5 HTML/SVG design and exports it to PDF. **Do
 not restate the mechanics here**; that section is the one source of truth.
 
 **Critical for pattern-synthesis: frame parallelism is load-bearing.** Slides 1 and 2 (Thesis A and
@@ -220,9 +222,8 @@ Create a Content Draft via `notion-create-pages` targeting data source
 - **Topics relation:** JSON-array-string of the union of related topics from both
   briefs.
 - **Body:** All three variants, clearly labeled "Variant 1", "Variant 2" and "Variant 3," followed
-  by the **Step 6b carousel brief under a `## Visual Brief — N-slide carousel`
-  H2** (Arc 2 — required for synthesis posts; see `../content-patterns/visual-briefs.md`
-  for the canonical output schema), followed by the per-person DM drafts under
+  by the **Step 6b directions under a `## Creative directions` H2** (the brief for the
+  chosen form is added after Alex's direction), followed by the per-person DM drafts under
   a "Speaker/Host DMs" header.
 
 Follow `.claude/references/notion-write-gotchas.md` exactly:

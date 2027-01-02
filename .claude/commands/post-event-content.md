@@ -14,7 +14,7 @@ Takes the transcript of Alex's own recording of an attended event (pulled from *
 **Output (v2 — YED-96):**
 - **`post_event_brief`** (the data store) — the full enhanced brief (18 sections incl. the **learnings tier**: pro-tips · best-practices · pitfalls · hot-takes · anecdotes · enriched concept glossary, + whole-quote Quote Bank + content-derived Speaker Map). Written **both** as the canonical Content Draft **and** appended to the **Event page** (`## Post-Event Brief`, pre + post side-by-side). Synthesized Step 3.7 from the conditioned transcript + roster + pre-event brief + Step 3.6 enrichment; every downstream draft references it.
 - **Knowledge-graph write-back** (Step 3.8) — 3.8a: Notion People / Companies / Topics rows created/enriched (dedup-mandatory) and relinked to the Event · 3.8b: the event + roster + topics written to the MI graph (`substrate.py ensure-event`) · 3.8c: the brief's learnings staged as first-hand claims (`substrate.py stage-claims`) · 3.8d: every unassigned topic on the event gets a theme, assigned in-session (`assign_clusters.py`). 3.8b/c/d are mandatory but **not enforced**: a skipped graph write will not fail the run. The Step 6.5 close-check counts it, so report 3.8b/c/d status explicitly in the Step 6 summary.
-- **LinkedIn post(s) + visual carousel brief → Claude-design render** (Step 4; per `visual-briefs.md` `## Execution`). **Outreach is opt-in** — only for people Alex names; otherwise skipped.
+- **LinkedIn post(s) + creative directions**, then the creative Alex picks (Step 4; per `visual-briefs.md` → *Default output*). **Outreach is opt-in** — only for people Alex names; otherwise skipped.
 - **HubSpot CRM write (Step 5.5 — GATED, opt-in).** Pre-event research already wrote the named speakers, hosts and sponsors (YED-282); this step enhances those records with a post-event Note and adds people Alex met. Selective (only people Alex actually engaged or is deliberately pursuing — not the whole roster), dedup-first, **create-once** (Notes for existing contacts, never field-merge), behind a confirmation gate. Default: skip. See `docs/archive/proposals/post-event-hubspot-step.md`.
 - All drafts in `needs_review`, Event Phase = `post_event`, linked to the Notion Event row.
 
@@ -433,10 +433,10 @@ other people. Recording/consent rules: visual-briefs.md. If absent, the draft fl
 [PERSONALITY LINE NEEDED: …] instead of inventing one.]
 ```
 
-content-correspondent then runs its standard logic per `.claude/skills/content-correspondent/SKILL.md`: bucket-sorts contacts, drafts Tier 1 comment + Tier 2 post + visual carousel brief + bucket A/B outreach DMs. Its "structured notes if the session was recorded; use for direct quotes from speakers" input is this block: the conditioned quote bank is the only verbatim quote source.
+content-correspondent then runs its standard logic per `.claude/skills/content-correspondent/SKILL.md`: bucket-sorts contacts, drafts Tier 1 comment + Tier 2 post + creative directions + bucket A/B outreach DMs. Its "structured notes if the session was recorded; use for direct quotes from speakers" input is this block: the conditioned quote bank is the only verbatim quote source.
 
 **v2 output set + gates (YED-96):**
-- **Canonical outputs = the brief (Steps 3.7–3.8) + LinkedIn post(s) + the visual carousel brief → Claude-design render.** These always run.
+- **Canonical outputs = the brief (Steps 3.7–3.8) + LinkedIn post(s) + two or three creative directions.** These always run. The creative itself is made after Alex picks and steers a direction; the idea picks its form (`visual-briefs.md` → *Default output*).
 - **Outreach is OPT-IN, not default.** Do NOT auto-draft bucket A/B DMs. Generate outreach **only for people Alex explicitly names** for this event (captured via the `steering-interview` "person you want to land well with" answer). Free-LinkedIn connection-message limits make blanket outreach low-yield. Default: skip and note "outreach skipped — none flagged."
 - **Attribution → public-content HARD GATE (the one irreversible failure — YED-96 R3):** a quote may be used **verbatim in a draft that @-tags a person ONLY if it is HIGH-confidence** in the conditioned quote bank. MED / low-confidence quotes → paraphrase, drop the tag, or exclude. A clean-looking transcript must not let a misattributed line reach a post that tags the wrong person.
 - **Quote-safety framing:** the brief is *permissive capture*; the post is *gated publish* — stance-license earned (post-event = high), Rule-12 source-check on thesis claims, confidence tags enforced (`content-style-guide.md` / `content-anti-patterns.md`).
@@ -599,7 +599,7 @@ Routing (3.8e): [N Linear issues (C created · M matched) · P Project Ideas row
 Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE or MISATTRIBUTED finding]
 Drafts created: N  (notion-writer: created C · skipped S · failed F · manifest <path>)
   - Tier 1 comment: [Notion URL]
-  - Tier 2 post + visual brief: [Notion URL]
+  - Tier 2 post + creative directions ([forms]; waiting for Alex / chosen: [form]): [Notion URL]
   - Bucket A outreach: N drafts
   - Bucket B outreach: N drafts
 

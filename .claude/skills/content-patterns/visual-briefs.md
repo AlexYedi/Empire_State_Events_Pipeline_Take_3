@@ -28,13 +28,39 @@ a job the previous slide couldn't do.
 
 ---
 
-## Default output
+## Default output: the idea picks the form, Alex steers (Alex, 2027-01-02)
 
-**Most LinkedIn posts ship with an accompanying visual (a single image or a 3-5 slide carousel) — but not all** (softened 2026-05-27).
-A text-only post is a valid, intentional variety choice for a simple informative summary; visuals are the default on most posts, not a hard requirement on every one. DMs and prepared questions never get visuals — they are private artifacts.
+**Every post ships with supporting creative. No form is the default.** The research and the shape of the
+idea decide whether it is a carousel, a graph, a diagram, video, photography or something else. This
+replaces the 27 May allowance for text-only posts and the one-carousel-per-post rule. DMs and prepared
+questions never get creative.
 
-The carousel brief is embedded in the LinkedIn post's Notion page body under a
-`## Visual Brief — N-slide carousel` H2 heading, immediately after the post copy.
+Starting points, not rules:
+
+| If the idea is | Try |
+|---|---|
+| A number or a trend | one strong graph |
+| A process, or an argument in steps | a carousel, one of the four arcs below |
+| A comparison or a system | one diagram |
+| Something Alex built | a screen recording or short video |
+| A room, a person or a moment | photography |
+
+**The order. Steps 2 and 3 are Alex's; nothing is rendered before step 2.**
+
+1. **Offer directions.** With the post variants, put two or three creative directions under a
+   `## Creative directions` H2 (see the option framework below).
+2. **Alex directs.** Having read the Deep Read and the variants, Alex picks or changes a direction and sets
+   its shape, its style and the information it must carry. A direction Alex gave earlier, in the Deep Read
+   session or a steering interview, counts: lead with it, and still show one alternative.
+3. **One rough version,** then Alex's notes.
+4. **The final,** with its brief under a `## Visual Brief — <form>` H2. Carousels keep
+   `## Visual Brief — N-slide carousel`.
+
+No answer yet: the draft waits in `needs_review` with its directions. Never pick for Alex, and never fall
+back to a carousel. Record the form used and how many rounds it took in the run summary.
+
+Everything below about arcs, slides and slide count applies **only when the chosen form is a carousel**.
+Sourcing, accessibility, recording and consent rules apply to every form.
 
 **Default ship path (updated 2026-08-07 — Claude design; Gamma REMOVED).** Claude
 is the default generator for all structured / label-dense visual content — singles
@@ -72,15 +98,19 @@ copy.
 
 ---
 
-## Option framework — 1/1/1 (voice v2, 2026-09-28; replaces the 2026-05-26 four-option set)
+## Option framework: two or three directions (2027-01-02; replaces the 1/1/1 set of 2026-09-28)
 
-When proposing a post's visual, offer **three options of different kinds**, not near-identical candidates of one design:
+Offer **two or three directions in at least two different forms**, not near-identical candidates of one
+design. Each is short enough to read in ten seconds:
 
-1. **Structured** — one Claude HTML/SVG → PDF visual (single image or 3–5 slide carousel, arc per below).
-2. **Field media** — one of Alex's own photos, phone clips, or a short motion loop from the room (Content Drafts `Format`: photo / clip / motion). Offered whenever `=== Field Color ===` media exists; subject to the recording/consent rules below.
-3. **Wild** — one unexpected cut: a map, a poll, a joke card, an audio clip, a format the series hasn't used yet.
+- **Form**, and why this idea has that shape (one sentence).
+- **What it shows:** the exact information it carries that the post text does not, with its source.
+- **Rough sketch:** a few lines of text or ASCII. No HTML, image or video yet.
+- **What it needs from Alex,** if anything: a photo, a clip, a screen recording.
 
-**The carousel is no longer the default when field media exists** — lead with option 2 and let the structured visual earn its slot.
+When `=== Field Color ===` media exists, one direction uses it. One direction may be unexpected: a map, a
+poll, a joke card, a format the series hasn't used. Say which one you recommend, and name the form of the
+last three posts so repetition is visible.
 
 ### Recording and consent (short rules)
 
@@ -291,7 +321,8 @@ CSS class per paired slide type.
 
 ## Quality gates
 
-Run these against every carousel brief before shipping it into Notion:
+Run these against every carousel brief before shipping it into Notion. For any other form, run the ones that
+apply: thumb test, source citations, and "does it add information the post lacks?"
 
 - **Arc fit** — does the chosen arc match the post's argumentative structure?
   If you used Arc 1 (Hook → Evidence → Mechanism → CTA) for a two-thesis

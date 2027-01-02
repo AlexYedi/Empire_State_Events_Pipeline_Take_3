@@ -21,7 +21,7 @@ by the event-research skill). The skill reads from the brief — it does not do 
 **Craft references (load when entering the relevant step; the `alex:*` ones are plugin skills, invoked via the Skill tool):**
 - `alex:brand-storytelling` — narrative arcs, "5-second moment," movement framing → used in Step 2 + Step 3
 - `alex:message-architecture` — Promise → Proof → Hook → CTA, hook formulas → used in Step 3
-- `.claude/skills/content-patterns/visual-briefs.md` — carousel-as-narrative pattern, four arcs, per-slide schema, quality gates → used in Step 3b
+- `.claude/skills/content-patterns/visual-briefs.md` — creative directions, how Alex steers them, carousel arcs, quality gates → used in Step 3b
 - `alex:cold-email-personalization` (+ its `assets/`) — custom-signal openers, scoring rubric, QA checklist → used in Step 4
 
 The imported skills *augment* but do **not override** the existing reference files. When guidance conflicts (e.g., voice rules), `content-style-guide.md` and `content-anti-patterns.md` win. Imported skills supply structure and rigor; the references supply Alex's voice.
@@ -223,19 +223,23 @@ Every variant carries the same `Additional notable events today:` tail. Present 
 
 ---
 
-## Step 3b: Generate Visual Carousel Brief
+## Step 3b: Offer creative directions, then build the one Alex picks
 
-For each LinkedIn post (Upcoming Week and/or Pre-Event), generate a single
-**3-5 slide carousel brief** that tells the post's thesis through different
-perspectives.
+Every LinkedIn post ships with supporting creative; the idea picks its form and Alex steers it
+(Alex, 2027-01-02). The rule, the order and the format of a direction live in
+`.claude/skills/content-patterns/visual-briefs.md` → *Default output* and *Option framework*. This step
+is **not optional**. DMs and prepared questions get no creative.
 
-**Day-post carousels (2026-11-09):** every slide is about the Going event,
-except the **last slide**, which highlights the day's other notable events
-(the Pending ones). On a day with no Going event, give each event equal space.
+**First pass (with the variants):** read that file, write two or three directions for the #1 variant, and
+put them on the draft's page under `## Creative directions`. **Then stop.** No brief, no render.
 
-This step is **not optional**. Every LinkedIn post deliverable ships with its
-carousel brief embedded in the same Notion page body. DMs and prepared questions
-do not get carousels — they are private artifacts.
+**Second pass (after Alex's direction):** one rough version, Alex's notes, then the final. If the chosen
+form is a carousel, follow Steps 3b.1 to 3b.4. For any other form, write a short brief (what it shows,
+style, exact text and numbers, sources, alt text) and go to Step 3b.5.
+
+**Day posts:** the creative is about the Going event. The day's other notable events go on the last slide
+of a carousel; in any other form they stay in the post text. On a day with no Going event, give each event
+equal space.
 
 ### Step 3b.1: Read the canonical pattern
 
@@ -276,7 +280,7 @@ brief.
 
 ### Step 3b.3: Draft the carousel brief
 
-Produce exactly one carousel brief per LinkedIn post, in the output schema
+For a post whose chosen form is a carousel, produce one carousel brief in the output schema
 defined at the bottom of `visual-briefs.md`. The brief must include:
 
 - The arc name (one of the four)
@@ -309,29 +313,29 @@ the carousel brief. If any gate fails:
 Do NOT ship a brief with a flagged gate. The gate exists because that failure
 mode is repeating across runs.
 
-### Step 3b.5: Render the visual with Claude design (default; rewritten 2026-09-19, YED-200)
+### Step 3b.5: Make the creative (only after Alex's direction)
 
 **Do not restate rendering mechanics here.** The one source of truth is
-`../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) + Gemini (pictorial)`
+`../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) + Higgsfield (pictorial)`
 and its `### Export` subsection. This step only says when to run it and what to hand over.
 
-After Step 6 writes the Content Draft (post + embedded brief) to Notion:
-1. Offer the **four format options** from visual-briefs.md (2 singles + 3-slide +
-   5-slide carousel); let Alex pick, or generate the recommended option.
+After Step 6 writes the Content Draft to Notion and Alex has given a direction:
+1. Make **one rough version** of that direction, show it, and take Alex's notes before the final.
 2. **Structured / label-dense visuals** (diagrams, matrices, stat cards, carousels): Claude authors
    a self-contained HTML/SVG design at 4:5 and exports it to PDF/PNG per the Execution section.
    Claude renders exactly what is authored, so labels and numbers stay intact.
-3. **Pictorial imagery** (conceptual, editorial, photographic; no dense labels): Gemini.
-4. Save the final rendered PDF/HTML in the event folder (final outputs only) and link it from the
+3. **Other forms:** images and video = Higgsfield; photos of events and people = Alex's own, never generated;
+   screen recordings = Alex's.
+4. Insert the brief under `## Visual Brief — <form>` with the same operation as the link below. Save the final file in the event folder (final outputs only) and link it from the
    Notion Content Draft: a one-operation `notion-writer` payload, `update` on the draft's page id
    (already in the manifest from Step 6) with `content_updates`: `old_str` = `⟦carousel-link⟧`,
-   `new_str` = `**Carousel (rendered):** <path>` + a blank line + `⟦carousel-link⟧` (`key` =
+   `new_str` = the brief + `**Creative (<form>):** <path>` + a blank line + `⟦carousel-link⟧` (`key` =
    `carousel:<event-slug>:<n>`, same manifest and loop as Step 6).
 
 ### Step 3b.6: Other rules
 
 - **The brief is the artifact.** When the post is reviewed, the brief is
-  reviewed alongside it. They are one Content Draft, not two. The brief stays
+  reviewed alongside it. They are one Content Draft, not two. Once written, the brief stays
   in the Notion page body as the human-readable reference even after the
   render runs, because Alex may want to iterate later (edit the HTML, re-export).
 - **Voice propagation.** If `update-voice-and-style.md` runs and updates the
@@ -339,7 +343,7 @@ After Step 6 writes the Content Draft (post + embedded brief) to Notion:
   same pass. They are paired.
 - **Tool routing field is metadata, not execution.** The "Tool:" line per slide
   describes visual-mode intent for human reference. **Execution is Claude design, or
-  Gemini for pictorial imagery** (see visual-briefs.md `## Execution`).
+  Higgsfield for images and video** (see visual-briefs.md `## Execution`).
 
 ---
 
@@ -615,7 +619,7 @@ text into `notion-create-pages` by hand.
    Then **verify:** `python3 .claude/scripts/notion_readback.py <payload>` must print `PASS`. Run it right after the writer returns (a later write to the same page shows up as a diff). A `FAIL` row means that write is not done: fix the operation and re-dispatch it, never edit the page by hand (YED-286, YED-380).
    If the writer itself is unavailable, stop: do not write inline. Keep the payload, tell Alex which drafts are unwritten, and re-dispatch when the writer is back (CLAUDE.md invariant 5). Report it in Step 7.
 
-> **Visual carousel persistence rule (revised 2026-05-12):** Every LinkedIn post Content Draft (`linkedin_post_pre`, `linkedin_post_post`, `linkedin_post_synthesis`) MUST include the Step 3b carousel brief in the same page body, appended below the post copy under a `## Visual Brief — N-slide carousel` H2. The brief is one 3-5 slide carousel, not three single-image briefs — see `.claude/skills/content-patterns/visual-briefs.md` for the canonical shape. The carousel brief lives with the post it supports so Alex has both the copy and the per-slide prompts in one place. Step 3b.5 renders the carousel with Claude design (Gemini for pictorial imagery). The brief remains in the page body for human reference and for later iteration. If Step 3b was skipped for a given post, that's a Step 3b execution gap, not a Step 6 schema gap — go back and run it.
+> **Creative persistence rule (revised 2027-01-02):** every LinkedIn post Content Draft (`linkedin_post_pre`, `linkedin_post_post`, `linkedin_post_synthesis`) MUST carry its `## Creative directions` in the same page body, below the #1 variant. After Alex picks one, the brief for the chosen form is added to the same page (Step 3b.5). If the directions are missing, that is a Step 3b gap: go back and run it. A draft with directions and no render is correct until Alex answers.
 
 **Room-claim usage (YED-567, YED-577), after `notion_readback.py` prints `PASS`, unless `--no-graph`.** A
 `--no-graph` run registers and logs nothing.
@@ -652,7 +656,7 @@ pairs from `content` to `published` in place. Don't automate this step.
 "Event": [relation to all events mentioned in the post]
 "Topics": [relation to all topics across events]
 ```
-Page body: the approved post variant + **the Step 3b carousel brief appended under a `## Visual Brief — N-slide carousel` H2** (one 3-5 slide carousel using one of the four arcs from `visual-briefs.md`). For The Upcoming Week roundup, the default arc is Arc 4 — One Question, Five Perspectives, with one slide per event.
+Page body: the approved post variant + **the Step 3b directions under a `## Creative directions` H2**. If Alex picks a carousel for The Upcoming Week, the usual arc is Arc 4, one slide per event.
 
 **Pre-Event LinkedIn post:**
 ```
@@ -665,7 +669,7 @@ Page body: the approved post variant + **the Step 3b carousel brief appended und
 "People": [relation to people mentioned]
 "Topics": [relation to topics covered]
 ```
-Page body, in this order (`three-model-content-loop.md` §6): blocking flags (only if any) → the #1 variant with its reader, character count, vote line and a one-line reason it won → **the Step 3b carousel brief appended under a `## Visual Brief — N-slide carousel` H2** (one 3-5 slide carousel using one of the four arcs from `visual-briefs.md`). Arc selection per Step 3b.2 — match the post's argument structure to the right arc (data-anchored → Arc 1; multi-speaker panel → Arc 4; change-over-time → Arc 3). Then #2 and #3 in toggles (each with its `Additional notable events today:` tail), the Step 3 walk-in line, and a collapsed audit toggle (applied and rejected edits, the claim ledger, sources).
+Page body, in this order (`three-model-content-loop.md` §6): blocking flags (only if any) → the #1 variant with its reader, character count, vote line and a one-line reason it won → **the Step 3b directions under a `## Creative directions` H2**. Then #2 and #3 in toggles (each with its `Additional notable events today:` tail), the Step 3 walk-in line, and a collapsed audit toggle (applied and rejected edits, the claim ledger, sources).
 
 **Speaker/Host Connection Request Notes (one page per person):**
 ```
@@ -733,8 +737,8 @@ Page body: the compiled question list from Step 5
 ## Pre-Event Content Complete: [Event Name]
 
 ### Generated
-- The Upcoming Week: [Yes/No] ([X] events covered) + carousel brief ([N] slides, Arc [name])
-- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + carousel brief ([N] slides, Arc [name]); Pending events listed: [count]
+- The Upcoming Week: [Yes/No] ([X] events covered) + [N] creative directions ([forms]), waiting for Alex / chosen: [form]
+- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + [N] creative directions ([forms]), waiting for Alex / chosen: [form]; Pending events listed: [count]
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled
