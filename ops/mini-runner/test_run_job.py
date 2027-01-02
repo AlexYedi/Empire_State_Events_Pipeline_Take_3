@@ -19,7 +19,10 @@ case "$1" in
   */alert.py) echo "$2 $3 $4" >> "$HOME/alerts" ;;
   */gate_watch.py) exit ${GATE_RC:-0} ;;
   */missed_runs.py) exit ${MISSED_RC:-0} ;;
-  */inbox_refresh.py) [ "$2" = due ] && { printf "$DUE"; exit ${DUE_RC:-0}; }; exit ${INBOX_RC:-0} ;;
+  */inbox_refresh.py) [ "$2" = due ] && { printf "$DUE"; exit ${DUE_RC:-0}; }
+    [ "$2" = box ] && [ -n "$PAYLOAD" ] && echo '{}' > "$4/payload.json"; [ "$2" = finish ] && [ -n "$CLAUDE_HANGS" ] && echo "job finish" >> "$HOME/alerts"
+    exit ${INBOX_RC:-0} ;;
+  */notion_readback.py) echo "job readback" >> "$HOME/alerts"; exit 1 ;;
   */email_channel.py) [ "$2" = fetch ] && { mkdir -p run; echo '{"mode":"catchup"}' > run/run.json; echo run; exit ${FETCH_RC:-0}; }
     [ "$2" = plan ] && { echo '{}' > run/prompt-0.json; echo run/prompt-0.json; exit ${PLAN_RC:-0}; }
     [ "$2" = revisit ] && exit ${REVISIT_RC:-0}; [ "$2" = route ] && exit ${ROUTE_RC:-0}
@@ -51,13 +54,13 @@ def run(job, env=None, lock=False, dispatch_rc=0, dispatch_says="", times=1):
         factory = home / "Developer/alex-factory"
         git_repo(repo, "main")
         git_repo(factory, "core-v0")
-        for name in ("run-job.sh", "inbox-refresh.sh", "email-channel.sh"):
+        for name in ("run-job.sh", "inbox-refresh.sh", "email-channel.sh", "run_limited.py"):
             write(repo / "ops/mini-runner" / name, (HERE / name).read_text())
         write(repo / ".venv/bin/python", PY_STUB, 0o755)
         write(factory / "factory/factory_dispatch.py", f"print({dispatch_says!r})\nraise SystemExit({dispatch_rc})\n")
         (home / "Developer/esep-private/factory").mkdir(parents=True)
         write(home / ".local/bin/sleep", "#!/bin/sh\n", 0o755)   # the lock wait, without waiting
-        write(home / ".local/bin/claude", '#!/bin/sh\necho "$CLAUDE_SAYS"\nexit ${CLAUDE_RC:-0}\n', 0o755)
+        write(home / ".local/bin/claude", '#!/bin/sh\necho "$CLAUDE_SAYS"\ncase "$*" in *"${CLAUDE_HANGS:-none}"*) exec /bin/sleep 60 ;; esac\nexit ${CLAUDE_RC:-0}\n', 0o755)
         if lock:
             (home / "Developer/esep-private/.sync.lock").mkdir()
         full = dict(os.environ, HOME=tmp, ESEP_LAPTOP="laptop.invalid", **(env or {}))
@@ -86,6 +89,13 @@ CASES = [
     ("email poll that read mail: says nothing about the steps it skips", dict(job="email", env={"MODE": "poll"}), 0, ["email 0"]),
     ("email whose reader fails: 14, as email-steps", dict(job="email", env={"CLAUDE_RC": "1"}), 14,
      ["email-steps 14", "email skip"]),
+    ("email whose reader hangs: stopped at the limit, 14", dict(job="email", env={"CLAUDE_HANGS": "-p", "EMAIL_LIMIT_S": "1"}), 14,
+     ["email-steps 14", "email skip"]),
+    ("inbox whose first step hangs: stopped, not finished, the next event left due", dict(job="inbox", env={
+        "DUE": "ev\\tam\\nev2\\tam\\n", "CLAUDE_HANGS": "-p", "INBOX_LIMIT_S": "1"}), 14, ["inbox-steps 14", "inbox skip"]),
+    ("inbox whose Notion writer hangs: stopped, read back, finished, 14", dict(job="inbox", env={
+        "DUE": "ev\\tam\\n", "PAYLOAD": "1", "CLAUDE_HANGS": "--agent notion-writer", "INBOX_WRITE_LIMIT_S": "1"}), 14,
+     ["readback", "finish", "inbox-steps 14", "inbox skip"]),
     ("email whose planning fails: 14", dict(job="email", env={"PLAN_RC": "1"}), 14, ["email-steps 14", "email skip"]),
     ("email whose revisit check fails: 14", dict(job="email", env={"REVISIT_RC": "1"}), 14, ["email-steps 14", "email skip"]),
     ("email whose run record fails: 14", dict(job="email", env={"LANE_RC": "1"}), 14, ["email-steps 14", "email skip"]),
