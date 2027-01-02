@@ -30,7 +30,7 @@ Every gap below was verified against the live module by importing `EMAIL_RE`/`PH
 
 | # | Input shape | Example (fake) | Caught today? | Verdict |
 |---|---|---|---|---|
-| G1 | UK/EU *formatted* international (`+dd ddd dddd dddd` grouping) | `+44 20 5555 1234` | **missed** | Out of scope by design — the spec's set is E.164 + US. Events are NYC; accept. |
+| G1 | UK/EU *formatted* international (`+dd ddd dddd dddd` grouping) | `+44 20 5555 1234` | **missed** → **caught since 0017 (2026-11-04)** | First ruled out of scope ("events are NYC; accept"). **Reversed by YED-309:** a NYC event still has people with non-US numbers, and the guard fails open on them. `PHONE_RE` got a third alternative and prod got migration 0017. Known misses that remain: a phone directly followed by another number, and more than 5 digit groups. |
 | G2 | 10-digit US number with **no** separators | `5551234567` | **missed** | Deliberate: the same shape as a unix timestamp. Tightening would trade a real PII leak for false-positive refusals on metadata IDs. Accept; document. |
 | G3 | US number with leading country code and dashes | `1-555-123-4567` | **missed** → **fixed by A2 (2026-11-01)** | Genuine near-miss: the lookbehind blocks a match that starts right after `1-`. **A2 adopted** (Alex, Linear YED-183 comment `dd28915c`): the optional `(?:1[\s.-])?` prefix went into `PHONE_RE`'s first alternative, inside the lookbehind guard — dash, dot, space, and prose-embedded leading-1 numbers now caught; separator-less 10-digit still rejected (A3). |
 
@@ -71,7 +71,7 @@ All strings are fake: `*.example` domains, 555 numbers. Every row was **executed
 | T27 | phone 13-digit E.164 | `+1555123456789` | caught |
 | T28 | phone trailing punct | `+15551234567.` | caught |
 | T29 | phone nested-metadata style | `+1 (555) 123-4567 (cell)` | caught |
-| T30 | phone UK formatted — **gap G1** | `+44 20 5555 1234` | **missed** (accepted) |
+| T30 | phone UK formatted, **gap G1** | `+44 20 5555 1234` | missed on 2026-10-30; **caught since 0017** |
 
 ### True negatives — must pass clean (17)
 
