@@ -9,13 +9,16 @@ Queries: the unfiltered calls of the 0033 parity fixture, plus 50 claims sampled
 Measures, per query:
   recall    share of the exact nearest candidate_n claims that the index route also returns
   overlap   share of the exact final results (keywords fused in) that the index route also returns
-Also: the largest group of claims with an identical embedding (ties wider than 2 x candidate_n could crowd out others)
+Also: the largest group of claims with an identical embedding (a group wider than candidate_n can crowd out others)
 and the number of zero-length embeddings (they have no direction, so no distance).
 
 Thresholds (60% confidence, Alex signs off): mean recall >= 0.98, no query below 0.95, mean overlap >= 0.95.
+Not seen here: claims with no embedding, and a keyword half that is wrong in both routes. A sampled claim can find itself;
+only the fixture calls resemble real questions.
+
 A breach asks for a look; it changes nothing. Every query runs in topic_intel_compute.ro_q's read-only transaction.
 
-Usage:  recall_monitor.py [--json-out F]     exit 0 ok, 2 breach, 1 could not measure
+Usage:  recall_monitor.py [--json-out F]     exit 0 ok, 3 breach, 1 could not measure
         recall_monitor.py --selftest         offline
 """
 from __future__ import annotations
@@ -82,6 +85,11 @@ def verdict(scores: list[tuple[str, float, float]]) -> dict:
 
 def measure(run_query=tic.ro_q, today: dt.date | None = None) -> dict:
     y, w, _ = (today or dt.date.today()).isocalendar()
+    ready = run_query("select (select count(*) from pg_proc where oid::regproc::text like '%match_claims_hybrid' and prosrc like '%ann%' "
+                      "and proconfig::text like '%hnsw.ef_search=1000%'), (select count(*) from pg_index where "
+                      "indexrelid = to_regclass('public.claim_embedding_hnsw') and indisvalid);")[0]
+    if [int(v) for v in ready] != [1, 1]:
+        raise SystemExit(f"recall_monitor: index route missing (function, valid index = {ready}); both searches would be exact")
     nulls = int(run_query("select count(*) from public.claim where visibility is null;")[0][0])
     if nulls:
         raise SystemExit(f"recall_monitor: {nulls} claims have no visibility, so the exact route would miss them; not a measurement")
@@ -109,8 +117,8 @@ def measure(run_query=tic.ro_q, today: dt.date | None = None) -> dict:
            "embedded_claims": int(extra[0]), "zero_embeddings": int(extra[1]), "largest_identical_group": int(extra[2])}
     if out["zero_embeddings"]:
         out["breaches"].append(f"{out['zero_embeddings']} zero-length embedding(s)")
-    if out["largest_identical_group"] > 2 * CAND_N:
-        out["breaches"].append(f"{out['largest_identical_group']} claims share one embedding (limit {2 * CAND_N})")
+    if out["largest_identical_group"] > CAND_N:
+        out["breaches"].append(f"{out['largest_identical_group']} claims share one embedding (limit {CAND_N})")
     return out
 
 
@@ -145,6 +153,11 @@ def selftest() -> int:
     sql = pair_sql("select 'q' as id", "'[1]'::vector", lit("it's"), "40", "20")
     ck("SQL: two index calls and two exact calls, text escaped", sql.count("match_claims_hybrid(") == 4
        and sql.count("filter_visibility =>") == 2 and "'it''s'" in sql)
+    try:
+        measure(lambda _sql: [["0", "1"]])
+        ck("a missing index route is refused, not scored 1.0", False)
+    except SystemExit as e:
+        ck("a missing index route is refused, not scored 1.0", "index route missing" in str(e))
     import inspect
     ck("every query goes through the read-only runner by default",
        inspect.signature(measure).parameters["run_query"].default is tic.ro_q)
@@ -159,13 +172,15 @@ def main() -> int:
     a = ap.parse_args()
     if a.selftest:
         return selftest()
+    if a.json_out and os.path.exists(a.json_out):
+        os.remove(a.json_out)                                   # a failed run must not leave last week's result
     r = measure()
     print(json.dumps(r, indent=1))
     if a.json_out:
         with open(a.json_out, "w", encoding="utf-8") as f:
             json.dump(r, f, indent=1)
     print("recall_monitor: " + ("BREACH: " + "; ".join(r["breaches"]) if r["breaches"] else "ok"))
-    return 2 if r["breaches"] else 0
+    return 3 if r["breaches"] else 0
 
 
 if __name__ == "__main__":
