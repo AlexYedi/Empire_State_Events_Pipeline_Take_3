@@ -4443,7 +4443,7 @@ def _source_line_selftest(ok, pid: str) -> None:
     ok("source lines: a real line is stored with its verdict, place and speaker, and the speaker is linked",
        a.get("quote") == say and a["metadata"]["source_check"] == "supported" and a["locator"]["where"] == "01:02"
        and a["locator"]["speaker"] == "Ryan Booz"
-       and any(l["claim_id"] == a["id"] and l["role"] == "asserted_by" for l in g.t["claim_entity"]))
+       and any(x["claim_id"] == a["id"] and x["role"] == "asserted_by" for x in g.t["claim_entity"]))
     ok("source lines: a line that is not in the transcript -> not_found, never stored; approval is unchanged",
        "quote" not in b and b["metadata"]["source_check"] == "not_found" and b["status"] == "approved")
     ok("source lines: a line with contact detail is dropped and counted, the claim stays (ADR-9)",
