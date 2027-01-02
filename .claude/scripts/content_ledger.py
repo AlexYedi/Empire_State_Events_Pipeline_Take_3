@@ -308,7 +308,7 @@ def direct_quotes(text: str, ledger: dict) -> list[str]:
 # --- style patterns (report only) -----------------------------------------------------------------------------------
 # The literal part of each registry rule. What editors mostly cut under VOX-13 is padding, which no pattern sees.
 STYLE = (
-    ("PLACEHOLDER", re.compile(r"\[[^\[\]\n]*[A-Z]{3,}[^\[\]\n]*\](?!\()|#\[N\]")),
+    ("PLACEHOLDER", re.compile(r"\[PERSONALITY LINE NEEDED[^\]]*\]?|\[(?=[^\[\]\n]{0,200}[A-Z]{3})[^\[\]\n]{1,200}\](?!\()|#\[N\]")),
     ("VOX-12", re.compile(r"\b(?:leverag(?:e[sd]?|ing)|unlock(?:s|ed|ing)?|synerg(?:y|ies)|ecosystems?|disrupt(?:s|ed|ing|ive)?"
                           r"|game[- ]chang(?:er|ers|ing)|revolutionary|visionary|thought leaders?|i['’]m excited to announce"
                           r"|i['’]m curious to hear your thoughts|i['’]d love to hear|i['’]m wondering if)\b", re.I)),
