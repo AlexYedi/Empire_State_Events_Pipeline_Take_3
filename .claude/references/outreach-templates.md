@@ -59,7 +59,8 @@
 **Why this works:**
 - Hosts almost always get pitches, not engagement on their curatorial POV
 - Asking about a deliberate framing positions them as the intentional curator they are
-- Untested: we have no measured acceptance rate for this pattern (YED-700, 2 Jan 2027)
+
+**Evidence:** untested. We have no measured acceptance rate for this pattern (YED-700, 2 Jan 2027)
 
 **Example structure:**
 > "The [specific framing in event title] framing — deliberate, or did the agenda land there? Asking because [your hypothesis]." (124 chars)
