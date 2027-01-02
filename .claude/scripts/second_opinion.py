@@ -244,9 +244,9 @@ def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conv
         extra, att = sc.attachments(list(attach), pin=pin, working=attach_working)
         text = text.rstrip("\n") + "\n\n" + extra
         gate(text)                                   # the assembled prompt: two clean pieces can still match
-    run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{seat}-{label}"
+    run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{seat}-{label}-{os.urandom(3).hex()}"
     out = os.path.join(ALT_DIR, run_id)
-    os.makedirs(out, exist_ok=True)
+    os.makedirs(out)
     run_ledger.stamp(out)
     open(os.path.join(out, "brief.md"), "w", encoding="utf-8").write(text)
     body = text.split("\n", 1)[1] if "\n" in text else ""

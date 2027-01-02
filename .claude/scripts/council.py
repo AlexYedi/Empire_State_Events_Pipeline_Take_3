@@ -316,9 +316,9 @@ def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), re
     ctx, ctx_recs = sc.repo_context(pin, diff=False, repo=repo) if repo_context else ("", {})
     body = "\n\n".join(x for x in (body, extra, ctx) if x)
     so.gate("visibility: public\n" + body)        # the assembled brief: two clean pieces can still match together
-    run = os.path.join(so.ALT_DIR, "council-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
-    os.makedirs(os.path.join(run, "turns"), exist_ok=True)
-    run_ledger.stamp(run, pr, issue)
+    run = os.path.join(so.ALT_DIR, "council-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex())
+    os.makedirs(os.path.join(run, "turns"))            # one folder for every checkout: never share one with another run
+    run_ledger.stamp(run, pr, issue, repo)
     open(os.path.join(run, "brief.md"), "w", encoding="utf-8").write(text)
     c = Council(run)
     c.state = {"brief": "brief.md", "seats": seats, "turns": [], "pin": pin, "attachments": att,

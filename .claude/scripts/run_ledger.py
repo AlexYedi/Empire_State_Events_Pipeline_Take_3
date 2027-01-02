@@ -5,19 +5,21 @@ Why: runs used to be written inside the worktree that started them, so removing 
 (2 Dec). They now go to ~/.esep/runs/ (ESEP_RUNS_DIR overrides it), and runs.jsonl there says what each run backs.
 
   run_ledger.py runs [--pr N] [--issue YED-n] [--json]   which runs back a PR or an issue
-  run_ledger.py check            exit 1 if a run folder has no line, a line has no folder, or a hash no longer matches
+  run_ledger.py check            exit 1 if a run folder has no line, a line has no folder, or its evidence changed or went
   run_ledger.py import           copy runs still sitting in any worktree's .claude/.state/alt (copies, never deletes)
-  run_ledger.py archive [--upload]   one .tar.gz of every run + its sha256; --upload sends it to R2 and reads it back
+  run_ledger.py archive          one .tar.gz of every run, with its size, sha256 and what is in it
+  run_ledger.py upload FILE.tar.gz   send that exact archive to R2 and read it back (needs .venv/bin/python: boto3)
   run_ledger.py restore FILE.tar.gz DIR    unpack into an empty folder and re-check every hash there
   run_ledger.py --selftest
 
 A line is appended when a run finishes and again when its findings are disposed of; the last line for a run wins.
 How a run is tied to a PR: its number when given, else its branch is the PR's branch, else its commit is one of the
-PR's commits. A run started from main matches only by number, so pass --pr to council.py start for those.
-`archive --upload` leaves this machine: Alex approves the first one.
+PR's commits. The branch name main never matches, so pass --pr to council.py start when it runs from main.
+`upload` leaves this machine: Alex approves the first one, after reading what `archive` lists.
+import, archive, upload and restore write outside the repo: run them outside the Bash sandbox.
 """
 from __future__ import annotations
-import argparse, datetime as dt, glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile
+import argparse, datetime as dt, glob, hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -27,6 +29,8 @@ LOGS = ("review-log.jsonl",)
 R2_PREFIX = "runs/"
 # The file that is a run's result, by kind: its hash goes in the line.
 RESULT = {"review": "digest.md", "council": "transcript.md", "edit": "edits.md", "rank": "rank.md", "ask": "response.md"}
+# Files that change after a run, when findings are disposed of or a variant is chosen: only their presence is checked.
+DECIDED_LATER = {"receipt.json", "digest.md", "flags.json", "choice.json"}
 ISSUE = re.compile(r"\b(yed|gtm)-(\d+)\b", re.I)
 
 
@@ -43,6 +47,16 @@ def file_sha(path: str) -> str | None:
         return None
 
 
+def evidence_sha(rd: str) -> str:
+    """One hash over every file in the run: replies, prompts, briefs. A lost or edited file changes it."""
+    h = hashlib.sha256()
+    for path in sorted(glob.glob(os.path.join(rd, "**"), recursive=True, include_hidden=True)):
+        if os.path.isfile(path):
+            name = os.path.relpath(path, rd)
+            h.update(f"{name}\0{'' if name in DECIDED_LATER else file_sha(path)}\n".encode())
+    return h.hexdigest()
+
+
 def _json(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as fh:
@@ -57,10 +71,10 @@ def kind_of(run_id: str) -> str:
     return head if head in RESULT else "ask"
 
 
-def stamp(rd: str, pr: int | None = None, issue: str | None = None) -> None:
+def stamp(rd: str, pr: int | None = None, issue: str | None = None, repo: str = ROOT) -> None:
     """At the start of a run: what it ran on. Read later by record(), when HEAD may have moved."""
-    origin = {"branch": _git("rev-parse", "--abbrev-ref", "HEAD"), "sha": _git("rev-parse", "HEAD"),
-              "dirty": bool(_git("status", "--porcelain", "--untracked-files=no")), "checkout": ROOT, "pr": pr,
+    origin = {"branch": _git("rev-parse", "--abbrev-ref", "HEAD", repo=repo), "sha": _git("rev-parse", "HEAD", repo=repo),
+              "dirty": bool(_git("status", "--porcelain", "--untracked-files=no", repo=repo)), "checkout": repo, "pr": pr,
               "issue": issue.upper() if issue else None, "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"),
               "started_at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
     with open(os.path.join(rd, "origin.json"), "w", encoding="utf-8") as fh:
@@ -101,7 +115,8 @@ def line_for(rd: str) -> dict:
             "issue": o.get("issue") or (f"{found.group(1).upper()}-{found.group(2)}" if found else None),
             "pr": o.get("pr"), "branch": o.get("branch"), "sha": o.get("sha"), "dirty": o.get("dirty"),
             "session_id": o.get("session_id"), "started_at": o.get("started_at"), "seats": seats_of(rd, kind),
-            "result": RESULT[kind] if os.path.isfile(result) else None, "result_sha256": file_sha(result)}
+            "result": RESULT[kind] if os.path.isfile(result) else None, "result_sha256": file_sha(result),
+            "evidence_sha256": evidence_sha(rd)}
 
 
 def record(rd: str) -> None:
@@ -188,6 +203,8 @@ def problems(runs_dir: str) -> list[str]:
             out.append(f"{rid}: line has no folder")
         elif file_sha(os.path.join(runs_dir, rid, RESULT[rec["kind"]])) != rec.get("result_sha256"):
             out.append(f"{rid}: {RESULT[rec['kind']]} changed after its line was written")
+        elif evidence_sha(os.path.join(runs_dir, rid)) != rec.get("evidence_sha256"):
+            out.append(f"{rid}: a file was changed, added or lost after its line was written")
     return out
 
 
@@ -196,18 +213,21 @@ def worktrees() -> list[str]:
     return [line[9:] for line in out.splitlines() if line.startswith("worktree ")]
 
 
-def import_from(sources: list[str], runs_dir: str) -> dict:
+def import_from(sources: list[str], runs_dir: str, settled_s: int = 1800) -> dict:
     """Copy each run folder that is not here yet, through a temporary name so a stopped copy never looks whole.
-    A folder whose name is taken by different content is reported, never merged."""
-    n = {"copied": 0, "already here": 0, "differs": []}
+    A folder whose name is taken by different content is reported, never merged. A folder touched in the last
+    `settled_s` seconds may still be running in another session: it is left for the next import."""
+    n = {"copied": 0, "already here": 0, "still running": 0, "differs": []}
     os.makedirs(runs_dir, mode=0o700, exist_ok=True)
     for src in sources:
         for d in folders(src):
             rid = os.path.basename(d)
+            if time.time() - max(os.path.getmtime(p) for p in [d, *glob.glob(os.path.join(d, "**"), recursive=True)]) < settled_s:
+                n["still running"] += 1
+                continue
             dest = os.path.join(runs_dir, rid)
             if os.path.exists(dest):
-                name = RESULT[kind_of(rid)]
-                same = file_sha(os.path.join(d, name)) == file_sha(os.path.join(dest, name))
+                same = evidence_sha(d) == evidence_sha(dest)
                 n["already here"] += same
                 n["differs"] += [] if same else [d]
                 continue
@@ -236,6 +256,7 @@ def archive(runs_dir: str, out_dir: str) -> tuple[str, str]:
         for name in (LEDGER, *LOGS):
             if os.path.isfile(os.path.join(runs_dir, name)):
                 tar.add(os.path.join(runs_dir, name), arcname=name)
+    os.chmod(path, 0o600)
     return path, file_sha(path)
 
 
@@ -245,17 +266,18 @@ def restore(path: str, dest: str) -> list[str]:
     os.makedirs(dest, exist_ok=True)
     with tarfile.open(path) as tar:
         tar.extractall(dest, filter="data")
-    return problems(dest)
+    return problems(dest) or ([] if folders(dest) else ["the archive holds no runs"])
 
 
-def upload(path: str, digest: str) -> str:
+def upload(path: str) -> str:
     """To the private bucket, then read back and compare: an upload nobody can read back is not an archive."""
     import dockb_common as dk
     key = R2_PREFIX + os.path.basename(path)
     with open(path, "rb") as fh:
-        dk.r2_put(key, fh.read())
+        data = fh.read()
+    dk.r2_put(key, data)
     back = dk.r2_client().get_object(Bucket=dk.env()["R2_BUCKET"], Key=key)["Body"].read()
-    if hashlib.sha256(back).hexdigest() != digest:
+    if hashlib.sha256(back).digest() != hashlib.sha256(data).digest():
         raise SystemExit(f"{key}: what came back from R2 is not what was sent")
     return key
 
@@ -279,7 +301,8 @@ def selftest() -> int:
         open(os.path.join(cd, "transcript.md"), "w").write("said")
         open(os.path.join(wt, "review-log.jsonl"), "w").write('{"run": 1}\n')
         os.makedirs(os.path.join(wt, "not-a-run"))
-        n = import_from([wt], home)
+        check("a run that may still be going is left for the next import", import_from([wt], home)["still running"] == 2)
+        n = import_from([wt], home, 0)
         shutil.rmtree(wt)                                  # the 2 Dec accident
         recs = read(home)
         check("deleting the worktree loses no run", n["copied"] == 2 and len(recs) == 2 and not problems(home))
@@ -297,11 +320,21 @@ def selftest() -> int:
         open(os.path.join(again, "state.json"), "w").write("{}")
         open(os.path.join(again, "transcript.md"), "w").write("something else")
         check("a taken name with other content is reported, not merged",
-              import_from([os.path.dirname(again)], home)["differs"] == [again] and not problems(home))
+              import_from([os.path.dirname(again)], home, 0)["differs"] == [again] and not problems(home))
         path, digest = archive(home, os.path.join(tmp, "out"))
         check("an archive restores with every hash intact", restore(path, os.path.join(tmp, "back")) == [] and len(read(os.path.join(tmp, "back"))) == 2)
         open(os.path.join(tmp, "back", "council-20261203-1", "transcript.md"), "a").write("!")
         check("a changed result is caught", any("changed after" in p for p in problems(os.path.join(tmp, "back"))))
+        os.remove(os.path.join(tmp, "back", "review-20261202-1-pr", "artifact.md"))
+        check("a lost prompt or reply is caught", any("lost after" in p for p in problems(os.path.join(tmp, "back"))))
+        with open(os.path.join(home, "review-20261202-1-pr", "receipt.json"), "a") as fh:
+            fh.write(" ")
+        check("a disposition made later is not damage", not problems(home))
+        os.remove(os.path.join(home, LEDGER))
+        bare_path, _ = archive(home, os.path.join(tmp, "out2"))
+        check("an archive without its ledger does not pass restore", restore(bare_path, os.path.join(tmp, "back2")) != [])
+        for d in folders(home):
+            record(d)
         shutil.rmtree(os.path.join(home, "council-20261203-1"))
         os.makedirs(os.path.join(home, "review-20261204-1-pr"))
         open(os.path.join(home, "review-20261204-1-pr", "origin.json"), "w").write("{}")
@@ -325,8 +358,9 @@ def main(argv: list[str]) -> int:
     r = sub.add_parser("runs"); r.add_argument("--pr", type=int); r.add_argument("--issue"); r.add_argument("--json", action="store_true")
     sub.add_parser("check")
     sub.add_parser("import")
-    z = sub.add_parser("archive"); z.add_argument("--upload", action="store_true"); z.add_argument("--out", default=os.path.expanduser("~/.esep/archive"))
+    z = sub.add_parser("archive"); z.add_argument("--out", default=os.path.expanduser("~/.esep/archive"))
     b = sub.add_parser("restore"); b.add_argument("file"); b.add_argument("dir")
+    sub.add_parser("upload").add_argument("file")
     a = ap.parse_args(argv)
     if a.cmd == "runs":
         return cmd_runs(a)
@@ -337,16 +371,20 @@ def main(argv: list[str]) -> int:
     if a.cmd == "restore":
         found = restore(a.file, a.dir)
         print("\n".join(found) or f"restored {len(folders(a.dir))} runs, every hash matches")
-        return 1 if any("changed after" in f or "no folder" in f for f in found) else 0
-    n = import_from([os.path.join(w, ".claude", ".state", "alt") for w in worktrees()], RUNS_DIR)
-    print(f"import: {n['copied']} copied, {n['already here']} already here, {len(n['differs'])} with a taken name and other content")
-    for d in n["differs"]:
-        print(f"  {d}")
+        return 1 if found else 0
+    if a.cmd == "upload":
+        print(f"uploaded and read back: {upload(a.file)}")
+        return 0
     if a.cmd == "archive":
         path, digest = archive(RUNS_DIR, a.out)
+        kinds = [kind_of(os.path.basename(d)) for d in folders(RUNS_DIR)]
         print(f"{path} · {os.path.getsize(path) / 1e6:.1f} MB · sha256 {digest}")
-        if a.upload:
-            print(f"uploaded and read back: {upload(path, digest)}")
+        print("holds " + ", ".join(f"{kinds.count(k)} {k}" for k in RESULT) + " runs: briefs, drafts under review, prompts and replies")
+        return 0
+    n = import_from([os.path.join(w, ".claude", ".state", "alt") for w in worktrees()], RUNS_DIR)
+    print(f"import: {n['copied']} copied, {n['already here']} already here, {n['still running']} too recent to copy yet, {len(n['differs'])} with a taken name and other content")
+    for d in n["differs"]:
+        print(f"  {d}")
     return 0
 
 

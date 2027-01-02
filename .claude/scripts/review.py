@@ -376,9 +376,9 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                     break
                 room -= over + 64
             if stage == "blind":
-                receipt.setdefault("seat_context", {})[seat] = {
+                receipt.setdefault("seat_context", {}).setdefault(seat, {}).update({
                     "cap": cap, "budget": crec["budget"], "not_inlined": crec["not_inlined"],
-                    "coverage": diff_coverage(pin, crec, text)}
+                    "coverage": diff_coverage(pin, crec, text)})
         prompt = PROMPT.format(context=text, **fmt)
         if cap and len(prompt.encode()) > cap:              # the seat would silently lose the end of it: say so
             receipt.setdefault("seat_context", {}).setdefault(seat, {"cap": cap})[f"over_cap_{stage}"] = len(
