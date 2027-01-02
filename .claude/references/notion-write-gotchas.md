@@ -5,7 +5,7 @@ Non-obvious property-format and markdown-flavor rules for `notion-create-pages` 
 as escaped literal text. Follow them mechanically; the API error messages are the source
 of truth if anything drifts.
 
-Primary consumers: the pipeline command files (Notion writes run in the parent thread per CLAUDE.md invariant 5; or by the `notion-writer` agent executing a validated payload, YED-259). Extracted from
+Primary consumers: the pipeline command files (which build validated payloads that the `notion-writer` agent executes; CLAUDE.md invariant 5, YED-259). Extracted from
 CLAUDE.md 2026-06-02 to keep always-loaded context lean — content is unchanged.
 
 ## create-pages property-format rules (2026-04-18 — learned live on FDE event writes)

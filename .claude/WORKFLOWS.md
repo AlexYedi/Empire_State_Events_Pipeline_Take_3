@@ -88,7 +88,7 @@ The full pre-event research pipeline. Replaces the monolithic `event-research` s
 | 2 | Main conversation (parallel fan-out) | Dispatch 4 specialists in parallel from the parent thread (CLAUDE.md invariant 6): `company-researcher`, `person-researcher`, `topic-landscape-analyst`, `competitive-signal-scanner` | 4 specialist returns |
 | 2.5 | `event-research-synthesizer` agent (sonnet) | Reconciles cross-references; surfaces verification flags; writes Quick Take, Success Signals, Documentarian Angle; formats brief in Step 3 schema | Assembled brief |
 | 3 | Main conversation | Present brief, iterate with Alex | Approved brief |
-| 4 | Main conversation (inline MCP writes; CLAUDE.md invariant 5) | Dependency-ordered writes: Companies → Topics → People → Event → Content Draft per Step 4 of event-research SKILL.md and `notion-schema.md` §Write order | Notion confirmation block + page URLs |
+| 4 | Main conversation decides and builds payloads; the `notion-writer` agent executes them (`notion_payload.py` VALID → `notion-writer` → `notion_readback.py` PASS); CLAUDE.md invariant 5 | Dependency-ordered writes, in four waves: (Companies + Topics) → People → Event → Content Draft per Step 4 of event-research SKILL.md and `notion-schema.md` §Write order | Notion confirmation block + page URLs |
 | 5 | Main conversation | HubSpot recurrence check + Companies + Contacts (with associations) + Notes (event name body) | HubSpot confirmation block |
 | 6 | Main conversation | Final summary | Summary report |
 
@@ -184,7 +184,10 @@ The command file is the orchestration shape. The skill is the methodology. The a
 **Content** (`.claude/agents/content/`):
 - `field-guide-renderer`
 
-**Pruned 2026-09-28** (0 dispatches in 30 days; byte-identical source copies live in `alex-agents-skills`): `insights-research-director`, `qualitative-field-lead`, `quant-insights-architect`, `market-insights-director`, `win-loss-analyst`, `battlecard-program-manager`, `voice-editor`, `copy-strategist`, `conversion-copywriter`, `cold-email-specialist`, `commercial-insight-generator`, `reframe-architect`, `mobilizer-mapper`, and the project copy of `systems-analyst` (use `alex:systems-analyst`). `notion-writer` was removed the same day (never dispatchable; its mapping lives in `notion-schema.md`).
+**Ops** (`.claude/agents/ops/`):
+- `notion-writer`: the one agent that writes to Notion (CLAUDE.md invariant 5)
+
+**Pruned 2026-09-28** (0 dispatches in 30 days; byte-identical source copies live in `alex-agents-skills`): `insights-research-director`, `qualitative-field-lead`, `quant-insights-architect`, `market-insights-director`, `win-loss-analyst`, `battlecard-program-manager`, `voice-editor`, `copy-strategist`, `conversion-copywriter`, `cold-email-specialist`, `commercial-insight-generator`, `reframe-architect`, `mobilizer-mapper`, and the project copy of `systems-analyst` (use `alex:systems-analyst`).
 
 ### Commands imported (in addition to the workflow commands)
 
