@@ -2,7 +2,10 @@
 """Deterministic pre-pass for the output-evaluator (YED-259): the checks a model shouldn't be trusted with.
 
   quotes   Every double-quoted span of 2+ words in a draft, matched against the transcript(s).
-           Reports the best-matching transcript window, its score (0-1) and the speaker tag nearest it.
+           Reports the best-matching transcript window, its score (0-1) and the speaker tag nearest it, then
+           every word added, changed or dropped (YED-699). Filler (uh, um, er) is ignored on both sides, and a
+           cut marked … or [brackets] splits the quote into parts that must follow one another.
+           verdict: match = every word is there · near = close, `differences` lists the words · no-match.
   sources  Every sentence carrying a figure (number, %, $, multiplier) or a funding/valuation verb,
            and whether the draft cites a URL anywhere. The evaluator judges each one; this only lists.
   x        An X (Twitter) draft, with an explicit --x-mode. thread: posts separated by lines of ---;
@@ -43,11 +46,13 @@ SPEAKER = re.compile(r"\[(speaker_\d+)\]")
 FIGURE = re.compile(r"(\$\s?\d|\d[\d,.]*\s?(%|percent|x\b|k\b|m\b|bn\b|million|billion|thousand|tokens)|\b\d{2,}[\d,]*\b)", re.I)
 MONEY_VERB = re.compile(r"\b(raised|valuation|valued|series [a-e]|acquired|acquisition|revenue|arr|funding|ipo)\b", re.I)
 URL = re.compile(r"https?://\S+")
-FILLER = {"uh", "um", "uh,", "um,", "like,", "mm"}
+FILLER = {"uh", "uhh", "um", "umm", "mm", "hmm", "er", "erm", "ah"}
+ELLIPSIS = re.compile(r"…|\.{3,}|\[[^\]]*\]")     # a cut, or the editor's own words in [brackets]
+REACH = 400                                       # how far after one part of a cut quote the next part may sit, in words
 
 
 def words(text):
-    return [w for w in re.sub(r"[^\w\s']", " ", text.lower()).split() if w not in FILLER]
+    return [w for w in re.sub(r"[^\w\s']", " ", text.lower().replace("\u2019", "'")).split() if w not in FILLER]
 
 
 def best_window(q_words, t_words):
@@ -73,6 +78,63 @@ def best_window(q_words, t_words):
             if r > best:
                 best, at = r, i
     return round(best, 3), at
+
+
+def differences(part, toks, at):
+    """Word by word, one unbroken part of a quote against the transcript near `at`: (differences, start, end)."""
+    lo = max(0, at - 2)
+    near = toks[lo:at + len(part) + 6]
+    ops = [o for o in difflib.SequenceMatcher(None, part, near, autojunk=False).get_opcodes() if o[0] != "equal"]
+    out, start, end = [], lo, lo + len(near)
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == "replace" and i1 == 0:                   # at an edge, only as many words as were swapped
+            j1 = max(j1, j2 - (i2 - i1))
+            start = lo + j1
+        elif tag == "replace" and i2 == len(part):
+            j2 = min(j2, j1 + i2 - i1)
+            end = lo + j2
+        said, quoted = " ".join(near[j1:j2]), " ".join(part[i1:i2])
+        if tag == "insert" and i1 in (0, len(part)):       # transcript words around the quote, not in it
+            start, end = (lo + j2, end) if i1 == 0 else (start, lo + j1)
+            continue
+        out.append({"insert": {"dropped": said}, "delete": {"added": quoted},
+                    "replace": {"changed": quoted, "said": said}}[tag])
+    return out, start, end
+
+
+def word_check(quote, toks):
+    """Every word of the quote against the transcript, filler aside. Parts split by an ellipsis or [brackets] must
+    follow one another. Returns {"differences", "skipped", "at"}: skipped = words cut at each ellipsis."""
+    parts = [p for p in (words(x) for x in ELLIPSIS.split(quote)) if p]
+    if not parts or not toks:
+        return {"differences": [{"added": quote}], "skipped": [], "at": 0}
+
+    def places(part, lo, hi):
+        n = len(part)
+        hit = [i for i in range(lo, min(hi, len(toks)) - n + 1) if toks[i] == part[0] and toks[i:i + n] == part]
+        if hit:
+            return hit[:50]
+        score, at = best_window(part, toks[lo:hi])
+        return [lo + at] if score else []
+
+    best = None
+    for first in places(parts[0], 0, len(toks)) or [0]:
+        diffs, at, pos = differences(parts[0], toks, first)
+        skipped = []
+        for part in parts[1:]:
+            nxt = places(part, pos, pos + REACH)
+            if not nxt:
+                diffs = [*diffs, {"added": " ".join(part)}]
+                continue
+            more, start, end = differences(part, toks, nxt[0])
+            skipped.append(max(0, start - pos))
+            diffs, pos = [*diffs, *more], end
+        got = {"differences": diffs, "skipped": skipped, "at": at}
+        if best is None or len(diffs) < len(best["differences"]):
+            best = got
+        if not diffs:
+            break
+    return best
 
 
 def cmd_quotes(args):
@@ -105,17 +167,22 @@ def cmd_quotes(args):
             continue
         line_start = draft.rfind("\n", 0, start) + 1
         context = draft[line_start:start][-120:]
-        best = {"score": 0.0}
+        best = {"score": 0.0, "differences": None}
         for path, toks, spk in corpora:
             score, at = best_window(qw, toks)
+            check = word_check(q, toks)
+            if not check["differences"]:
+                score, at = 1.0, check["at"]
             if score > best["score"]:
-                best = {"score": score, "transcript": path,
+                best = {"score": score, "differences": check["differences"], "skipped_at_ellipsis": check["skipped"],
+                        "transcript": path,
                         "speaker": spk[at][0] if spk else None, "section": spk[at][1] if spk else None,
                         "matched_text": " ".join(toks[at:at + len(qw) + 2])}
         results.append({"quote": q, "lead_in": context.strip(), **best,
-                        "verdict": "match" if best["score"] >= args.min else "no-match"})
+                        "verdict": "no-match" if best["score"] < args.min else "near" if best["differences"] else "match"})
     out = {"check": "quotes", "draft": args.draft, "threshold": args.min, "quotes": results,
-           "summary": {"total": len(results), "no_match": sum(r["verdict"] == "no-match" for r in results)}}
+           "summary": {"total": len(results), "no_match": sum(r["verdict"] == "no-match" for r in results),
+                       "near": sum(r["verdict"] == "near" for r in results)}}
     print(json.dumps(out, indent=1))
 
 
@@ -312,6 +379,29 @@ def selftest():
         ck("quotes: fabricated quote is flagged no-match",
            out["summary"]["no_match"] == 1 and out["quotes"][0]["verdict"] == "no-match"
            and out["quotes"][0]["score"] < out["threshold"])
+
+        # quotes — word by word (YED-699): each once passed as a match, at a score of 0.85 or more
+        talk = ("we do not ship an agent until um three people have read every single trace it left and "
+                "signed the page that is the rule and nobody gets to skip it not even me").split()
+        for name, quote, want in (
+                ("verbatim, filler aside", "We do not ship an agent until three people have read every single trace", []),
+                ("a dropped word", "three people have read every trace it left and signed the page", [{"dropped": "single"}]),
+                ("a changed word", "three people have read every single log it left and signed the page", [{"changed": "log", "said": "trace"}]),
+                ("an added word", "three senior people have read every single trace it left", [{"added": "senior"}]),
+                ("a lost not", "we do ship an agent until three people have read every single trace", [{"dropped": "not"}]),
+                ("a changed first word", "four people have read every single trace it left", [{"changed": "four", "said": "three"}]),
+                ("a changed last word", "three people have read every single trace it wrote", [{"changed": "wrote", "said": "left"}]),
+                ("a marked cut", "three people have read every single trace… nobody gets to skip it", []),
+                ("the editor's own word in brackets", "three people have read every [agent] trace it left", []),
+                ("parts out of order", "nobody gets to skip it… we do not ship an agent", None)):
+            got = word_check(quote, words(" ".join(talk)))["differences"]
+            ck(f"quotes: {name}", bool(got) if want is None else got == want)
+        with open(passing, "w") as fh:
+            fh.write('"The world model is the platform, and every company will be rebuilt on top of it"\n')
+        out = run(["quotes", "--draft", passing, "--transcript", transcript])
+        ck("quotes: a quote missing a word scores above the threshold and is near, not match",
+           out["quotes"][0]["score"] >= out["threshold"] and out["quotes"][0]["verdict"] == "near"
+           and out["quotes"][0]["differences"] == [{"dropped": "next"}] and out["summary"]["near"] == 1)
 
         sources_draft = os.path.join(td, "sources.md")
         with open(sources_draft, "w") as fh:
