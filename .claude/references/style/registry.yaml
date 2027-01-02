@@ -429,10 +429,10 @@ rules:
     action: "edit"
     enforced_by: "editor"
     rule: "The Upcoming Week roundup sets the table for each event and attributes each tension to the field; it takes no side, adds no editorial kicker, and is built from briefs only; one human line at the top is allowed."
-    exception: ""
+    exception: "Alternative events have no brief: each is listed from its light check under its day's line, \"Other great events to check out on [Day]:\", with what it is and who it is for."
     pass: "The field is split on whether agent evals belong to engineering or product."
     fail: "\"The number worth interrogating: 2x against what?\" after a synopsis."
-    source: "Upcoming Week review, 30 May 2026; voice v2"
+    source: "Upcoming Week review, 30 May 2026; voice v2; Alternative events, Alex, 2 Jan 2027"
     status: "active"
 
   - id: "FMT-09"

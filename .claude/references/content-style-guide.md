@@ -184,7 +184,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ dfca35a22467)
+## Rule reference (generated from `style/registry.yaml` @ 0479b0fa9463)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -326,9 +326,10 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Fail: Eval-first is the only way to ship agents. (before the talk)
   Scope: day-post, pre-event · block · enforced by editor · source: Pre-post arc, 11 Sep 2026
 - **FMT-08** (tier 4, edit): The Upcoming Week roundup sets the table for each event and attributes each tension to the field; it takes no side, adds no editorial kicker, and is built from briefs only; one human line at the top is allowed.
+  Exception: Alternative events have no brief: each is listed from its light check under its day's line, "Other great events to check out on [Day]:", with what it is and who it is for.
   Pass: The field is split on whether agent evals belong to engineering or product.
   Fail: "The number worth interrogating: 2x against what?" after a synopsis.
-  Scope: roundup · block · enforced by editor · source: Upcoming Week review, 30 May 2026; voice v2
+  Scope: roundup · block · enforced by editor · source: Upcoming Week review, 30 May 2026; voice v2; Alternative events, Alex, 2 Jan 2027
 - **FMT-09** (tier 4, edit): A post-event post fills each stage from the speakers' slides plus the quote said over them, never from a condensed summary, and cashes the pre-event setup against what happened, including where the room agreed and where it argued.
   Pass: Slide 4 showed the eval board; over it, Ferraine said they tried to keep it to one page.
   Fail: A paragraph paraphrasing the brief's summary of the talk.
