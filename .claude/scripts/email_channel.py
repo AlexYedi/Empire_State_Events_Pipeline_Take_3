@@ -2645,7 +2645,9 @@ def selftest() -> bool:
         t("ping: delivered once to Slack, recorded", w.startswith("Slack 17000") and "y2" in load(path("pings.json")))
         dump(ctxd, path("context", f"2026-12-08.{CONTEXT_VERSION}.json"))
         da = argparse.Namespace(now=None, slot=None, force=False)
-        item = lambda i, **k: {**q[0], "id": f"p{i}", "thread_id": f"P{i}", "headline": f"H{i}", **k}
+
+        def item(i, **k):
+            return {**q[0], "id": f"p{i}", "thread_id": f"P{i}", "headline": f"H{i}", **k}
         refs = [["event:ev1"]] * 4 + [[]] * 7
         dump([item(i, calendar_refs=r) for i, r in enumerate(refs)], path("digest-queue.json"))
         rc = cmd_digest(da, slack=FakeSlack(fail_after=0), now=ny(6, 32).replace(day=8))
