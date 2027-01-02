@@ -1016,7 +1016,7 @@ def lane_run_row(run: dict, routed: dict, started: str, finished: str, rc: int, 
 
 def cmd_lane_run(a, write=None, now=None) -> int:
     """Record this run in lane_run through spine_client. A dry run prints the row and sends nothing. A failed write
-    is reported in the log only: the mail is already handled, and the lane freshness check notices missing rows."""
+    exits 1, which email-channel.sh reports as a failed side step: the mail itself is already handled."""
     run = (load(os.path.join(a.run, "run.json"), {}) or {}) if a.run else {}
     routed = (load(os.path.join(a.run, "routed.json"), {}) or {}) if a.run else {}
     row = lane_run_row(run, routed, a.started, iso(now or now_utc()), a.exit, [x for x in (a.steps or "").split(",") if x])

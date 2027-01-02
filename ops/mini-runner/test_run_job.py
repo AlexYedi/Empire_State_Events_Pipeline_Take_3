@@ -22,7 +22,8 @@ case "$1" in
   */inbox_refresh.py) [ "$2" = due ] && { printf "$DUE"; exit ${DUE_RC:-0}; }; exit ${INBOX_RC:-0} ;;
   */email_channel.py) [ "$2" = fetch ] && { mkdir -p run; echo '{"mode":"catchup"}' > run/run.json; echo run; exit ${FETCH_RC:-0}; }
     [ "$2" = plan ] && { echo '{}' > run/prompt-0.json; echo run/prompt-0.json; exit ${PLAN_RC:-0}; }
-    [ "$2" = revisit ] && exit ${REVISIT_RC:-0}; [ "$2" = route ] && exit ${ROUTE_RC:-0}; exit 0 ;;
+    [ "$2" = revisit ] && exit ${REVISIT_RC:-0}; [ "$2" = route ] && exit ${ROUTE_RC:-0}
+    [ "$2" = lane-run ] && exit ${LANE_RC:-0}; exit 0 ;;
   -c) echo ${MODE:-catchup} ;;
   */parity_check.py) echo "$PARITY_SAYS"; exit ${PARITY_RC:-0} ;;
 esac
@@ -87,6 +88,9 @@ CASES = [
      ["email-steps 14", "email skip"]),
     ("email whose planning fails: 14", dict(job="email", env={"PLAN_RC": "1"}), 14, ["email-steps 14", "email skip"]),
     ("email whose revisit check fails: 14", dict(job="email", env={"REVISIT_RC": "1"}), 14, ["email-steps 14", "email skip"]),
+    ("email whose run record fails: 14", dict(job="email", env={"LANE_RC": "1"}), 14, ["email-steps 14", "email skip"]),
+    ("email with failed routing and a failed run record: 7 wins", dict(job="email", env={"LANE_RC": "1", "ROUTE_RC": "1"}), 7,
+     ["email 7"]),
     ("email with a failed step and failed routing: 7 wins", dict(job="email", env={"CLAUDE_RC": "1", "ROUTE_RC": "1"}), 7,
      ["email 7"]),
     ("dispatcher stopped by the STOP file: skip",
