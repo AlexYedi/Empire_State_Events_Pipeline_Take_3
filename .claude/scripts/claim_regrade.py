@@ -34,7 +34,8 @@ Safety:
   * A row already carrying this same decision is skipped, so an interrupted run can be re-run. A different decision
     for a row already regraded is refused; revert first.
   * --revert restores the prior values, removes the person links this run added (the only DELETE here, one exact link
-    at a time, from the run's own revert file), and leaves alone any row someone changed since.
+    at a time, from the run's own revert file), and leaves alone any row someone changed since. After an interrupted run there are two revert files: revert
+    the newest first. substrate.py's own --revert verbs undo a status or tier, but not the URL or the person link.
   * Every write goes through spine_client.write (ADR-9 guard). claim_key is left as is: it identifies the original
     ledger line, so re-staging that brief still matches this row and does not insert the old text again.
 
@@ -42,7 +43,7 @@ Usage (an interpreter with sentence-transformers is needed only when --apply has
   .venv/bin/python .claude/scripts/claim_regrade.py --manifest <manifest.json>            # dry run
   .venv/bin/python .claude/scripts/claim_regrade.py --manifest <manifest.json> --apply
   .venv/bin/python .claude/scripts/claim_regrade.py --revert <revert-file.json>
-  python3 .claude/scripts/claim_regrade.py --selftest
+  .venv/bin/python .claude/scripts/claim_regrade.py --selftest
 Exit codes: 0 done · 1 selftest failure · 2 bad input · 3 refused before any write · 4 revert left changed rows alone
 """
 from __future__ import annotations
@@ -81,7 +82,8 @@ COLS = ("status", "provenance_tier", "reviewed_at", "claim_text", "judge_verdict
 MATCH = ("claim_text", "status", "provenance_tier", "judge_verdict", "review_flag", "locator", "metadata")
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CHUNK = 50
-LINK_COLS = ("claim_id", "entity_type", "entity_id", "role")
+# created_at is this run's own stamp, so the revert can only ever match a link this run inserted.
+LINK_COLS = ("claim_id", "entity_type", "entity_id", "role", "created_at")
 
 
 def _now() -> str:
@@ -117,6 +119,9 @@ def _row_problem(m: dict, cfg: dict, seen: set) -> str | None:
     if act == "speaker" and (not str(m.get("speaker") or "").strip() or not m.get("evidence")
                              or (m.get("person_id") and not UUID.fullmatch(str(m["person_id"])))):
         return "speaker needs a name, evidence lines, and a valid person_id if one is given"
+    allowed = {"reject": ("approved", "candidate"), "demote": ("approved",), "fail": ("approved", "candidate")}.get(act)
+    if allowed and m["prior"]["status"] not in allowed:
+        return f"{act} needs prior.status {' or '.join(allowed)}"
     if act == "retier" and (m.get("new_tier") not in TIERS or m["new_tier"] == "email_signal"
                             or "provenance_tier" not in m["prior"] or m["prior"]["provenance_tier"] == "email_signal"):
         return "retier needs prior.provenance_tier and a new_tier, neither email_signal"
@@ -186,6 +191,10 @@ def stale(m: dict, row: dict | None) -> str | None:
             return f"{'verdict' if col == 'judge_verdict' else col} is {row[col]}"
     if m["action"] == "speaker" and (row["locator"] or {}).get("speaker"):
         return "a speaker is stored already"
+    if m["action"] in ("restore", "correct") and row["provenance_tier"] == "email_signal":
+        return "email_signal rows are never approved here"
+    if m["action"] == "retier" and "retiered_prior_tier" in (row["metadata"] or {}):
+        return "already re-tiered once: its first tier would be lost"
     if row.get("review_flag") or (row["metadata"] or {}).get("do_not_publish"):
         return "flagged for review or do_not_publish"
     return None
@@ -216,6 +225,9 @@ def list_patch(m: dict, row: dict, cfg: dict, md: dict, now: str) -> dict:
         md.update(retiered_prior_tier=row["provenance_tier"], retiered_reason=note, retiered_at=now)
         patch = {"provenance_tier": m["new_tier"], "metadata": md}
         if m.get("source_url"):
+            shown = loc.get("url") or md.get("url")
+            if shown and shown != m["source_url"]:
+                md["prior_url"] = shown
             md["url"] = loc["url"] = m["source_url"]
             patch["locator"] = loc
         return patch
@@ -274,7 +286,7 @@ def same(col: str, a, b) -> bool:
     """Equal up to how the database renders a timestamp ('Z' / '+00:00') or a float4 vector."""
     if a is None or b is None:
         return a is b
-    if col == "judged_at":
+    if col in ("judged_at", "reviewed_at"):
         return dt.datetime.fromisoformat(a.replace("Z", "+00:00")) == dt.datetime.fromisoformat(b.replace("Z", "+00:00"))
     if col == "embedding":
         x, y = json.loads(a), json.loads(b)
@@ -321,7 +333,8 @@ def plan(manifest: list[dict], now: str, cfg: dict = LEGACY
             n["stale"] += 1
             problems.append(f"{m['id']}: " + ("already attributed to another person" if others else "unknown person_id"))
             continue
-        link = [{"claim_id": m["id"], "entity_type": "person", "entity_id": who, "role": "asserted_by"}] \
+        link = [{"claim_id": m["id"], "entity_type": "person", "entity_id": who, "role": "asserted_by",
+                 "created_at": now}] \
             if who and who not in linked.get(m["id"], set()) else []
         done = ((row or {}).get("metadata") or {}).get(record_key(m))
         if done:
@@ -421,11 +434,12 @@ def revert(path: str) -> int:
             print(f"  ! {r['id']}: changed or gone since the run, left alone")
     for k in doc.get("links") or []:
         if k["claim_id"] not in left:
-            sc.req("DELETE", "/claim_entity?" + "&".join(f"{c}=eq.{k[c]}" for c in LINK_COLS), raise_on_error=True)
+            sc.req("DELETE", "/claim_entity?" + "&".join(f"{c}=eq.{urllib.parse.quote(k[c])}" for c in LINK_COLS),
+                   raise_on_error=True)
             n["links"] += 1
     print(f"revert on {sc.REF}: {n['reverted']} reverted · {n['not applied']} already at prior values · "
           f"{n['changed']} left alone"
-          + (f" · {n['links']} person links removed" if doc.get("links") else ""))
+          + (f" · {n['links']} person links cleared" if doc.get("links") else ""))
     return 4 if n["changed"] else 0
 
 
@@ -474,7 +488,7 @@ class _FakeDB:
             if method == "GET":
                 return 200, json.dumps([k for k in self.links if k["claim_id"] in query["claim_id"]])
             if method == "DELETE":
-                self.links = [k for k in self.links if any(k[c] != v[3:] for c, v in query.items())]
+                self.links = [k for k in self.links if any(k.get(c) != v[3:] for c, v in query.items())]
                 return 204, ""
             if self.fail_links:
                 return 500, "boom"
@@ -494,7 +508,8 @@ class _FakeDB:
         body = json.loads(data)
         self.patches.append((row["id"], body))
         row.update(body)
-        row["judged_at"] = row["judged_at"] and row["judged_at"].replace("Z", "+00:00")
+        for c in ("judged_at", "reviewed_at"):       # as Postgres renders a timestamptz
+            row[c] = row[c] and row[c].replace("Z", "+00:00")
         return 200, json.dumps([{"id": row["id"]}])
 
 
@@ -667,7 +682,7 @@ def _cases_list(ok, db, new_dir):
        rc == 0 and r1["locator"] == {"section": "thesis", "speaker": "Ann Lee"} and r1["status"] == "approved"
        and r1["provenance_tier"] == "first_hand" and r1["claim_text"] == before[_uid(1)]["claim_text"]
        and r1["metadata"]["change_list"]["evidence"] == ["the exact words"]
-       and db.links == [{"claim_id": _uid(1), "entity_type": "person", "entity_id": _uid(91), "role": "asserted_by"}])
+       and [(k["claim_id"], k["entity_id"], k["role"]) for k in db.links] == [(_uid(1), _uid(91), "asserted_by")])
     ok("retier: new tier and url, prior tier kept, still approved",
        r2["provenance_tier"] == "web_verified" and r2["locator"]["url"] == "https://acme.example/new"
        and r2["metadata"]["retiered_prior_tier"] == "first_hand" and r2["status"] == "approved")
@@ -682,14 +697,24 @@ def _cases_list(ok, db, new_dir):
        and len(db.links) == 1)
     rc, out = _run(revert, os.path.join(td, os.listdir(td)[0]))
     ok("list, revert: every row exact and the link gone",
-       rc == 0 and db.rows == before and not db.links and "1 person links removed" in out)
+       rc == 0 and db.rows == before and not db.links and "1 person links cleared" in out)
     td, db.fail_links = new_dir(), True
     rc, out = _run(regrade, ms[:1], td, apply=True, cfg=_CFG)
     db.fail_links = False
     rc2, _ = _run(regrade, ms[:1], new_dir(), apply=True, cfg=_CFG)   # its own folder: revert files never overwrite
     ok("a run that dies before the link is finished by a re-run",
        rc == "RuntimeError" and "0 of 1 person links" in out and rc2 == 0 and len(db.links) == 1)
-    for label, change in (("another speaker stored", lambda: db.rows[_uid(1)]["locator"].update(speaker="Bo")),
+    db.reset()
+    ms, td = _list_rows(db), new_dir()
+    db.fail_after = 0
+    _run(regrade, ms[:1], td, apply=True, cfg=_CFG)          # dies before its first row
+    db.fail_after = None
+    other = {"claim_id": _uid(1), "entity_type": "person", "entity_id": _uid(91), "role": "asserted_by", "created_at": "x"}
+    db.links = [other]                                       # someone else adds the same link
+    _run(revert, os.path.join(td, os.listdir(td)[0]))
+    ok("a revert never deletes a link somebody else added", db.links == [other])
+    for label, change in (("already re-tiered", lambda: db.rows[_uid(2)]["metadata"].update(retiered_prior_tier="reference")),
+                          ("another speaker stored", lambda: db.rows[_uid(1)]["locator"].update(speaker="Bo")),
                           ("linked to someone else", lambda: db.links.append({"claim_id": _uid(1), "entity_id": _uid(92)})),
                           ("tier moved", lambda: db.rows[_uid(1)].update(provenance_tier="model_inferred")),
                           ("unknown person", lambda: ms[0].update(person_id=_uid(77)))):
@@ -697,12 +722,18 @@ def _cases_list(ok, db, new_dir):
         ms, td = _list_rows(db), new_dir()
         change()
         ok(f"list: {label} refuses the whole run", _run(regrade, ms, td, apply=True, cfg=_CFG)[0] == 3 and not db.patches)
+    db.reset()
+    db.rows[_uid(1)]["provenance_tier"] = "email_signal"
+    ok("an email_signal row is never approved", _run(regrade, [_man(1, "restore")], new_dir(), apply=True)[0] == 3
+       and not db.patches)
     good = {"run": "x", "rows": ms}
     for label, doc in (("no run name", {"rows": ms}), ("a verdict without a judge", good),
                        ("no prior", {"run": "x", "rows": [{**ms[2], "prior": None}]}),
                        ("no reason", {"run": "x", "rows": [{**ms[2], "note": " "}]}),
                        ("web tier without url", {"run": "x", "rows": [{**ms[1], "source_url": None}]}),
                        ("into the mail tier", {"run": "x", "rows": [{**ms[1], "new_tier": "email_signal"}]}),
+                       ("reject a rejected row", {"run": "x", "rows": [{**ms[2], "prior": {"status": "rejected"}}]}),
+                       ("demote a candidate", {"run": "x", "rows": [{**ms[3], "prior": {"status": "candidate"}}]}),
                        ("speaker without evidence", {"run": "x", "rows": [{**ms[0], "evidence": []}]}),
                        ("a list action in a bare list", [ms[2]])):
         p = os.path.join(td, "m.json")
