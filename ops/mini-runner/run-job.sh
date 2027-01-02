@@ -360,6 +360,14 @@ echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
 # Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus Slack, a notification and ALERTS.txt; once per job
 # per day); a success closes the issue again. Then a login check after every model job. alert.py never changes the exit code.
 RESULT=$RC; [[ $RC -eq 0 && -n "$NORESULT" ]] && RESULT=skip
+# Exit 14 = the job finished but a step failed (YED-700). That alerts as "<job>-steps", so a small failure early in the day
+# can't use up the one daily alert of a real one, and it neither opens nor closes the job's own issue.
+if [[ "$JOB" == (inbox|email) && $RESULT == (0|14) ]]; then
+  # A plain email poll skips the digest-run steps, so only a clean catch-up (daily, 06:30) shows that they work again.
+  [[ $RC -eq 14 || "$JOB" == inbox ]] || grep -q '^EMAIL: done (catchup)' "$LOG" && \
+    "$PY" ops/mini-runner/alert.py job "$JOB-steps" "$RESULT" "$LOG"
+  [[ $RC -eq 14 ]] && RESULT=skip
+fi
 "$PY" ops/mini-runner/alert.py job "$JOB" "$RESULT" "$LOG"
 # brief runs no model, but it is the one job sure to run every Monday: a weekly early warning before sweeps start failing.
 [[ "$JOB" == (sweep|smoke|brief|inbox|email) ]] && "$PY" ops/mini-runner/alert.py login
