@@ -16,7 +16,9 @@ EC=.claude/scripts/email_channel.py
 BUDGET="${EMAIL_BUDGET_USD:-4}"
 MODE="${EMAIL_MODE:-${1:-auto}}"   # EMAIL_MODE=catchup forces a digest batch (dry runs)
 FAIL=0       # reader / check / route / digest
-TFAIL=0      # HubSpot tasks, kept apart so a task failure can't mask a failed reader batch
+TFAIL=0      # every other step (9 = HubSpot tasks, 14 = the rest), kept apart so it can't mask a failed reader batch or
+             # hold back the digest
+soft() { echo "   $1"; [[ $TFAIL -eq 0 ]] && TFAIL=14; }   # report a failed step, keep going, exit non-zero at the end
 
 OUT="$("$PY" "$EC" fetch --mode "$MODE")"; RC=$?
 RUN="${OUT##*$'\n'}"
@@ -25,12 +27,15 @@ if [[ $RC -ne 0 && $RC -ne 10 ]]; then
 fi
 echo "-- run $RUN"
 if [[ $RC -eq 0 ]]; then
+  OUTS=()
   for P in $("$PY" "$EC" plan --run "$RUN"); do
     N="${${P:t:r}#prompt-}"
+    OUTS+=("$RUN/reader-$N.json")
     claude -p --agent email-triager --model sonnet --tools "" --strict-mcp-config --setting-sources project \
       --permission-mode dontAsk --no-session-persistence --max-budget-usd "$BUDGET" --output-format json \
-      < "$P" > "$RUN/reader-$N.json" 2> "$RUN/reader-$N.stderr" || echo "   reader $N exit $?"
+      < "$P" > "$RUN/reader-$N.json" 2> "$RUN/reader-$N.stderr" || soft "reader $N exit $?"
   done
+  "$PY" ops/mini-runner/run_meta.py email "${RUN:t}" "${OUTS[@]}"   # model and cost of each reader run (YED-700)
   if "$PY" "$EC" check --run "$RUN"; then :; CK=0; else CK=$?; fi
   if [[ $CK -eq 0 ]]; then
     "$PY" "$EC" route --run "$RUN" || { echo "   route failed"; FAIL=7; }
@@ -46,10 +51,10 @@ fi
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
 if [[ "$M" == (catchup|midday|closeout) ]]; then
   # Digest runs read Alex's reactions on the last 3 days of digest messages first (✅ act / 👀 knew it / 🔇 noise).
-  "$PY" "$EC" reactions; XRC=$?; [[ $XRC -ne 0 && $XRC -ne 10 ]] && echo "   reactions failed (exit $XRC)"
+  "$PY" "$EC" reactions; XRC=$?; [[ $XRC -ne 0 && $XRC -ne 10 ]] && soft "reactions failed (exit $XRC)"
   # Mondays' catch-up prunes first, so the hygiene list is in that morning's digest.
   if [[ "$M" == "catchup" && "$(date +%u)" == "1" ]]; then
-    "$PY" "$EC" prune; PRC=$?; [[ $PRC -ne 0 && $PRC -ne 10 ]] && echo "   prune failed (exit $PRC)"
+    "$PY" "$EC" prune; PRC=$?; [[ $PRC -ne 0 && $PRC -ne 10 ]] && soft "prune failed (exit $PRC)"
   fi
 fi
 if [[ $FAIL -ne 0 && "$M" == (catchup|midday|closeout) ]]; then
@@ -62,16 +67,17 @@ else
   [[ $DRC -ne 0 && $DRC -ne 10 ]] && { echo "   digest failed (exit $DRC)"; FAIL=8; }
 fi
 if [[ "$M" == "catchup" ]]; then
-  # Mondays: the weekly recall audit; the first Monday of the month adds the 5-item spot-check. Audits never fail
-  # the job. prune/audit/revisit each run at most once per their period.
+  # Mondays: the weekly recall audit; the first Monday of the month adds the 5-item spot-check. A failed
+  # audit, spot-check or revisit stops nothing and never holds back the digest, but the job ends with exit 14 (YED-700).
+  # prune/audit/revisit each run at most once per their period.
   if [[ "$(date +%u)" == "1" ]]; then
-    "$PY" "$EC" audit; ARC=$?; [[ $ARC -ne 0 && $ARC -ne 10 ]] && echo "   audit did not complete (exit $ARC)"
+    "$PY" "$EC" audit; ARC=$?; [[ $ARC -ne 0 && $ARC -ne 10 ]] && soft "audit did not complete (exit $ARC)"
     if [[ "$(date +%d)" -le 7 ]]; then
-      "$PY" "$EC" spot-check; SRC=$?; [[ $SRC -ne 0 && $SRC -ne 10 ]] && echo "   spot-check did not complete (exit $SRC)"
+      "$PY" "$EC" spot-check; SRC=$?; [[ $SRC -ne 0 && $SRC -ne 10 ]] && soft "spot-check did not complete (exit $SRC)"
     fi
   fi
   "$PY" "$EC" revisit; RRC=$?
-  [[ $RRC -ne 0 && $RRC -ne 10 ]] && echo "   revisit failed (exit $RRC)"
+  [[ $RRC -ne 0 && $RRC -ne 10 ]] && soft "revisit failed (exit $RRC)"
 fi
 [[ $FAIL -eq 0 ]] && FAIL=$TFAIL
 echo "EMAIL: done ($M), exit $FAIL"

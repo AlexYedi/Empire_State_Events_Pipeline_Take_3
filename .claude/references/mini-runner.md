@@ -28,6 +28,12 @@ Jobs:
 - **Judgment jobs** (theme sweeps) use `claude -p` with `--permission-mode dontAsk` (anything not allow-listed is denied, never prompted),
   a narrow `--allowedTools` list, `--strict-mcp-config` and `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no MCP / connectors), and `--no-session-persistence`.
   The `smoke` job is the template.
+- **A failed step makes the job exit non-zero (YED-700).** Later steps still run. `inbox` prints `finished with failures: <steps>`
+  and `email` prints a line per step; both use exit 14 when nothing worse happened (an inbox run started by launchd exits 1, with
+  the names in the log).
+- **Model and cost of each run (YED-700).** After their model steps, `sweep`, `inbox` and `email` call `run_meta.py`, which appends
+  one row per `claude -p` run to `.claude/.state/telemetry/model-runs/<YYYY-MM>.jsonl` (gitignored): exact model IDs, tokens, turns
+  and `total_cost_usd`, the CLI's list-price estimate, not a bill. Metadata only. `smoke` and the weekly Gemini audit are not recorded.
 
 Database reads go through `spine_client.py` only (invariant 1). REST paths need a leading slash: `req('GET', '/lane_registry?...')`.
 
