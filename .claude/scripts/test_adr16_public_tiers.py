@@ -115,7 +115,9 @@ def check_server_layer(b: Brief) -> bool:
     _, seen = b.build(seeded_prod(), honour=True)
     claim_gets = [p for _, p in seen if p.lstrip("/").startswith("claim?")]
     lookups = [p for p in claim_gets if VERDICT_LOOKUP.fullmatch(urllib.parse.unquote(p))]
-    if not lookups or any(EMAIL_ID in p for p in lookups):
+    public = {c["id"] for c in seeded_prod()["claim"] if public_tiers.is_public_tier(c["provenance_tier"])}
+    asked = {i for p in lookups for i in re.findall(r"[0-9a-f]{8}-[0-9a-f-]{27}", urllib.parse.unquote(p))}
+    if not asked or not asked <= public:
         return False
     claim_gets = [p for p in claim_gets if p not in lookups]
     rows = [p for p in claim_gets if not p.startswith(COUNT_ONLY)]
