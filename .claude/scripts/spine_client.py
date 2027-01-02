@@ -103,9 +103,17 @@ ALLOW: dict[str, set[str]] = {
               # 0026 (#391 follow-up): the source page's own words behind a claim. Free text: scanned in full,
               # never in DECLARED_IDS; the DB backs it with a no_contact_pii_v2 CHECK.
               "source_quote", "source_quote_fetched_at"},  # 0026 CHECK claim_source_quote_paired: set together
-    # claim_verification, claim_label and judge_audit (0023) are deliberately NOT allowlisted: no writer exists yet
-    # (ADR-15: a table with no writer is unrehearsable surface), and an open judge_audit would let the judge's own
-    # pipeline self-certify the audit stage-v2 gates on. Each opens with its first writer, reviewed then.
+    # 0023 tables (Alex, 2 Jan 2027), opened together with their first writers: record-checks in substrate.py (YED-410)
+    # and claim_label.py (YED-430). All three are INSERT_ONLY (below), and the row id and time columns are left out on
+    # purpose: the DB fills them, so no writer can overwrite a row by id or date a check into the future, where it would
+    # outrank every later one. Free text is scanned; the DB backs only note and source_url with no_contact_pii CHECKs.
+    "claim_verification": {"claim_id", "outcome", "method", "source_url", "source_document_id", "checker_model",
+                           "run_id", "note"},
+    "claim_label": {"claim_id", "sample_run", "stratum", "inclusion_prob", "label", "useful", "labeler", "note"},
+    # judge_audit takes part b rows only (see _audit_rule). Stage-v2 trusts a judge once parts a AND b have passed, so
+    # while part a stays shut here no writer can complete that pair.
+    "judge_audit": {"run_date", "part", "n", "hits", "bound", "threshold", "passed", "judge_model",
+                    "judge_prompt_hash", "batch", "confirms_audit_id"},
     "claim_entity": {"claim_id", "entity_type", "entity_id", "role", "created_at"},
     "claim_relation": {"id", "from_claim_id", "to_claim_id", "relation", "method", "confidence", "created_at"},
     "document_entity": {"document_id", "entity_type", "entity_id", "role", "created_at"},
@@ -126,6 +134,10 @@ ALLOW: dict[str, set[str]] = {
                     "lane_run_id", "status", "items_returned", "items_written", "items_used", "searches",
                     "created_at", "last_run_at"},
 }
+# Evidence logs: a row may be added, never changed, replaced or deleted through this client. Editing one could turn a
+# failed audit into a pass or hide it, and the row guard cannot see which row an edit would hit.
+INSERT_ONLY = {"claim_verification", "claim_label", "judge_audit"}
+PART_B_MAX = 0.08          # ADR-15 d4b: the false-pass bound a judge must stay under
 # Forbidden on EVERY table, regardless of allowlist — contact PII never enters the spine.
 FORBIDDEN_COLUMNS = {"email", "e_mail", "phone", "phone_number", "mobile", "telephone"}
 
@@ -410,6 +422,7 @@ DECLARED_IDS = {
     ("claim", "source_key"): "sha256",
     ("claim", "claim_key"): "sha256",
     ("claim", "judge_prompt_hash"): "sha256",          # YED-451 (#391) judge record
+    ("judge_audit", "judge_prompt_hash"): "sha256",    # YED-430, same hash
     ("doc_claims", "claim_key"): "sha256",
     ("doc_claims", "document_sha256"): "sha256",
     ("documents", "sha256"): "sha256",
@@ -494,6 +507,36 @@ def _scan_pii(row: dict, table: str) -> None:
             pass                            # a clean row is never blocked by telemetry
 
 
+def _audit_rule(table: str, row: dict) -> None:
+    """What the evidence logs accept. Values the DB would fill in by itself must be said out loud."""
+    if table == "claim_label" and not row.get("labeler"):
+        _refuse("claim_label_labeler", table, _label_col(table, "labeler"),
+                "claim_label needs an explicit labeler · the DB default is 'alex', so a label that leaves it out would "
+                "read as Alex's · fix: name who labelled")
+    if table != "judge_audit":
+        return
+    if row.get("part") != "b":
+        _refuse("judge_audit_part", table, _label_col(table, "part"),
+                "judge_audit takes only part 'b' rows (the score from Alex's blind labels) · a part 'a' row would let "
+                "the judge's pipeline certify itself (ADR-15) · fix: open part a with its own writer, reviewed then")
+    limit = row.get("threshold")
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0 <= limit <= PART_B_MAX:
+        _refuse("judge_audit_threshold", table, _label_col(table, "threshold"),
+                f"judge_audit part b needs a threshold of at most {PART_B_MAX} (ADR-15 d4b) · a looser one passes any judge")
+
+
+def _insert_only(method: str, path: str, prefer: str | None) -> None:
+    """Refuse anything but a plain insert on the evidence logs: PATCH, PUT, DELETE, an upsert, or any query string."""
+    table, _, query = path.strip("/").partition("?")
+    table = urllib.parse.unquote(table).strip("/").lower()
+    if method == "GET" or table not in INSERT_ONLY:
+        return
+    if method != "POST" or query or "merge-duplicates" in (prefer or "").lower():
+        _refuse("insert_only", table, "",
+                f"{table} is insert-only: {method}{' with a filter' if query else ''} refused · an edit could turn a "
+                f"failed audit into a pass · fix: add a new row instead")
+
+
 def guard(table: str, row: dict, *, op: str = "insert") -> dict:
     """Validate one row for `table`. Returns the row unchanged or raises PIIViolation."""
     table = table.strip("/").split("?")[0]
@@ -515,6 +558,7 @@ def guard(table: str, row: dict, *, op: str = "insert") -> dict:
             _refuse("not_allowlisted", table, _label_col(table, col),
                     f"{table}.{col} is not an allowlisted column for {op} · ADR-9: only known professional "
                     f"fields may be set · fix: use an allowlisted column or extend ALLOW[{table!r}] deliberately")
+    _audit_rule(table, row)
     _scan_pii(row, table)
     src = str(row.get("source") or "")
     if src.startswith("inbox_miner"):
@@ -538,7 +582,7 @@ def guard(table: str, row: dict, *, op: str = "insert") -> dict:
 def guard_body(path: str, body) -> None:
     """Guard a request body for a write to `path` (table or table?filter). Lists = batch of rows."""
     table = path.strip("/").split("?")[0]
-    if table.startswith("rpc/"):
+    if re.fullmatch(r"rpc/\w+", table):      # a function name only: `rpc/../<table>` is a table write, so it is guarded
         return
     global _BATCH
     rows = body if isinstance(body, list) else [body]
@@ -684,6 +728,8 @@ def req(method: str, path: str, body=None, prefer: str | None = None, *, timeout
     There is deliberately NO parameter that disables the guard — judge finding 2026-09-13."""
     global _COUNT_OK
     method = method.upper()
+    sent_prefer = " ".join([prefer or ""] + [str(v) for k, v in (extra_headers or {}).items() if k.lower() == "prefer"])
+    _insert_only(method, path, sent_prefer)
     if method in ("POST", "PATCH", "PUT") and body is not None:
         _COUNT_OK = True                 # telemetry only: the rows about to be sent are the "writes" (F6)
         try:
@@ -725,6 +771,7 @@ def write(table: str, rows, prefer: str | None = "return=representation", *, pat
           dry_run: bool = False, **kw):
     """Guarded write. POST /table by default; PATCH /table?patch_filter when given."""
     path = f"/{table.strip('/')}" + (f"?{patch_filter}" if patch_filter else "")
+    _insert_only("PATCH" if patch_filter else "POST", path, prefer)
     guard_body(path, rows)
     if dry_run:
         return 0, {"dry_run": True, "path": path, "rows": rows if isinstance(rows, list) else [rows]}
@@ -1126,14 +1173,57 @@ def selftest() -> bool:
         _by(PHONE_L, lambda: guard("claim", {**base_claim, "freshness_reason": "asked 555-123-4567"}, op="update")), True)
     add("claim.utility_score still refused beside the 0023 columns (ADR-10 d5 unchanged)",
         _by(COL_L, lambda: guard("claim", {**base_claim, **v2, "utility_score": 0.9})), True)
+    # 0023 tables opened for their first writers (YED-410, YED-430). Each layer is tested alone.
+    cv = {"claim_id": "c1", "outcome": "confirmed", "method": "web", "source_url": "https://acme.example/news",
+          "checker_model": "claude-opus-5-6", "run_id": "market-brief-2027-W02", "note": "the page still says $6M"}
+    cl = {"claim_id": "c1", "sample_run": "2027-01-4b", "stratum": "hedge", "inclusion_prob": 0.02,
+          "label": "supported", "useful": 1, "labeler": "alex", "note": "reads right"}
+    ja = {"run_date": "2027-01-31", "part": "b", "n": 40, "hits": 1, "bound": 0.13, "threshold": 0.08, "passed": False,
+          "judge_model": "claude-opus-5-5", "judge_prompt_hash": "a" * 64, "batch": "2027-01-4b"}
+    for t, row in (("claim_verification", cv), ("claim_label", cl), ("judge_audit", ja)):
+        add(f"{t} clean row → pass", lambda t=t, row=row: guard(t, row), False)
+        add(f"{t} column outside the 0023 schema → refuse (not allowlisted)",
+            _by(COL_L, lambda t=t, row=row: guard(t, {**row, "contact": "x"})), True)
+    for t, row, cols in (("claim_verification", cv, ("note", "source_url", "run_id", "checker_model")),
+                         ("claim_label", cl, ("note", "stratum", "sample_run", "labeler")),
+                         ("judge_audit", ja, ("batch", "judge_model"))):
+        for c in cols:
+            add(f"{t}.{c} carrying an email → refuse (email scan)",
+                _by(EMAIL_L, lambda t=t, row=row, c=c: guard(t, {**row, c: "dana.fixture@acme.example.com"})), True)
+            add(f"{t}.{c} carrying a phone → refuse (phone scan)",
+                _by(PHONE_L, lambda t=t, row=row, c=c: guard(t, {**row, c: "call 555-123-4567"})), True)
+    add("judge_audit.judge_prompt_hash holding a 10-digit run → pass (declared sha256)",
+        lambda: guard("judge_audit", {**ja, "judge_prompt_hash": "ab5551230100" + "c" * 52}), False)
+    PART_L = "takes only part 'b' rows"
+    add("judge_audit part a → refuse (the judge cannot certify itself)",
+        _by(PART_L, lambda: guard("judge_audit", {**ja, "part": "a", "passed": True})), True)
+    add("judge_audit part nulled → refuse", _by(PART_L, lambda: guard("judge_audit", {**ja, "part": None})), True)
+    for bad in (0.09, 1, None, True, "0.05"):
+        add(f"judge_audit threshold {bad!r} → refuse (a looser bar passes any judge)",
+            _by("needs a threshold of at most", lambda bad=bad: guard("judge_audit", {**ja, "threshold": bad})), True)
+    add("claim_label without a labeler → refuse (the DB default would read as Alex)",
+        _by("needs an explicit labeler", lambda: guard("claim_label", {k: v for k, v in cl.items() if k != "labeler"})), True)
+    for t, row, col in (("claim_verification", cv, "checked_at"), ("claim_label", cl, "labelled_at"),
+                        ("judge_audit", ja, "created_at"), ("claim_verification", cv, "id"), ("judge_audit", ja, "id")):
+        add(f"{t}.{col} set by a writer → refuse (the DB fills it)",
+            _by(COL_L, lambda t=t, row=row, col=col: guard(t, {**row, col: "2099-01-01"})), True)
+    ONLY_L = "is insert-only"
+    for what, call in (
+            ("PATCH naming part b on a part-a row", lambda: req("PATCH", "/judge_audit?part=eq.a&columns=passed", ja)),
+            ("PATCH through write()", lambda: write("judge_audit", ja, patch_filter="id=eq.x")),
+            ("dry-run PATCH through write()", lambda: write("judge_audit", ja, patch_filter="id=eq.x", dry_run=True)),
+            ("PUT", lambda: req("PUT", "/claim_label", cl)),
+            ("DELETE", lambda: req("DELETE", "/claim_verification?id=eq.x")),
+            ("upsert by Prefer", lambda: req("POST", "/judge_audit", ja, prefer="resolution=merge-duplicates")),
+            ("upsert by extra header", lambda: req("POST", "/judge_audit", ja, extra_headers={"prefer": "resolution=Merge-Duplicates"})),
+            ("POST with on_conflict", lambda: req("POST", "/claim_label?on_conflict=id", cl)),
+            ("encoded table name", lambda: req("DELETE", "/judge%5Faudit?id=eq.x"))):
+        add(f"evidence log: {what} → refuse (insert-only, nothing sent)", _by(ONLY_L, call), True)
+    add("rpc/../judge_audit → refuse (a table write dressed as a function call)",
+        lambda: guard_body("/rpc/../judge_audit", {**ja, "part": "a"}), True)
     NO_ALLOW_L = "no ADR-9 allowlist for this table"
-    for t, row in (("claim_verification", {"claim_id": "c1", "outcome": "confirmed", "method": "web", "note": "ok"}),
-                   ("claim_label", {"claim_id": "c1", "sample_run": "r", "stratum": "rest", "inclusion_prob": 1,
-                                    "label": "supported"}),
-                   ("judge_audit", {"run_date": "2026-11-14", "part": "a", "n": 150, "hits": 150, "bound": 0.99,
-                                    "threshold": 0.9, "passed": True, "judge_model": "m", "judge_prompt_hash": "a" * 64})):
-        add(f"{t} clean row → refuse (0023 table with no writer yet: fail-closed, no_allowlist)",
-            _by(NO_ALLOW_L, lambda t=t, row=row: guard(t, row)), True)
+    add("lane_registry clean row → refuse (still no allowlist: fail-closed)",
+        _by(NO_ALLOW_L, lambda: guard("lane_registry", {"lane": "x", "active": False})), True)
     # dict KEYS are scanned too (review 2026-11-14; since #396 inside _walk_masked, which yields every nested key at
     # <path>.<key>): jsonb keys reach the DB as text. Each case must be refused by the email / phone scan.
     add("claim.evidence span with an email as a dict KEY → refuse (key scan)",
