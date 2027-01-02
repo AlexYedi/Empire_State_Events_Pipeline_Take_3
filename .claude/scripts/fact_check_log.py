@@ -25,7 +25,17 @@ Exit codes: 0 ok · 2 bad input, nothing written · 3 written, but something nee
 The count cannot see what the evaluator missed: only Alex's blind labels can (YED-430).
 """
 from __future__ import annotations
-import argparse, collections, datetime, glob, hashlib, json, os, re, subprocess, sys, tempfile
+import argparse
+import collections
+import datetime
+import glob
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUOTE, SOURCE = (("VERBATIM", "SLIDE", "NOT-A-QUOTE", "PARAPHRASE-AS-QUOTE", "MISATTRIBUTED", "UNVERIFIABLE"),
@@ -65,6 +75,10 @@ def read_code(cell: str) -> tuple[str, str]:
     return (found[0][0] if found else "PASS"), "pass"
 
 
+def pick(row: list[tuple[str, str]], *heads: str) -> str:
+    return next((cell for head, cell in row if head.startswith(heads)), "")
+
+
 def parse(report: str) -> list[dict]:
     """Every row of every findings table, numbered from 1 in reading order."""
     items, head, at = [], None, 0
@@ -81,11 +95,10 @@ def parse(report: str) -> list[dict]:
             continue
         code, verdict = read_code(row[at]) if at < len(row) else ("", "unread")
         rest = [(h, c) for i, (h, c) in enumerate(zip(head, row)) if i != at]
-        pick = lambda *keys: next((c for h, c in rest if h.startswith(keys)), "")
         what = [c for i, (h, c) in enumerate(zip(head, row)) if i != at and c
                 and h != "#" and not h.startswith(("evidence", "direction", "fix", "note", "minimal"))]
         items.append({"n": len(items) + 1, "item": " · ".join(what), "code": code, "verdict": verdict,
-                      "evidence": pick("evidence"), "direction": pick("direction", "fix", "call", "note", "minimal")})
+                      "evidence": pick(rest, "evidence"), "direction": pick(rest, "direction", "fix", "call", "note", "minimal")})
     return items
 
 
@@ -127,7 +140,7 @@ def from_agent(agent: str, home: str | None = None) -> tuple[str, str, str]:
 def read(path: str) -> list[dict]:
     try:
         with open(path, encoding="utf-8") as f:
-            return [json.loads(l) for l in f if l.strip()]
+            return [json.loads(line) for line in f if line.strip()]
     except FileNotFoundError:
         return []
 
@@ -242,7 +255,9 @@ Passes, short form:
 
 
 def selftest() -> bool:
-    one = lambda cell, head="Code": [(i["code"], i["verdict"]) for i in parse(f"| Item | {head} |\n|---|---|\n| x | {cell} |")]
+    def one(cell: str, head: str = "Code") -> list[tuple[str, str]]:
+        return [(i["code"], i["verdict"]) for i in parse(f"| Item | {head} |\n|---|---|\n| x | {cell} |")]
+
     items = parse(SAMPLE)
     checks = [
         ("every findings table is read, other tables are not", len(items) == 5),
@@ -270,12 +285,15 @@ def selftest() -> bool:
         p, key = os.path.join(d, "s", "v.jsonl"), "draft:demo-night:linkedin_post_pre"
         out, sys.stdout, err, sys.stderr = sys.stdout, open(os.devnull, "w"), sys.stderr, open(os.devnull, "w")
         try:
-            log = lambda text, mode="source", **k: add(p, key, mode, text, "claude-x-1", "2026-12-10", **k)
+            def log(text: str, mode: str = "source", **k) -> int:
+                return add(p, key, mode, text, "claude-x-1", "2026-12-10", **k)
+
             first, again, other_mode = log(SAMPLE), log(SAMPLE), log(SAMPLE, "quote")
             n, modes = len(read(p)), [r["mode"] for r in read(p)]
             run = read(p)[0]["run"]
-            settle(p, run, [1], "fixed", ""); settle(p, run, [2], "kept", ""); settle(p, run, [2], "verified", "")
-            line = next(l for l in count(read(p), "2026-12").splitlines() if "| source |" in l)
+            for n_, how in ((1, "fixed"), (2, "kept"), (2, "verified")):
+                settle(p, run, [n_], how, "")
+            line = next(ln for ln in count(read(p), "2026-12").splitlines() if "| source |" in ln)
             odd = SAMPLE.replace("**UNSOURCED**", "OVERSTATED").replace("FAIL 2", "FAIL 3")
             short = log(odd)
             bad_run = read(p)[-1]["run"]
@@ -289,7 +307,8 @@ def selftest() -> bool:
                    refused(lambda: add(p, "my draft", "source", SAMPLE, "claude-x-1", "2026-12-10")),
                    refused(lambda: add(p, key, "source", SAMPLE + " ", "opus", "2026-12-10")),
                    refused(lambda: log("Looks fine.")), refused(lambda: log(SAMPLE + "  ", replace="nope"))]
-            sub = os.path.join(d, ".claude/projects/p/s/subagents"); os.makedirs(sub)
+            sub = os.path.join(d, ".claude/projects/p/s/subagents")
+            os.makedirs(sub)
             for a, kind in (("a1", "output-evaluator"), ("a2", "reviewer")):
                 json.dump({"agentType": kind}, open(os.path.join(sub, f"agent-{a}.meta.json"), "w"))
                 with open(os.path.join(sub, f"agent-{a}.jsonl"), "w") as f:
