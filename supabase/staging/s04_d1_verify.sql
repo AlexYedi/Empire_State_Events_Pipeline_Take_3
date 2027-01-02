@@ -30,6 +30,7 @@ declare
   people_before bigint;
   probe_id     uuid;
   cv2_exists   boolean;
+  probe        text;
   email_col    boolean;
 begin
   select count(*) into people_before from public.person;
@@ -112,6 +113,25 @@ begin
     if sqlerrm not like 'ADR-9 tier-2 violation%' then raise; end if;
   end;
   n := n + 1;
+
+  -- ---------- the gate must CATCH: international phones (0017, YED-309) ----------
+  foreach probe in array array['+44 20 7946 0958', '+33 1 99 00 12 34', '+49 (0)30 1234 5678'] loop
+    begin
+      insert into public.person (id, name, bio, source)
+      values (gen_random_uuid(), '__s04_probe__ intl', 'Reach me on ' || probe || ' any day.', 's04_d1_verify');
+      raise exception 'FAIL: international phone % was ACCEPTED', probe;
+    exception when raise_exception then
+      if sqlerrm not like 'ADR-9 tier-2 violation%' then raise; end if;
+    end;
+    n := n + 1;
+  end loop;
+
+  -- ---------- the gate must PASS: dates, versions, coordinates (0017's false-positive classes) ----------
+  foreach probe in array array['2026-11-04 12:30:45', 'v2.3.4', '+1.2.3.4.5.6.7', '+40.7128 -74.0060', '+44 20'] loop
+    insert into public.person (id, name, bio, source)
+    values (gen_random_uuid(), '__s04_probe__ not a phone', 'Seen at ' || probe || ' in the notes.', 's04_d1_verify');
+    n := n + 1;
+  end loop;
 
   -- ---------- the gate must CATCH: populated forbidden column (pre-drop only) ----------
   if email_col then

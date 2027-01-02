@@ -1,12 +1,12 @@
 -- ============================================================================
 -- PROPOSAL — PII Phase 2: Postgres CHECK/trigger backstop on `person`
 -- ============================================================================
--- Status:   PROPOSAL ONLY — NOT APPLIED. (S-04, YED-183; docs lane.)
---           This file lives in docs/adr/proposals/, deliberately NOT in
---           supabase/migrations/. Per CLAUDE.md invariant 2, DDL is applied by
---           Alex from repo migrations only after a twin rehearsal on the twin
---           project. Nothing here runs until this file is (a) adopted and
---           (b) promoted to supabase/migrations/ by a human.
+-- Status:   APPLIED, THEN REPLACED. Parts 1-3 ran on prod on 2026-11-02.
+--           Migration 0017 (2026-11-04) added international phones, and
+--           0025 moved the patterns into public.no_contact_pii_v2, which is
+--           what runs today. Do not paste this file: Part 1 would put the
+--           first version back. Kept as the record of S-04 (YED-183) and as
+--           an input to check_pii_regex_parity.py and the S-04 rehearsal.
 -- Repaired: 2026-11-01 per YED-279 (defects verified against the live
 --           The-Prod-Brain project during the PR #235 review):
 --             1. Part 2 refused every write to public.person because a
