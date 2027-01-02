@@ -402,7 +402,7 @@ rules:
     force: "block"
     action: "edit"
     enforced_by: "script"
-    rule: "On a day post the event Alex is going to leads, and the day's other events follow under the exact header \"Additional notable events today:\", shared by all three variants and edited once."
+    rule: "On a day post the event Alex is going to leads, and the day's other events follow under the exact header \"Additional notable events today:\", Pending before Alternative, shared by all three variants and edited once."
     exception: "If he is approved for nothing that day, all Pending events get equal billing; Alternative events stay under the header."
     pass: "Main event body, then \"Additional notable events today:\" and the list."
     fail: "\"Also happening:\" or a different order per variant."

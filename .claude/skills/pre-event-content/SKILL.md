@@ -157,12 +157,18 @@ CTA:
 - **The Going event is the main post.** Everything in the structure below is about it.
 - **That day's Pending events** go at the end, under the exact line `Additional notable events today:`, one or two lines each.
 - **That day's Alternative events** (Alex, 2027-01-02) follow the Pending ones in the same block, one or two lines each: what the event is and who it is for. These are events he does not plan to attend but wants to share with the community.
-- **A day with no Going event** (nothing confirmed): every Pending event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all. Alternative events stay in the closing block. A day with only Alternative events gets no day post unless Alex asks for one.
+- **A day with no Going event** (nothing confirmed): every Pending event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all. Alternative events stay in the closing block. A day with only Alternative events gets no day post.
 - Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending or Alternative event, and never a list of which events Alex will attend. Never say he is skipping one.
 
-**Find the Alternative events, then light-check them.** List that day's events on the Google Calendar named exactly "Alternative Events" (get its ID from the calendar connector's `list_calendars`). If the calendar can't be found or read, say so in the hand-off; never report it as "none". For each event, confirm the host, the speaker and the topic from the event page or the host's own site: one `alex:research-analyst` dispatch covering all of the day's Alternative events, returning a source URL per fact. Each fact and its URL goes into the claim ledger (`three-model-content-loop.md` §2), so the editors and the source check can see it (FID-03). A fact it can't confirm is left out of the line. An event whose page can't be confirmed at all is left out of the post and named in the hand-off. If a variant is over the 3,000 cap, shorten the Alternative lines before the Pending ones. Alternative events get no `/event-deep-research` run, Notion Event page, connection notes or prepared questions.
+**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap. Alternative events never hold this gate: they need only the light check below.
 
-**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap. Alternative events never hold this gate: they need only the light check above.
+**Once the gate passes, find the Alternative events and light-check them.** This runs in the parent session, which holds the calendar connector.
+1. List that day's events on the Google Calendar named exactly "Alternative Events" (get its ID from `list_calendars`). If it can't be found or read, say so in the hand-off; never report it as "none". Skip any event that is also on the Going or Pending calendar that day.
+2. Send one `alex:research-analyst` dispatch for all of them, passing only each event's public title, date and event URL. It confirms from the event page or the host's own site: still on, date, host, speaker (if any), topic and intended audience, with a source URL per fact.
+3. Put each fact and its URL in the claim ledger (`three-model-content-loop.md` §2), so the editors and the source check can see it (FID-03). Leave out any fact it can't confirm. Leave out an event that is cancelled, moved to another day or can't be confirmed, and name it in the hand-off.
+4. Over the 3,000 cap: trim the variant's own body first if only that variant is over. Otherwise shorten the Alternative lines, then drop them and name them in the hand-off, before touching the Pending lines.
+
+Alternative events appear only in the LinkedIn day post and its carousel: not in The Upcoming Week, X drafts or the first comment. They get no `/event-deep-research` run, Notion Event page, connection notes or prepared questions.
 
 > **This post is the FIRST HALF of a deliberate two-part arc (rule added 2026-09-11 — canonical: `content-style-guide.md` → "The pre→post arc").** Structure it **macro → micro → implications**:
 > 1. **Table-set the topic** — its current state, the trends, the recent developments.
@@ -212,7 +218,7 @@ Every variant carries the same `Additional notable events today:` tail. Present 
 
 ### Quality Checks
 - **Sequencing gate passed:** research was complete for every Going and Pending event that day before drafting
-- **Day shape:** the Going event is the main post, and the Pending events, then the light-checked Alternative events, sit under `Additional notable events today:`
+- **Day shape:** the Going event is the main post, and the Pending events, then the light-checked Alternative events, sit under `Additional notable events today:`. With no Going event, the Pending events share the body and only Alternative events sit under that line
 - **3 variants by reader:** A hiring managers and buyers, B sales and technical leaders, C the general reader; same evidence
 - One thesis with enough support to deliver the research; every metric carries its do-nothing baseline; sources stay in the Notion draft
 - **First comment (≤1,250 chars): 3–5 verified Learn-More resources, each with a few words on why to click, plus the Hub long-read link once the page exists and a verified callback to a prior post when one fits** (PLAT-03; Alex, 2026-12-02, amended 2026-12-04). No second Sources comment. Scheduled posts ship with no comment
