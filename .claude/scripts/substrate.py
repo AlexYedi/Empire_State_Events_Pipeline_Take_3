@@ -3611,7 +3611,8 @@ class _FakeGraph(Graph):
     def embed(self, texts):
         return ["[0.1,0.2]"] * len(texts)
 
-    DEFAULTS = {"documents": {"is_current": True, "version": 1}}   # column defaults the real schema applies
+    DEFAULTS = {"documents": {"is_current": True, "version": 1},   # column defaults the real schema applies
+                "claim_verification": {"checked_at": "2027-01-11T06:00:00+00:00"}}
 
     def _send(self, table, rows, prefer, on_conflict):
         """The fake server. Graph.post (guard, dry branch, uniform_batches) runs for real above it."""
@@ -4724,6 +4725,86 @@ def _source_line_selftest(ok, pid: str) -> None:
        _person_from_cell("Both MED") is None and _person_from_cell("Ryan Booz") == "Ryan Booz")
 
 
+def _checks_selftest(ok) -> None:
+    """YED-410 checks-due + record-checks, offline. Writes go through the real guard onto _FakeGraph."""
+    import contextlib
+    import io
+    import datetime as _dt
+    now = _dt.datetime(2027, 1, 11, 6, tzinfo=_dt.timezone.utc)
+    ids = [f"00000000-0000-4000-9000-0000000000{i:02d}" for i in range(1, 12)]
+    row = {"provenance_tier": "web_verified", "status": "approved", "judge_verdict": "supported", "metadata": {},
+           "is_current": True, "locator": {"url": "https://acme.example/news"}, "asserted_at": "2026-11-01"}
+    texts = [({"asserted_at": "2026-12-01"}, "Acme: raised $6M"), ({}, "Acme: has 40 employees"), ({}, "Acme: based in Brooklyn"),
+             ({"provenance_tier": "first_hand"}, "Dana: we raised $6M"), ({"metadata": {"do_not_publish": True}}, "Acme: ARR is $9M"),
+             ({"judge_verdict": "abstain"}, "Acme: priced at $20 per seat"), ({"is_current": False}, "Acme: hired a CRO"),
+             ({}, "Acme: acquired Beta"), ({}, "Acme: valuation of $1B"), ({}, "Acme: named a new CEO"),
+             ({"provenance_tier": "email_signal"}, "Acme: layoffs")]
+    fg = _FakeGraph()
+    fg.t["claim"] = [{**row, **extra, "id": i, "claim_text": t, "review_flag": None} for i, (extra, t) in zip(ids, texts)]
+    fg.t["claim_current"], fg.t["claim_verification"] = fg.t["claim"], []
+
+    def past(i, outcome, days, run):
+        fg.t["claim_verification"].append({"id": fg.uuid(), "claim_id": ids[i], "outcome": outcome, "run_id": run,
+                                           "checked_at": (now - _dt.timedelta(days=days)).isoformat()})
+    past(7, "confirmed", 3, "r1")                       # checked recently
+    past(8, "unverifiable", 20, "r1")                   # past 14 days, but one failed try doubles the wait
+    for k in range(3):
+        past(9, "unverifiable", 200 + k, f"r{k}")       # given up on
+    due, left = checks_due(fg, [*ids, ids[0], "00000000-0000-4000-9000-0000000000ff"], now=now)
+    ok("checks-due: only stale-prone, sound, public web facts, oldest first", [d["claim_id"] for d in due] == [ids[1], ids[0]])
+    ok("checks-due: every other claim is counted with its reason", left == {
+        "does not go stale": 1, "not a web fact": 2, "marked do not publish": 1, "already held out of briefs": 2,
+        "checked recently": 2, "needs a person: 3 checks could not settle it": 1, "not found": 1})
+    ok("checks-due: after 28 days the once-unsettled claim is due again",
+       ids[8] in [d["claim_id"] for d in checks_due(fg, ids, now=now + _dt.timedelta(days=9))[0]])
+    ok("checks-due: the cap keeps the oldest and says how many it left",
+       [d["claim_id"] for d in checks_due(fg, ids, now=now, cap=1)[0]] == [ids[1]]
+       and checks_due(fg, ids, now=now, cap=1)[1]["over the cap of 1"] == 1)
+
+    def rec(g, checks, run="brief-2027-W02"):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc, line = record_checks(g, checks, run)
+        return rc, line, err.getvalue()
+    good = {"claim_id": ids[0], "outcome": "confirmed", "source_url": "https://acme.example/news", "checker_model": "m"}
+    n0, before = len(fg.t["claim_verification"]), json.dumps(fg.t["claim"])
+    rc, line, _ = rec(_dry_fake(fg), [good])
+    ok("record-checks --dry-run: says what it would record, writes nothing",
+       rc == 0 and "would record 1" in line and len(fg.t["claim_verification"]) == n0)
+    rc, line, _ = rec(fg, [good, {"claim_id": ids[1], "outcome": "contradicted", "source_url": "https://acme.example/team",
+                                  "note": "the page says 90"}])
+    ok("record-checks: appends one row per check, and the claims are untouched",
+       rc == 0 and len(fg.t["claim_verification"]) == n0 + 2 and json.dumps(fg.t["claim"]) == before
+       and fg.t["claim_verification"][-1]["outcome"] == "contradicted" and "1 confirmed" in line)
+    rc, line, _ = rec(fg, [good])
+    ok("record-checks: the same run again records nothing", rc == 0 and "recorded 0" in line
+       and len(fg.t["claim_verification"]) == n0 + 2)
+    bad = {"no source": {**good, "source_url": None}, "a source that is not a web address": {**good, "source_url": "file:///x"},
+           "an unknown outcome": {**good, "outcome": "true"}, "an unknown key": {**good, "checked_at": "2099-01-01"},
+           "a contradiction with no note": {**good, "outcome": "contradicted"}, "a short id": {**good, "claim_id": ids[0][:8]},
+           "a claim that does not exist": {**good, "claim_id": "00000000-0000-4000-9000-0000000000ff"}}
+    for what, b in bad.items():
+        rc, _, _ = rec(fg, [{**good, "claim_id": ids[2]}, b], "r-bad")
+        ok(f"record-checks: {what} refuses the whole file", rc == 2 and len(fg.t["claim_verification"]) == n0 + 2)
+    ok("record-checks: the same claim twice, or no usable run id, refuses",
+       rec(fg, [good, good], "r-bad")[0] == 2 and rec(fg, [good], "x y")[0] == 2)
+    try:
+        rec(fg, [{**good, "note": "ask dana.fixture@acme.example.com"}], "r-pii")
+        refused = False
+    except PIIViolation:
+        refused = True
+    ok("record-checks: an email in a note is refused by the guard", refused and len(fg.t["claim_verification"]) == n0 + 2)
+    tries = [{"claim_id": ids[8], "outcome": "unverifiable"}]
+    rec(fg, tries, "run-2")
+    flag = lambda: next(c["review_flag"] for c in fg.t["claim"] if c["id"] == ids[8])   # noqa: E731
+    second = flag()
+    rec(fg, tries, "run-3")
+    ok("record-checks: the third unsettled check in a row asks for a person, the second does not",
+       second is None and flag() == "needs_review")
+    next(c for c in fg.t["claim"] if c["id"] == ids[8])["review_flag"] = None
+    rec(fg, tries, "run-3")
+    ok("record-checks: a re-run after a stop still sets the flag", flag() == "needs_review")
+
+
 def _usage_selftest(ok) -> None:
     """YED-262 stage-research --usage-from, offline: spine_client.write is monkeypatched onto _FakeGraph's
     claim_usage table and enforces the unique (claim_id, document_id) pair the way Postgres does — a duplicate is a
@@ -5687,6 +5768,7 @@ def selftest() -> bool:
     _quote_selftest(ok)     # YED-451 step 2 (0026 source_quote)
     _linking_selftest(ok)
     _usage_selftest(ok)
+    _checks_selftest(ok)
     _roles_selftest(ok)
     _prose_selftest(ok)          # YED-384 stage-prose
     _v2_selftest(ok)             # YED-384 / ADR-15 stage-v2
@@ -5766,6 +5848,7 @@ def main(argv: list[str]) -> int:
                     help="(ensure-roles) the target-company registry; board slugs + names resolve to the graph's "
                          "existing company names (explicit company_aliases in the manifest win)")
     # YED-577: register-content-doc / log-cited (content_usage_main)
+    ap.add_argument("--file", metavar="CHECKS.json", help="(record-checks, YED-410) list of {claim_id, outcome, source_url, note}")
     ap.add_argument("--run-id", help="(record-checks, YED-410) names this round of checks, e.g. market-brief-2027-W02")
     ap.add_argument("--cap", type=int, default=CHECK_CAP, help="(checks-due) most claims to hand out in one run")
     ap.add_argument("--source-type", choices=CONTENT_DOC_TYPES, help="(register-content-doc) the shipped page's type")
@@ -5794,6 +5877,8 @@ def main(argv: list[str]) -> int:
         return 0 if items else 3
     stats = Stats()
     g = Graph(a.dry_run, stats)
+    if a.verb in ("checks-due", "record-checks"):        # YED-410
+        return checks_main(a, g, ap)
     if a.verb in ("register-content-doc", "log-cited"):   # YED-577
         return content_usage_main(a, g, ap)
     if a.verb == "merge":

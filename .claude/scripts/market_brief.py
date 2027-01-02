@@ -38,6 +38,9 @@ Rules this file keeps:
     print how many; if the verdicts cannot be read the section says "No data yet" instead of counting unchecked claims.
     Receipts stay a record of what was used, and say how many of those uses are of claims now held as doubtful. Graph
     health counts every claim in the graph: it is an inventory, not evidence.
+  * YED-410: a claim whose newest use-time check (claim_verification) contradicted it is held the same way. The rooms
+    section says how many of its claims were checked lately. This script checks nothing itself: --claims-out writes the
+    claim ids, substrate.py picks the stale ones and records the results, and /market-brief runs the check between.
 
 Usage:
   python3 .claude/scripts/market_brief.py [--week 2026-W47] [--today YYYY-MM-DD] [--root DIR]
@@ -80,6 +83,7 @@ CONFLICT_TIERS = {"first_hand", "web_verified"}
 # Lanes whose producer runs with its writes switched off on purpose: 0 written is the expected result, not a failure.
 # Only honoured while the lane has never written a row and its last run did not fail. Remove the entry at activation.
 DRY_RUN_LANES = {"research_frontier": "writes switched off on purpose, checked 2027-01-02"}
+CHECK_DAYS = 14               # how long a use-time check counts as recent (substrate.CHECK_DAYS, pinned by the selftest)
 LIST_MAX = 15                 # names per list before "and N more"
 SWEEP_CAP = 50                # items per manifest the brief will accept
 PRIVATE_RE = reconcile.PRIVATE_RE
@@ -128,11 +132,25 @@ def _chunks(xs, n=50):
 
 
 def _sound(rows: list[dict]) -> tuple[list[dict], int]:
-    """(claims without a doubtful verdict, how many were held). Fails closed: an unread verdict is not a clean one."""
-    kept, held, _ = retrieve.hold_doubtful(rows)
+    """(claims fit to be evidence, how many were held): no doubtful verdict, and no use-time check that contradicted them
+    (YED-410). Fails closed: an unread verdict or check is not a clean one."""
+    kept, _, _ = retrieve.hold_doubtful(rows)
     if any(c.get("_doubt") for c in kept):
         raise NoData("the claims' judge verdicts could not be read, so doubtful ones cannot be left out")
-    return kept, held
+    wrong = {cid for cid, (outcome, _) in fetch_checks([c["id"] for c in kept]).items() if outcome == "contradicted"}
+    kept = [c for c in kept if c["id"] not in wrong]
+    return kept, len(rows) - len(kept)
+
+
+def fetch_checks(ids) -> dict[str, tuple[str, str]]:
+    """claim id -> (outcome, when) of its newest use-time check. Claims never checked are absent. Raises NoData."""
+    out = {}
+    for chunk in _chunks(sorted(set(ids))):
+        for c in _get(f"/claim_current?select=id,last_check_outcome,last_checked_at&last_check_outcome=not.is.null"
+                      f"&id={_in(chunk)}") or []:
+            if c.get("last_check_outcome"):
+                out[c["id"]] = (c["last_check_outcome"], c.get("last_checked_at") or "")
+    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -325,7 +343,12 @@ def fetch_room_graph(rooms: list[dict], companies: list[dict]) -> dict:
     for row in links:
         if row["claim_id"] in held:
             doubtful[row["entity_id"]] = doubtful.get(row["entity_id"], 0) + 1
-    return {"topic_theme": topic_theme, "company_ids": by_name, "claims": claims, "doubtful": doubtful}
+    ids: dict[str, list[str]] = {}
+    for row in links:
+        if row["claim_id"] in kept:
+            ids.setdefault(row["entity_id"], []).append(row["claim_id"])
+    return {"topic_theme": topic_theme, "company_ids": by_name, "claims": claims, "doubtful": doubtful,
+            "claim_ids": ids, "checks": fetch_checks(kept)}
 
 
 def fetch_relations() -> dict:
@@ -609,6 +632,28 @@ def room_theme(room: dict, rg: dict, names: dict) -> tuple[str | None, str | Non
     return sweep_seed.match_theme(" ".join([room["title"], *room["topics"]]), names)
 
 
+def room_claims(rooms: list[dict], rg: dict) -> list[dict]:
+    """One row per room: the ids of the claims the brief counted for it. Ids only, never claim text."""
+    ids = rg.get("company_ids", {})
+    out = []
+    for r in rooms:
+        cos = {ids[c.strip().lower()] for c in r["companies"] if c.strip().lower() in ids}
+        out.append({"room": r["name"], "date": r["date"].isoformat(),
+                    "claim_ids": sorted({x for co in cos for x in rg.get("claim_ids", {}).get(co, [])})})
+    return out
+
+
+def checks_line(rooms: list[dict], rg: dict, today: date) -> str:
+    """How much of what this section counts was checked against the web lately (YED-410)."""
+    used = {c for r in room_claims(rooms, rg) for c in r["claim_ids"]}
+    since = (today - timedelta(days=CHECK_DAYS)).isoformat()
+    recent = [o for c, (o, at) in rg.get("checks", {}).items() if c in used and at[:10] >= since]
+    return (f"Checked against the web in the last {CHECK_DAYS} days: {len(recent)} of these {len(used)} claims "
+            f"({recent.count('confirmed')} still right, {recent.count('updated')} out of date, "
+            f"{recent.count('unverifiable')} could not be settled). Baseline: 0, if nobody checks. Most claims do not go "
+            f"stale; /market-brief Step 2 checks the ones that do.")
+
+
 def render(d: dict) -> str:
     mon, sun, as_of = d["mon"], d["sun"], d["as_of"]
     last_week = iso_label(as_of)
@@ -695,10 +740,13 @@ def render(d: dict) -> str:
                 L.append(f"  - Companies: {_names(r['companies'], 8)}. The graph knows {len(known)} of "
                          f"{len(r['companies'])} by name, with {claims} claims about them (baseline: 0 of "
                          f"{len(r['companies'])}, a room the graph has never seen)."
-                         + (f" Left out: {held} more, because the cited page does not support them or could not be read."
+                         + (f" Left out: {held} more, because the cited page does not support them or could not be read, or a later "
+                            f"check contradicted them."
                             if held else ""))
             elif not r["ref"]:
                 L.append("  - No triage manifest yet, so no topics or companies to look up.")
+        if rg.get("claims"):
+            L += ["", checks_line(rooms, rg, d["today"])]
         L.append("")
 
     # 3 Themes moving
@@ -912,11 +960,16 @@ def assert_clean(text: str) -> None:
 
 
 def build(root: str, isoweek: str, today: date, sweeps_dir: str | None,
-          sync_failed_at: str | None = None, mirror_from: str | None = None) -> str:
+          sync_failed_at: str | None = None, mirror_from: str | None = None, claims_out: str | None = None) -> str:
     d = gather(root, isoweek, today, sweeps_dir)
     d["sync_failed_at"], d["mirror_from"] = sync_failed_at, mirror_from
     text = render(d)
     assert_clean(text)
+    if claims_out:
+        rg = d["room_graph"] if isinstance(d["room_graph"], dict) else {}
+        rows = room_claims(d["rooms"], rg) if isinstance(d["rooms"], list) else []
+        with open(claims_out, "w", encoding="utf-8") as fh:
+            json.dump({"week": isoweek, "rooms": rows}, fh, ensure_ascii=False, indent=1)
     return text
 
 
@@ -929,6 +982,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--root", default=ROOT, help="checkout whose Event Content/ and .claude/.state/ are read")
     ap.add_argument("--sweeps", metavar="DIR", help="directory of theme-sweeper manifests (*.json)")
     ap.add_argument("--out", help="output path (default .claude/.state/market-briefs/market-brief-<week>.md)")
+    ap.add_argument("--claims-out", metavar="F.json", help="(YED-410) also write the ids of the claims the rooms section "
+                    "counted, for substrate.py checks-due")
     ap.add_argument("--sync-failed-at", metavar="TIME", help="the pre-brief input sync failed at TIME (run-job.sh)")
     ap.add_argument("--mirror-from", metavar="TIME", help="last good input sync, printed with --sync-failed-at")
     a = ap.parse_args(argv)
@@ -939,7 +994,7 @@ def main(argv: list[str]) -> int:
     except ValueError as e:
         ap.error(str(e))
     try:
-        text = build(os.path.abspath(a.root), week, today, a.sweeps, a.sync_failed_at, a.mirror_from)
+        text = build(os.path.abspath(a.root), week, today, a.sweeps, a.sync_failed_at, a.mirror_from, a.claims_out)
     except PIIRefusal as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -969,6 +1024,8 @@ def _stub_req(prod: dict, seen: list, fail: set = frozenset()):
         if op == "in":
             vals = [x.strip().strip('"') for x in val.strip("()").split(",")]
             return str(v) in vals
+        if op == "not":
+            return v is not None                      # not.is.null, the only form used
         if op == "is":
             return v is None
         if op == "neq":
@@ -1226,6 +1283,36 @@ def selftest() -> bool:
            "| research | 2 |" in brief(prod8))
         prod8["claim_current"] = []
         by_id[bad]["asserted_at"] = "2025-01-01T12:00:00+00:00"
+        # YED-410: use-time checks. The verdicts are clean here, so only the check can move the count.
+        by_id[bad]["judge_verdict"] = by_id["00000002-aaaa-4aaa-8aaa-000000000002"]["judge_verdict"] = None
+        plain = brief(prod8)
+        ok("checks: with none recorded, every claim counts and the line says 0",
+           "with 3 claims" in plain and "last 14 days: 0 of these 3 claims" in plain)
+        day = today.isoformat() + "T08:00:00+00:00"
+        for outcome, n in (("confirmed", 3), ("updated", 3), ("unverifiable", 3), ("contradicted", 2)):
+            prod8["claim_current"] = [{"id": bad, "last_check_outcome": outcome, "last_checked_at": day}]
+            tc = brief(prod8)
+            ok(f"checks: a claim last checked as {outcome} leaves {n} claims in the rooms",
+               f"with {n} claims" in tc and ("Left out: 1 more" in tc) == (outcome == "contradicted")
+               and f"last 14 days: {n - 2} of these {n} claims" in tc)
+        prod8["claim_current"] = [{"id": bad, "last_check_outcome": "confirmed", "last_checked_at": "2026-01-01T08:00:00+00:00"}]
+        ok("checks: an old check does not count as recent", "last 14 days: 0 of these 3 claims" in brief(prod8))
+        unread = brief(prod8, {"claim_current"})
+        ok("checks: if the checks cannot be read, no claim is counted", "with 3 claims" not in unread
+           and "Claims about them were not counted" in unread)
+        prod8["claim_current"] = [{"id": bad, "last_check_outcome": "contradicted", "last_checked_at": day}]
+        ids_file = os.path.join(tmp, "ids.json")
+        spine_client.req = retrieve.req = _stub_req(prod8, [])
+        build(tmp, "2026-W47", today, None, claims_out=ids_file)
+        with open(ids_file, encoding="utf-8") as fh:
+            handed = json.load(fh)
+        ok("checks: --claims-out holds exactly the counted ids, no claim text",
+           sum(len(r["claim_ids"]) for r in handed["rooms"]) == 2 and bad not in json.dumps(handed)
+           and {k for r in handed["rooms"] for k in r} == {"room", "date", "claim_ids"})
+        import substrate
+        ok("checks: the 14 days here and in substrate.checks_due are the same", CHECK_DAYS == substrate.CHECK_DAYS)
+        prod8["claim_current"] = []
+        by_id[bad]["judge_verdict"], by_id["00000002-aaaa-4aaa-8aaa-000000000002"]["judge_verdict"] = verdict, "unsupported"
         ok("doubtful: a claim older than the window changes no week", "| research | 2 |" in brief(prod8))
         by_id[bad]["asserted_at"] = "2026-11-12T12:00:00+00:00"
         cell = {"theme_id": "x", "iso_week": "2026-W46", "facts": 1}
