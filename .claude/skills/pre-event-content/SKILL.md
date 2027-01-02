@@ -21,7 +21,7 @@ by the event-research skill). The skill reads from the brief — it does not do 
 **Craft references (load when entering the relevant step; the `alex:*` ones are plugin skills, invoked via the Skill tool):**
 - `alex:brand-storytelling` — narrative arcs, "5-second moment," movement framing → used in Step 2 + Step 3
 - `alex:message-architecture` — Promise → Proof → Hook → CTA, hook formulas → used in Step 3
-- `.claude/skills/content-patterns/visual-briefs.md` — carousel-as-narrative pattern, four arcs, per-slide schema, quality gates → used in Step 3b
+- `.claude/skills/content-patterns/visual-briefs.md` — creative directions, how Alex steers them, carousel arcs, quality gates → used in Step 3b
 - `alex:cold-email-personalization` (+ its `assets/`) — custom-signal openers, scoring rubric, QA checklist → used in Step 4
 
 The imported skills *augment* but do **not override** the existing reference files. When guidance conflicts (e.g., voice rules), `content-style-guide.md` and `content-anti-patterns.md` win. Imported skills supply structure and rigor; the references supply Alex's voice.
@@ -91,7 +91,7 @@ with `--no-graph`.
 
 **When:** Sunday (or week-open) post covering events for **the coming week only**.
 **Input:** Multiple event research briefs (one per event that week).
-**Sources = the briefs only (Alex, 2026-09-27).** The room block and any `--ask` call never feed the roundup. Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
+**Sources = the briefs only (Alex, 2026-09-27), plus the light check for Alternative events (Alex, 2027-01-02).** The room block and any `--ask` call never feed the roundup. Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
 **Length:** Long-form, up to the 3,000 cap. Each event unit gets the room it needs; no target below the cap.
 
 > **The roundup's job is to SET THE TABLE — not to take a side (rule added 2026-05-30, Upcoming Week post review).** This is the single most important thing about this format. The roundup calls out the topics, gives a brief state-of-the-union, and surfaces the genuine tensions in the field — **without taking a position on them.** Per the stance-license rule in `content-style-guide.md`: a viewpoint needs room for context + analysis to be worth anything, and a synopsis has none. **A hot take in a synopsis = zero value** (social-media slop / unearned posturing). Bold POV is deferred to the per-event and post-event posts, where there's space to earn it. Do NOT editorialize, do NOT declare winners, do NOT append a clever interrogation ("the number worth interrogating: X") to a synopsis — see `content-anti-patterns.md` (editorial kicker, taking-sides, self-as-protagonist).
@@ -108,7 +108,9 @@ HOOK — Lead with the REAL, NAMED, CURRENT frame (e.g., "It's NYC Tech Week") a
        Model: "Hundreds of events for NYC Tech Week — the seven worth watching are…"
        (NOT "Seven rooms on my calendar…" — that centers Alex and reads as a brag.)
 
-FOR EACH EVENT (set the table — tight):
+Group the post by day. Within a day: Going, then Pending, then Alternative.
+
+FOR EACH GOING EVENT (set the table — tight):
   - Event name + date + format (in-person / virtual)
   - 2-3 sentence synopsis = TOPIC + brief STATE OF THE UNION + the genuine TENSION
     that already exists in the field:
@@ -119,20 +121,31 @@ FOR EACH EVENT (set the table — tight):
     * Then STOP. No verdict, no "here's what I'd ask," no editorial kicker.
   - **Learn-More Set: 3–5 curated resources** (papers, company announcements, speaker writing, publications on the topics/tech/companies/people) → first comment; mandatory every post; **≤1,250 chars per comment** (Learn-More first, sources as a reply; see `content-style-guide.md` → The Learn-More Set)
 
-EVENTS PENDING (if any):
+PENDING EVENTS, under their day (if any):
   - At least one line for EVERY Pending event (applied / waiting on approval). Tag the event
     team where you can: tagging Pending events here has gotten Alex approved for them (2026-11-09).
   - Same table-setting treatment, lighter touch. In the roundup, never state which events Alex will attend, Going or Pending (FID-07).
 
+OTHER GREAT EVENTS, closing their day (if any):
+  - Close that day's events with one line: "Other great events to check out on [Day]:", then
+    each Alternative event with what it is and who it is for. Tag the host where you can.
+  - Why: readers have different interests, and not everyone gets into every event. Present
+    these as good options in their own right, never as leftovers or events Alex is skipping.
+  - A day with only Alternative events still gets this line, as "Great events to check out on [Day]:".
+  - Facts come from the light check in Step 3, run once for the whole week. No synopsis, no
+    tension, and no carousel slide of their own.
+
 CTA:
   "If you can't make it or aren't in the NYC area but have a question you wish you could
-  ask — connect, message me and I'll ask it. If you're going, happy to connect before,
-  don't hesitate to say and I'll see you there."
+  ask, connect and message me. If I'm in the room, I'll ask it. If you're going to any of
+  these, say so, happy to connect before."
+  (Conditional since 2027-01-02: the post now lists events Alex won't be at. Never promise
+  to ask a question or meet someone at a specific event.)
 ```
 
 **Scope discipline (added 2026-05-30):**
 - **This week only.** Events outside the coming week (e.g., the following week) do NOT belong in this roundup — drop them or hold for the next one.
-- **Going and Pending events only.** Going events lead; every Pending event still gets at least one line (2026-11-09). An event Alex has dropped comes out. (This is exactly what the `steering-interview` Q3/Q4 captures before generation.)
+- **Going, Pending and Alternative events.** Going events lead; every Pending event still gets at least one line (2026-11-09); Alternative events close their day, under the heading above. Before drafting, check every candidate event against the three calendars: one that is on none of them comes out. If a calendar can't be read, say so in the hand-off.
 
 **Generate 3 variants by reader** (Alex, 2026-12-02; `three-model-content-loop.md` §1): **A** for hiring managers and potential buyers (commercial judgment), **B** for sales and technical leaders in AI (practitioner depth), **C** speaks to the reader (plain language, every term explained). The roundup still sets the table in all three: the readers change the altitude, not the stance. *(Connection notes stay at 2, A/B, anchored to two signal types.)*
 
@@ -140,7 +153,7 @@ CTA:
 - One clear point per synopsis, with enough support to deliver the research; every metric carries its baseline
 - **Each synopsis SETS THE TABLE — states the topic + state-of-union + a field tension, takes no side, and ends without an editorial kicker** (the highest-priority check for this format)
 - **Decentered self — the events/field are the subject, not Alex; no "I/me" that reads as a brag** (scan every first-person word and cut the ones that center Alex)
-- **Scope correct — only this week; Going events lead, every Pending event has at least one line**
+- **Scope correct — only this week; Going events lead, every Pending event has at least one line, every confirmed Alternative event is listed under its day or named in the hand-off as cut for space**
 - Each synopsis passes the "So What?" test *without* needing a hot take to get there
 - 2-5 relevant hashtags at the end
 - Emoji used sparingly as structural markers
@@ -156,10 +169,19 @@ CTA:
 **Day shape (2026-11-09):**
 - **The Going event is the main post.** Everything in the structure below is about it.
 - **That day's Pending events** go at the end, under the exact line `Additional notable events today:`, one or two lines each.
-- **A day with no Going event** (nothing confirmed): every event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all.
-- Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending event, and never a list of which events Alex will attend.
+- **That day's Alternative events** (Alex, 2027-01-02) follow the Pending ones in the same block, one or two lines each: what the event is and who it is for. These are events he does not plan to attend but wants to share with the community.
+- **A day with no Going event** (nothing confirmed): every Pending event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all. Alternative events stay in the closing block. A day with only Alternative events gets no day post.
+- Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending or Alternative event, and never a list of which events Alex will attend. Never say he is skipping one.
 
-**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap.
+**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap. Alternative events never hold this gate: they need only the light check below.
+
+**Once the gate passes, find the Alternative events and light-check them.** This runs in the parent session, which holds the calendar connector.
+1. List the events for the day (day post) or the week (The Upcoming Week) on the Google Calendar named exactly "Alternative Events" (get its ID from `list_calendars`). If it can't be found or read, say so in the hand-off; never report it as "none". Skip any event that is also on the Going or Pending calendar that day.
+2. Send one `alex:research-analyst` dispatch for all of them, passing only each event's public title, date and event URL. It confirms from the event page or the host's own site: still on, date, host, speaker (if any), topic, intended audience and how to get in (open, approval, waitlist, sold out, invite-only), with a source URL per fact.
+3. Put each fact and its URL in the claim ledger (`three-model-content-loop.md` §2), so the editors and the source check can see it (FID-03). Leave out any fact it can't confirm. Leave out an event that is cancelled, moved to another day, can't be confirmed, or is sold out or invite-only, and name it in the hand-off. Say so in the line when an event needs approval or has a waitlist.
+4. Over the 3,000 cap (either post): trim the variant's own body first if only that variant is over. Otherwise shorten the Alternative lines, then drop them (approval and waitlist events first) and name them in the hand-off, before touching the Pending lines. Remove a heading left empty.
+
+The Upcoming Week usually runs first: its ledger, with the source URLs, is in the audit toggle of its Notion draft. A day post still does step 1, reuses those facts, reconfirms that each event is still on and open, and runs the full check on any event added since. Alternative events appear in The Upcoming Week (Step 2), the LinkedIn day post and the day post's carousel: not in X drafts or the first comment. They get no `/event-deep-research` run, Notion Event page, connection notes or prepared questions.
 
 > **This post is the FIRST HALF of a deliberate two-part arc (rule added 2026-09-11 — canonical: `content-style-guide.md` → "The pre→post arc").** Structure it **macro → micro → implications**:
 > 1. **Table-set the topic** — its current state, the trends, the recent developments.
@@ -209,7 +231,7 @@ Every variant carries the same `Additional notable events today:` tail. Present 
 
 ### Quality Checks
 - **Sequencing gate passed:** research was complete for every Going and Pending event that day before drafting
-- **Day shape:** the Going event is the main post, and the Pending events sit under `Additional notable events today:`
+- **Day shape:** the Going event is the main post, and the Pending events, then the light-checked Alternative events, sit under `Additional notable events today:`. With no Going event, the Pending events share the body and only Alternative events sit under that line
 - **3 variants by reader:** A hiring managers and buyers, B sales and technical leaders, C the general reader; same evidence
 - One thesis with enough support to deliver the research; every metric carries its do-nothing baseline; sources stay in the Notion draft
 - **First comment (≤1,250 chars): 3–5 verified Learn-More resources, each with a few words on why to click, plus the Hub long-read link once the page exists and a verified callback to a prior post when one fits** (PLAT-03; Alex, 2026-12-02, amended 2026-12-04). No second Sources comment. Scheduled posts ship with no comment
@@ -223,19 +245,26 @@ Every variant carries the same `Additional notable events today:` tail. Present 
 
 ---
 
-## Step 3b: Generate Visual Carousel Brief
+## Step 3b: Offer creative directions, then build the one Alex picks
 
-For each LinkedIn post (Upcoming Week and/or Pre-Event), generate a single
-**3-5 slide carousel brief** that tells the post's thesis through different
-perspectives.
+Every LinkedIn post ships with supporting creative; the idea picks its form and Alex steers it
+(Alex, 2027-01-02). The rule, the order and the format of a direction live in
+`.claude/skills/content-patterns/visual-briefs.md` → *Default output* and *Option framework*. This step
+is **not optional**. DMs and prepared questions get no creative.
 
-**Day-post carousels (2026-11-09):** every slide is about the Going event,
-except the **last slide**, which highlights the day's other notable events
-(the Pending ones). On a day with no Going event, give each event equal space.
+**First pass (after Step 5.5 has ranked the variants):** read that file, write two or three directions for
+the #1 variant, and include them in the Step 6 payload under `## Creative directions`, with
+`⟦carousel-link⟧` on the line after them. No brief and no
+render yet; carry on with the remaining steps.
 
-This step is **not optional**. Every LinkedIn post deliverable ships with its
-carousel brief embedded in the same Notion page body. DMs and prepared questions
-do not get carousels — they are private artifacts.
+**Second pass (after Alex's direction):** follow `visual-briefs.md` → *Finishing a waiting draft*. If the
+chosen form is a carousel, Steps 3b.1 to 3b.4 shape its brief. For any other form, the brief is short: what it
+shows, style, exact text and numbers, sources, alt text.
+
+**Day posts:** the creative is about the Going event. The day's other notable events (Pending, then
+Alternative) go on the last slide of a carousel; in any other form they stay in the post text. On a day with
+no Going event, give each Pending event equal space and keep Alternative events on the last slide, or in the
+post text for any other form.
 
 ### Step 3b.1: Read the canonical pattern
 
@@ -276,7 +305,7 @@ brief.
 
 ### Step 3b.3: Draft the carousel brief
 
-Produce exactly one carousel brief per LinkedIn post, in the output schema
+For a post whose chosen form is a carousel, produce one carousel brief in the output schema
 defined at the bottom of `visual-briefs.md`. The brief must include:
 
 - The arc name (one of the four)
@@ -309,29 +338,15 @@ the carousel brief. If any gate fails:
 Do NOT ship a brief with a flagged gate. The gate exists because that failure
 mode is repeating across runs.
 
-### Step 3b.5: Render the visual with Claude design (default; rewritten 2026-09-19, YED-200)
+### Step 3b.5: Make the creative (only after Alex's direction)
 
-**Do not restate rendering mechanics here.** The one source of truth is
-`../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) + Gemini (pictorial)`
-and its `### Export` subsection. This step only says when to run it and what to hand over.
-
-After Step 6 writes the Content Draft (post + embedded brief) to Notion:
-1. Offer the **four format options** from visual-briefs.md (2 singles + 3-slide +
-   5-slide carousel); let Alex pick, or generate the recommended option.
-2. **Structured / label-dense visuals** (diagrams, matrices, stat cards, carousels): Claude authors
-   a self-contained HTML/SVG design at 4:5 and exports it to PDF/PNG per the Execution section.
-   Claude renders exactly what is authored, so labels and numbers stay intact.
-3. **Pictorial imagery** (conceptual, editorial, photographic; no dense labels): Gemini.
-4. Save the final rendered PDF/HTML in the event folder (final outputs only) and link it from the
-   Notion Content Draft: a one-operation `notion-writer` payload, `update` on the draft's page id
-   (already in the manifest from Step 6) with `content_updates`: `old_str` = `⟦carousel-link⟧`,
-   `new_str` = `**Carousel (rendered):** <path>` + a blank line + `⟦carousel-link⟧` (`key` =
-   `carousel:<event-slug>:<n>`, same manifest and loop as Step 6).
+Follow `../content-patterns/visual-briefs.md` → *Finishing a waiting draft*. Do not restate it here: it covers
+the rough, the check, the final, publishing and the Notion update for every form.
 
 ### Step 3b.6: Other rules
 
 - **The brief is the artifact.** When the post is reviewed, the brief is
-  reviewed alongside it. They are one Content Draft, not two. The brief stays
+  reviewed alongside it. They are one Content Draft, not two. Once written, the brief stays
   in the Notion page body as the human-readable reference even after the
   render runs, because Alex may want to iterate later (edit the HTML, re-export).
 - **Voice propagation.** If `update-voice-and-style.md` runs and updates the
@@ -339,7 +354,7 @@ After Step 6 writes the Content Draft (post + embedded brief) to Notion:
   same pass. They are paired.
 - **Tool routing field is metadata, not execution.** The "Tool:" line per slide
   describes visual-mode intent for human reference. **Execution is Claude design, or
-  Gemini for pictorial imagery** (see visual-briefs.md `## Execution`).
+  Higgsfield for images and video** (see visual-briefs.md `## Execution`).
 
 ---
 
@@ -606,8 +621,8 @@ text into `notion-create-pages` by hand.
      its own run of paragraphs under a bold label; the format blocks shown below are layout guides,
      not fences to copy. The validator refuses a code fence in any `linkedin_*` draft, and a
      Content Drafts create with no `Content Type`.
-   - every post draft's body ends with the line `⟦carousel-link⟧`, the marker Step 3b.5
-     inserts the rendered-carousel link before (the writer edits only at parent-chosen markers; it does not use `insert_content`)
+   - every post draft carries the line `⟦carousel-link⟧` directly after its `## Creative directions`, the marker
+     where the finished creative is inserted (the writer edits only at parent-chosen markers; it does not use `insert_content`)
 2. **Validate:** `python3 .claude/scripts/notion_payload.py <payload>` must print `VALID`. Fix the
    payload, never the validator.
 3. **Dispatch `notion-writer`** (`model: sonnet`) with the payload path. Show its created / skipped /
@@ -615,7 +630,7 @@ text into `notion-create-pages` by hand.
    Then **verify:** `python3 .claude/scripts/notion_readback.py <payload>` must print `PASS`. Run it right after the writer returns (a later write to the same page shows up as a diff). A `FAIL` row means that write is not done: fix the operation and re-dispatch it, never edit the page by hand (YED-286, YED-380).
    If the writer itself is unavailable, stop: do not write inline. Keep the payload, tell Alex which drafts are unwritten, and re-dispatch when the writer is back (CLAUDE.md invariant 5). Report it in Step 7.
 
-> **Visual carousel persistence rule (revised 2026-05-12):** Every LinkedIn post Content Draft (`linkedin_post_pre`, `linkedin_post_post`, `linkedin_post_synthesis`) MUST include the Step 3b carousel brief in the same page body, appended below the post copy under a `## Visual Brief — N-slide carousel` H2. The brief is one 3-5 slide carousel, not three single-image briefs — see `.claude/skills/content-patterns/visual-briefs.md` for the canonical shape. The carousel brief lives with the post it supports so Alex has both the copy and the per-slide prompts in one place. Step 3b.5 renders the carousel with Claude design (Gemini for pictorial imagery). The brief remains in the page body for human reference and for later iteration. If Step 3b was skipped for a given post, that's a Step 3b execution gap, not a Step 6 schema gap — go back and run it.
+> **Creative persistence rule (revised 2027-01-02):** every LinkedIn post Content Draft (`linkedin_post_pre`, `linkedin_post_post`, `linkedin_post_synthesis`) MUST carry its `## Creative directions` in the same page body, below the #1 variant. After Alex picks one, the brief for the chosen form is added to the same page (Step 3b.5). If the directions are missing, that is a Step 3b gap: go back and run it. A draft with directions and no render is correct until Alex answers.
 
 **Room-claim usage (YED-567, YED-577), after `notion_readback.py` prints `PASS`, unless `--no-graph`.** A
 `--no-graph` run registers and logs nothing.
@@ -652,7 +667,7 @@ pairs from `content` to `published` in place. Don't automate this step.
 "Event": [relation to all events mentioned in the post]
 "Topics": [relation to all topics across events]
 ```
-Page body: the approved post variant + **the Step 3b carousel brief appended under a `## Visual Brief — N-slide carousel` H2** (one 3-5 slide carousel using one of the four arcs from `visual-briefs.md`). For The Upcoming Week roundup, the default arc is Arc 4 — One Question, Five Perspectives, with one slide per event.
+Page body: same order as the day post below (#1, its directions, `⟦carousel-link⟧`, then #2 and #3 in toggles). If Alex picks a carousel for The Upcoming Week, the usual arc is Arc 4, one slide per event.
 
 **Pre-Event LinkedIn post:**
 ```
@@ -665,7 +680,7 @@ Page body: the approved post variant + **the Step 3b carousel brief appended und
 "People": [relation to people mentioned]
 "Topics": [relation to topics covered]
 ```
-Page body, in this order (`three-model-content-loop.md` §6): blocking flags (only if any) → the #1 variant with its reader, character count, vote line and a one-line reason it won → **the Step 3b carousel brief appended under a `## Visual Brief — N-slide carousel` H2** (one 3-5 slide carousel using one of the four arcs from `visual-briefs.md`). Arc selection per Step 3b.2 — match the post's argument structure to the right arc (data-anchored → Arc 1; multi-speaker panel → Arc 4; change-over-time → Arc 3). Then #2 and #3 in toggles (each with its `Additional notable events today:` tail), the Step 3 walk-in line, and a collapsed audit toggle (applied and rejected edits, the claim ledger, sources).
+Page body, in this order (`three-model-content-loop.md` §6): blocking flags (only if any) → the #1 variant with its reader, character count, vote line and a one-line reason it won → **the Step 3b directions under a `## Creative directions` H2**, then the line `⟦carousel-link⟧`. Then #2 and #3 in toggles (each with its `Additional notable events today:` tail), the Step 3 walk-in line, and a collapsed audit toggle (applied and rejected edits, the claim ledger, sources).
 
 **Speaker/Host Connection Request Notes (one page per person):**
 ```
@@ -733,8 +748,8 @@ Page body: the compiled question list from Step 5
 ## Pre-Event Content Complete: [Event Name]
 
 ### Generated
-- The Upcoming Week: [Yes/No] ([X] events covered) + carousel brief ([N] slides, Arc [name])
-- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + carousel brief ([N] slides, Arc [name]); Pending events listed: [count]
+- The Upcoming Week: [Yes/No] ([X] events covered; Alternative events listed: [count, plus any left out and why, or "calendar not read"]) + [N] creative directions ([forms]), waiting for Alex / chosen: [form]
+- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + [N] creative directions ([forms]), waiting for Alex / chosen: [form]; Pending events listed: [count]; Alternative events listed: [count, plus any left out and why, or "calendar not read"]
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled

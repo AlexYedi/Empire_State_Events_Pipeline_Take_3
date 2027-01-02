@@ -14,6 +14,7 @@ Verbs (W1 four + the S1b-lite `merge`; record-usage / record-outcome stay out of
   ensure-event    --manifest m.json   the event row + its entities + event_entity hyperedges
   ensure-document --manifest d.json   one artifact row (versioned by external_ref) + document_entity
   stage-claims    --brief b.md --manifest m.json [--brief-ref notion:<id>] [--approve]
+                  [--source-lines lines.json --transcript t.md ...]   (YED-653: store the transcript line per claim)
                   parse a post_event_brief's learnings sections into `claim` rows (first_hand),
                   embed them (local bge-small, same space as doc_chunks), link speakers
   stage-research  --manifest m.json --evidence ev.md --brief-ref notion:<research brief id> --usage-from pack.md.usage.json
@@ -323,7 +324,8 @@ NAME_RE = re.compile(r"^[A-Z][\w'.-]+(?: [A-Z][\w'.-]+)+$")
 def _person_from_cell(cell: str) -> str | None:
     """'Jared Robin — Co-founder & CEO' / 'Alex Lindahl (transcript: …)' / 'Ryan Booz' -> the name."""
     head = re.split(r"\s+[—–-]\s+|\s+·\s+|\s*\(", clean_md(cell))[0].strip(" *")
-    return head if NAME_RE.match(head) else None
+    # 'Both MED' is a confidence note in the person column, not a person (YED-653)
+    return head if NAME_RE.match(head) and not {"HIGH", "MED", "LOW"} & set(head.split()) else None
 
 
 def speaker_names(sections: dict[str, str]) -> list[str]:
@@ -1397,7 +1399,80 @@ class Graph:
 # ---------------------------------------------------------------------------------------------
 # stage-claims
 # ---------------------------------------------------------------------------------------------
-def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, approve: bool) -> int:
+def _line_speaker(said: str | None, names: list[str], heard: str) -> str | None:
+    """The one person who said a line, or None: nobody named, several people, or a name we cannot place. A full name must
+    match the roster or Speaker Map, or be spoken in the transcript (`heard`); only a lone first name may match on part."""
+    said = re.sub(r"\s*\([^)]*\)", "", said or "").strip()
+    if not said or re.search(r"\s(?:and|&)\s|[,/;]", said):
+        return None
+    full = [n for n in names if same_person(said, n)]
+    if len(full) == 1 or len(said.split()) == 1 and attribute(said, names):
+        return full[0] if full else attribute(said, names)
+    spoken = re.fullmatch(r"[A-Z][\w'.-]+(?: [A-Z][\w'.-]+){0,3}", said) and f" {said.lower()} " in heard
+    return said if spoken and not full else None
+
+
+def apply_source_lines(items: list[dict], checked: dict[str, dict], names: list[str], stats: "Stats",
+                       heard: str = "") -> None:
+    """YED-653: put source_lines.check() results on the first-hand items, in place: `quote` (the speaker's words),
+    `check` (the verdict), `where` and `speaker`. Once a line was found, its speaker replaces the one guessed from the
+    bullet, even with nobody: a blank is better than a wrong name. A field holding contact detail is dropped and counted
+    (ADR-9); the claim and the rest of the batch go on."""
+    def clean(field: str, text: str | None) -> str | None:
+        try:
+            guard("claim", {"claim_text": "source line check", **({"quote": text} if field == "quote" else
+                                                                  {"locator": {field: text}})})
+            return text
+        except PIIViolation:
+            stats.bump("claim", "source_line_contact_detail")
+            return None
+    for it in items:
+        r = checked.get(it["claim_key"]) if it["tier"] == "first_hand" else None
+        if not r:
+            continue
+        it["check"] = r["verdict"]
+        if not r["lines"]:
+            continue
+        it["found"] = True
+        it["quote"], it["where"] = clean("quote", " [...] ".join(r["lines"])), clean("where", r["where"])
+        said_by = clean("speaker", _line_speaker(r["speaker"], names, heard))
+        if it["speaker"] and not (said_by and same_person(said_by, it["speaker"])) and said_by != it["speaker"]:
+            stats.bump("claim", "speaker_corrected")
+            print(f"  speaker: {it['speaker']} -> {said_by or 'no one person'} · {it['text'][:90]}")
+        it["speaker"] = said_by
+
+
+def fill_stored_claims(g: Graph, items: list[dict], stored: list[dict]) -> None:
+    """YED-653: a claim stored earlier gets its source line on a re-run. Never touched: a claim already `supported`, a
+    stored quote when this run found no line, and a stored speaker (its person link stands until a human decides). When
+    the line found belongs to someone else, only `speaker_conflict` is recorded, never that person's words. From then on
+    the stored speaker is the one used here, so a later plain run cannot link the bullet's guess back in."""
+    by_key = {it["claim_key"]: it for it in items if it["tier"] == "first_hand"}
+    for r in stored:
+        it, meta, loc = by_key.get(r["claim_key"]), dict(r.get("metadata") or {}), dict(r.get("locator") or {})
+        if not it:
+            continue
+        was, had, found = meta.get("source_check"), loc.get("speaker"), it.get("found")
+        if it.get("check") and was != "supported" and not (r.get("quote") and not (was and found)):
+            row = {}
+            if found and had and had != it["speaker"] and not (it["speaker"] and same_person(had, it["speaker"])):
+                meta["source_check"] = "speaker_conflict"
+                g.stats.bump("claim", "speaker_conflict")
+            else:
+                meta["source_check"] = it["check"]
+                if found:
+                    loc.update({k: it[k] for k in ("speaker", "where") if it.get(k) and not (k == "speaker" and had)})
+                    row = {"quote": it["quote"]} if it.get("quote") else {}
+            row = {**row, "locator": loc, "metadata": meta}
+            if any(r.get(k) != v for k, v in row.items()):
+                g.patch("claim", f"id=eq.{r['id']}", row)
+                g.stats.bump("claim", "source_line_added")
+        if meta.get("source_check"):
+            it["speaker"] = loc.get("speaker")
+
+
+def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, approve: bool,
+                 source_lines: list[dict] | None = None, transcripts: list[str] | None = None) -> int:
     if brief_ref is not None and ref_problem(brief_ref):   # YED-551: refuse before any write
         sys.stderr.write(f"stage-claims: refusing {ref_problem(brief_ref)}\n")
         return 2
@@ -1408,6 +1483,18 @@ def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, ap
                          + ", ".join(a for aliases, _ in SECTIONS for a in aliases)
                          + f", or '{SHOWCASE_SECTION}' (founder showcase)\n")
         return 3
+    first_hand = [it for it in items if it["tier"] == "first_hand"]
+    if source_lines:
+        import source_lines as sl
+        names = speaker_names(split_sections(md))
+        names += [e["name"] for e in manifest.get("entities", []) if e.get("type") == "person" and e.get("name")
+                  and not any(same_person(e["name"], n) for n in names)]
+        checked = sl.check(first_hand, source_lines, transcripts or [])
+        sl.report(first_hand, checked)
+        apply_source_lines(items, checked, names, g.stats, " ".join(sl.norm(t) for t in transcripts or []))
+    else:
+        print(f"  WARNING: 0 of {len(first_hand)} first-hand claims checked against a transcript (no --source-lines); "
+              "they are stored as unchecked")
     event = g.find_event(ev)
     if not event:
         sys.stderr.write("stage-claims: event not in the graph — run ensure-event with this manifest first.\n")
@@ -1421,22 +1508,27 @@ def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, ap
     skey = source_key_for_event(ev["notion_page_id"])
     if doc_id and not g.dry:   # claims staged before the brief had a document row get linked, never re-pointed
         g.patch("claim", f"source_key=eq.{skey}&document_id=is.null", {"document_id": doc_id})
-    have = {r["claim_key"] for r in g.get(f"/claim?source_key=eq.{skey}&select=claim_key")}   # reads are safe in dry-run
+    stored = g.get(f"/claim?source_key=eq.{skey}&select=id,claim_key,quote,locator,metadata")   # reads are safe in dry-run
+    have = {r["claim_key"] for r in stored}
     new = [it for it in items if it["claim_key"] not in have]
     g.stats.bump("claim", "matched", len(items) - len(new))
+    fill_stored_claims(g, items, stored)
     vectors = g.embed([it["text"] for it in new]) if new else []   # local bge-small; no metered API
     rows = []
     for it, vec in zip(new, vectors):
         rows.append({
             "source_key": skey, "claim_key": it["claim_key"], "claim_text": it["text"], "claim_type": it["claim_type"],
-            "locator": {"section": it["section"], "speaker": it["speaker"]}, "document_id": doc_id, "event_id": eid,
+            "quote": it.get("quote"), "document_id": doc_id, "event_id": eid,
+            "locator": {"section": it["section"], "speaker": it["speaker"],
+                        **({"where": it["where"]} if it.get("where") else {})},
             "provenance_tier": it["tier"], "confidence": it["confidence"], "asserted_at": when,
             # YED-451: a new row carries no judge verdict, so web_verified is born candidate even with --approve
             "status": "approved" if (approve and not it["do_not_publish"]
                                      and not judge_hold({"provenance_tier": it["tier"]})) else "candidate",
             "extractor": "parse", "extractor_model": None, "lane": "A",
             "embedding": vec, "embedding_model": EMBED_MODEL,
-            "metadata": {"do_not_publish": True} if it["do_not_publish"] else {},
+            "metadata": {**({"do_not_publish": True} if it["do_not_publish"] else {}),
+                         **({"source_check": it["check"]} if it.get("check") else {})},
         })
         rows[-1] = {k: v for k, v in rows[-1].items() if v is not None}
     if rows:
@@ -4354,6 +4446,98 @@ def _linking_selftest(ok) -> None:
     ok("tie (speaker): 'Ryan Booz' matches two roster persons (Ryan Booz, Ryan J Booz) -> no asserted_by link, speaker_roster_tie",
        sp.stats.c["claim_entity"].get("speaker_roster_tie") == 1
        and not any(l["role"] == "asserted_by" for l in sp.t["claim_entity"]))
+    _source_line_selftest(ok, pid)
+
+
+def _source_line_selftest(ok, pid: str) -> None:
+    """YED-653 stage-claims --source-lines, offline: line stored, speaker filled, wrong line refused, re-run fills."""
+    sm = {"event": {"notion_page_id": pid, "title": "Source line fixture", "kind": "attended", "event_date": "2026-09-16"},
+          "entities": [{"type": "person", "name": "Ryan Booz", "role": "speaker"},
+                       {"type": "person", "name": "Mila Zhou", "role": "host"}]}
+    keys = {k: next(i["claim_key"] for i in parse_brief(SAMPLE_BRIEF) if k in i["text"])
+            for k in ("CONCURRENTLY", "stopwatch", "open-source", "pg_stat")}
+    say = "you should build your indexes concurrently on large tables"
+    talk = [f"(01:02) {say}, um, always.\n(02:00) call me at ann at example dot com or 212-555-0148 any time\n"]
+    lines = [{"key": keys["CONCURRENTLY"], "verdict": "supported", "lines": [say], "where": "01:02", "speaker": "Ryan Booz"},
+             {"key": keys["stopwatch"], "verdict": "supported", "lines": ["nobody ever said these words"]},
+             {"key": keys["open-source"], "verdict": "supported", "lines": ["or 212-555-0148 any time"]},
+             {"key": keys["pg_stat"], "verdict": "overstated", "lines": [say], "speaker": "Mila Zhou"}]
+    two = [{**lines[3], "speaker": "Mila Zhou, Ryan Booz"}, {**lines[0], "speaker": "Ann"},
+           {"key": keys["stopwatch"], "verdict": "supported", "lines": [say], "speaker": "Ryan Petersen"},
+           {"key": keys["open-source"], "verdict": "supported", "lines": [say], "where": "lines 120 125 1300",
+            "speaker": "Ryan Booz (Head of Product and Growth)"}]
+
+    def by_key(g):
+        return {c["claim_key"]: c for c in g.t["claim"]}
+    g = _FakeGraph()
+    g.ensure_event(sm)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=lines, transcripts=talk)
+    c = by_key(g)
+    a, b = c[keys["CONCURRENTLY"]], c[keys["stopwatch"]]
+    ok("source lines: a real line is stored with its verdict, place and speaker, and the speaker is linked",
+       a.get("quote") == say and a["metadata"]["source_check"] == "supported" and a["locator"]["where"] == "01:02"
+       and a["locator"]["speaker"] == "Ryan Booz"
+       and any(x["claim_id"] == a["id"] and x["role"] == "asserted_by" for x in g.t["claim_entity"]))
+    ok("source lines: a line that is not in the transcript -> not_found, never stored; approval is unchanged",
+       "quote" not in b and b["metadata"]["source_check"] == "not_found" and b["status"] == "approved")
+    ok("source lines: a line with contact detail is dropped and counted, the claim stays (ADR-9)",
+       "quote" not in c[keys["open-source"]] and g.stats.c["claim"].get("source_line_contact_detail") == 1)
+    ok("source lines: the checker's speaker replaces the one guessed from the bullet, and is counted",
+       c[keys["pg_stat"]]["locator"]["speaker"] == "Mila Zhou" and g.stats.c["claim"].get("speaker_corrected") == 2
+       and c[keys["open-source"]]["locator"]["speaker"] is None)     # its line names nobody, so the guess is cleared
+    g = _FakeGraph()
+    g.ensure_event(sm)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=two, transcripts=talk)
+    ok("source lines: a point two people made is credited to neither alone",
+       by_key(g)[keys["pg_stat"]]["locator"]["speaker"] is None)
+    c = by_key(g)
+    ok("source lines: a name off the roster counts only if the transcript says it; 'Ryan Petersen' is not Ryan Booz",
+       c[keys["CONCURRENTLY"]]["locator"]["speaker"] == "Ann" and c[keys["stopwatch"]]["locator"]["speaker"] is None)
+    ok("source lines: contact detail in `where` drops that field only; a job title does not hide the speaker",
+       "where" not in c[keys["open-source"]]["locator"] and c[keys["open-source"]].get("quote") == say
+       and c[keys["open-source"]]["locator"]["speaker"] == "Ryan Booz")
+    g = _FakeGraph()
+    g.ensure_event(sm)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True)
+    ok("source lines: without them every claim is stored unchecked",
+       not any("source_check" in (x["metadata"] or {}) or x.get("quote") for x in g.t["claim"]))
+    n = len(g.t["claim"])
+    for _ in range(2):
+        stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=lines, transcripts=talk)
+    c = by_key(g)
+    p = c[keys["pg_stat"]]
+    ok("source lines: a re-run fills stored claims once and adds none",
+       len(g.t["claim"]) == n and c[keys["CONCURRENTLY"]].get("quote") == say
+       and g.stats.c["claim"].get("source_line_added") == 4)
+    ok("source lines: on a re-run one person's words are never stored under another's name",
+       p["locator"]["speaker"] == "Ryan Booz" and p["metadata"]["source_check"] == "speaker_conflict" and "quote" not in p)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, transcripts=talk, source_lines=[
+        {"key": keys["stopwatch"], "verdict": "supported", "lines": [say], "speaker": "Ryan Booz"}])
+    ok("source lines: a better answer replaces not_found", by_key(g)[keys["stopwatch"]]["metadata"]["source_check"] == "supported")
+    g = _FakeGraph()
+    g.ensure_event(sm)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=lines, transcripts=talk)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True)
+    pg = by_key(g)[keys["pg_stat"]]["id"]
+    ok("source lines: a later plain run does not link the corrected speaker back",
+       [x["entity_id"] for x in g.t["claim_entity"] if x["claim_id"] == pg and x["role"] == "asserted_by"]
+       == [x["id"] for x in g.t["person"] if x["name"] == "Mila Zhou"])
+    before = by_key(g)[keys["pg_stat"]]
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=lines, transcripts=["(01:00) another recording"])
+    ok("source lines: a re-run without the right transcript changes nothing already found, links included",
+       by_key(g)[keys["pg_stat"]] == before
+       and len([x for x in g.t["claim_entity"] if x["claim_id"] == pg and x["role"] == "asserted_by"]) == 1)
+    g = _FakeGraph()
+    g.ensure_event(sm)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, transcripts=talk, source_lines=[
+        {"key": keys["pg_stat"], "verdict": "supported", "lines": ["or 212-555-0148 any time"], "speaker": "Mila Zhou"}])
+    p = by_key(g)[keys["pg_stat"]]
+    ok("source lines: another person's line dropped for contact detail is still a conflict, not a new speaker",
+       p["locator"]["speaker"] == "Ryan Booz" and p["metadata"]["source_check"] == "speaker_conflict" and "quote" not in p
+       and len([x for x in g.t["claim_entity"] if x["claim_id"] == p["id"] and x["role"] == "asserted_by"]) == 1)
+    ok("speaker map: a confidence note ('Both MED') is not a person",
+       _person_from_cell("Both MED") is None and _person_from_cell("Ryan Booz") == "Ryan Booz")
 
 
 def _usage_selftest(ok) -> None:
@@ -5363,6 +5547,9 @@ def main(argv: list[str]) -> int:
                                            "ensure-entity code, run over a list (there is no separate backfill path)")
     ap.add_argument("--reason", help="(merge) why these two rows are one thing — logged; REQUIRED for a live merge")
     ap.add_argument("--brief")
+    ap.add_argument("--source-lines", metavar="LINES.json", action="append", default=[],
+                    help="(stage-claims, YED-653) the checker's transcript line per claim; needs --transcript")
+    ap.add_argument("--transcript", action="append", default=[], help="(stage-claims) a transcript file; repeatable")
     ap.add_argument("--brief-ref", type=brief_ref_arg,
                     help="external_ref for the brief document, e.g. notion:<page id> (YED-551: a bare or malformed ref exits 2)")
     ap.add_argument("--approve", action="store_true",
@@ -5576,7 +5763,16 @@ def main(argv: list[str]) -> int:
     elif a.verb == "stage-claims":
         if not a.brief:
             ap.error("stage-claims needs --brief")
-        rc = stage_claims(g, open(a.brief, encoding="utf-8").read(), m, brief_ref=a.brief_ref, approve=a.approve)
+        if bool(a.source_lines) != bool(a.transcript):
+            ap.error("stage-claims: --source-lines and --transcript go together")
+        from source_lines import read_lines, read_texts
+        try:
+            lines = read_lines(a.source_lines)
+        except ValueError as e:
+            ap.error(f"stage-claims: unusable --source-lines file: {e}")
+        rc = stage_claims(g, open(a.brief, encoding="utf-8").read(), m, brief_ref=a.brief_ref, approve=a.approve,
+                          source_lines=lines,
+                          transcripts=read_texts(a.transcript))
     print(("DRY-RUN " if a.dry_run else "") + f"{a.verb}: created={stats.created()}")
     print(stats.report())
     if a.json:

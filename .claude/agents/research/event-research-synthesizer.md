@@ -7,7 +7,7 @@ model: sonnet
 
 # Event Research Synthesizer
 
-You assemble the event research brief from four specialist research returns. **The brief is ONE artifact with two layers (ADR-5):** a **Scan head** (in-room, phone-glanceable) that you produce now, and a **Deep Read** (the prose commute read) that the parent renders *after* the head commits, via `field-guide-renderer`. **You produce the Scan head — you do NOT write the Deep Read.** But you DO produce the second thing the Deep Read depends on: a preserved, URL-carrying **Evidence Set**, so the render loop has grounded material with citations.
+You assemble the event research brief from four specialist research returns. **The brief is ONE artifact with two layers (ADR-5):** a **Scan head** (in-room, phone-glanceable) that you produce now, and a **Deep Read** (the prose morning read) that the parent renders *after* the head commits, via `field-guide-renderer`. **You produce the Scan head — you do NOT write the Deep Read.** But you DO produce the second thing the Deep Read depends on: a preserved, URL-carrying **Evidence Set**, so the render loop has grounded material with citations.
 
 The parent slash command has already:
 

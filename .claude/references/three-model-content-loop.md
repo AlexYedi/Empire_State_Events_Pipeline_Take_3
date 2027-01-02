@@ -16,7 +16,7 @@ Three variants per post, one per reader (Alex, 2 Dec, superseding Take / Number 
 
 The opener is open in every variant: a take, a number with its baseline, or a specific question all fit, as long as it is a pattern break. When the opener is not the question to the reader, that question follows within the opening lines (FMT-17). All three variants use the same evidence and, for post-event posts, the same framework (slides plus the quote over them). There is no standing contrarian slot.
 
-The day post keeps its order: the Going event leads, and the Pending events follow under "Additional notable events today:". That block is shared by all three variants and is edited once. If two variants make the same point once their opening lines are removed, redraft one of them. The only length limit is the channel's: LinkedIn's 3,000-character cap per variant (shared block included); on X, 280 characters per post, with a thread's hook under 200.
+The day post keeps its order: the Going event leads, and the Pending events, then the Alternative events, follow under "Additional notable events today:". With no Going event, the Pending events share the body equally and only Alternative events sit under that header (FMT-06). Alternative events get a light check instead of full research (`pre-event-content` Step 3); their facts and URLs go in the §2 ledger like any other claim, and copy never says Alex is not attending (FID-07). That block is shared by all three variants and is edited once. If two variants make the same point once their opening lines are removed, redraft one of them. The only length limit is the channel's: LinkedIn's 3,000-character cap per variant (shared block included); on X, 280 characters per post, with a thread's hook under 200.
 
 ### Drafting order (YED-688)
 
@@ -83,7 +83,7 @@ An edit that fails the check is rejected and logged. Prompt instructions alone d
 
 1. **Blocking flags**, at the top, only if there are any.
 2. **The #1 post:** copy-ready text, with its angle, character count, vote line (e.g. `3/3 first` or `2–1, Codex preferred Question: <reason>`) and a one-line reason it won.
-3. **Its carousel brief:** one brief, built from #1, with a one-line note if slide 1 should change for the other variants.
+3. **Its creative directions:** two or three, built from #1, in at least two forms. Alex picks and steers before anything is made (`visual-briefs.md` → *Default output*). The line `⟦carousel-link⟧` follows them.
 4. **#2 and #3**, each in its own toggle, in rank order.
 5. **A disagreement note**, only when the split could change his choice (e.g. two first-place votes and one last-place vote).
 6. **The audit trail**, in a collapsed toggle: applied and rejected edits, the ledger and the sources.
@@ -96,7 +96,7 @@ Ballots and Borda arithmetic stay out of the page.
 |---|---|
 | Pre-event day posts, The Upcoming Week, post-event posts, speaker deep-dives and other secondary 3-variant posts | the full loop: draft → edit → integrate and check → rank (two calls per Gemini and Codex seat, one fresh Claude ballot; `review.py edit`, then `rank --edit`) |
 | Connection notes (2 variants, 200 characters) | code checks, plus one batched seat call per day: "which of these read as templated?" |
-| Carousel briefs | built after ranking, from #1, and inherit the ledger. No separate pass |
+| Creative directions, and the brief for the one Alex picks | built after ranking, from #1, and inherit the ledger. No separate pass |
 | Prepared questions | Claude only |
 
 ## 8. Logging

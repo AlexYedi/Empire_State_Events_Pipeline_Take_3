@@ -23,7 +23,7 @@ database gains, renames or drops a property, `notion-fetch` its schema and updat
   aren't gated by physical attendance).
   Google Calendar Event ID is the raw `event.id` from the GCal MCP response (NOT iCalUID).
   Equals Granola's `calendar_event.calendar_event_id` field — deterministic join for transcript pulls.
-  Populated automatically by `/check-new-events` → `/event-deep-research` Step 4 (inline Notion write).
+  Populated automatically by `/check-new-events` → `/event-deep-research` Step 4 (via `notion-writer`).
   Empty for events created before 2026-05-21 — `/post-event-content` falls back to title+date match
   when the property is empty (dual-path resolution).
 - **People** (11 props): Name (title), Current Title (text), Email (email), Phone Number (phone),
@@ -52,7 +52,7 @@ database gains, renames or drops a property, `notion-fetch` its schema and updat
   Themes (multi-select — added 2026-09-28, YED-208: the back-catalog index for prior-post callbacks; fixed list in
   `content-style-guide.md` → Variants and prior-post callbacks; post drafts only, roundups untagged),
   Format (select — documented 2026-09-28, voice v2: `clip` / `photo` / `motion` / `audio` / `poll` for
-  field-media and non-text posts, per `visual-briefs.md` 1/1/1 options; docs-first: `notion-fetch` the live
+  field-media and non-text posts, per `visual-briefs.md` creative directions; docs-first: `notion-fetch` the live
   DB and add or confirm the property/values before the first write that sets it, then add it to
   `notion-property-names.json` or `notion_payload.py` refuses it),
   Off the record (checkbox — added 2026-11-20, YED-389; RETIRED 2026-12-02, see the Events note above),

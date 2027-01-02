@@ -62,6 +62,20 @@ State` (from the recap), then the routing block. Never fill a gap from general k
 **Routing-only mode.** When the parent passes an existing brief and asks for routing-only, return just the routing
 block plus a ≤120-word note (sections used, what you chose not to route, any item you were unsure of). Same rules.
 
+**Source-lines mode** (Step 3.7b). The parent passes a claims file (`key`, `section`, `claim`, `speaker`) and the
+transcript files, and nothing else. Do not open the brief: the claims were written from it, so it proves nothing. For
+each claim find the passage, read around it, and copy the speaker's exact words. Automatic transcripts garble names,
+so try several search words. Return only a JSON array, one object per claim, no teaching contract:
+`{"key", "verdict", "lines", "where", "speaker", "why"}`.
+- `verdict`: `supported` (the words carry everything the claim says) · `overstated` (stronger or broader than what was
+  said, a hedge or a "just" dropped, or one person's example turned into a pattern) · `reworded` (words in quotation
+  marks that were not said) · `not_found` · `not_checkable` (our own analysis, or only on a slide). Judge the worst part.
+- `lines`: 1 to 3 passages copied word for word, 4 to 60 words each, from one person. Mark a cut with `...`, with at least 4 words on each side. Code looks each one up and
+  rejects any that is not there, so never tidy them. Keep the hedge in.
+- `speaker`: the name alone (no title or company) of who said it, worked out as in rule 2. Name everyone when several
+  people made the point. Use null when the transcript does not show it.
+- `where`: timestamp or line number. `why`: one sentence, needed for anything but `supported`.
+
 Then the teaching contract, short:
 - **What / why**: what you synthesized and the decision rule (completeness, content-derived attribution, no invention).
 - **Key concepts**: at most 3, each with its prior art.
