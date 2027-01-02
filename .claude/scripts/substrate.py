@@ -1433,6 +1433,7 @@ def apply_source_lines(items: list[dict], checked: dict[str, dict], names: list[
         it["check"] = r["verdict"]
         if not r["lines"]:
             continue
+        it["found"] = True
         it["quote"], it["where"] = clean("quote", " [...] ".join(r["lines"])), clean("where", r["where"])
         said_by = clean("speaker", _line_speaker(r["speaker"], names, heard))
         if it["speaker"] and not (said_by and same_person(said_by, it["speaker"])) and said_by != it["speaker"]:
@@ -1442,25 +1443,26 @@ def apply_source_lines(items: list[dict], checked: dict[str, dict], names: list[
 
 
 def fill_stored_claims(g: Graph, items: list[dict], stored: list[dict]) -> None:
-    """YED-653: a claim stored earlier gets its source line on a re-run. A claim already `supported` is never touched, and
-    a stored speaker is never replaced (its person link stands until a human decides): when the line belongs to someone
-    else, only `speaker_conflict` is recorded, never that person's words. From then on the stored speaker is the one used
-    here, so a later plain run cannot link the bullet's guess back in."""
+    """YED-653: a claim stored earlier gets its source line on a re-run. Never touched: a claim already `supported`, a
+    stored quote when this run found no line, and a stored speaker (its person link stands until a human decides). When
+    the line found belongs to someone else, only `speaker_conflict` is recorded, never that person's words. From then on
+    the stored speaker is the one used here, so a later plain run cannot link the bullet's guess back in."""
     by_key = {it["claim_key"]: it for it in items if it["tier"] == "first_hand"}
     for r in stored:
         it, meta, loc = by_key.get(r["claim_key"]), dict(r.get("metadata") or {}), dict(r.get("locator") or {})
         if not it:
             continue
-        was = meta.get("source_check")
-        if it.get("check") and was != "supported" and (was or not r.get("quote")):
-            had, row = loc.get("speaker"), {}
-            if had and it.get("quote") and not (it["speaker"] and same_person(had, it["speaker"])) and had != it["speaker"]:
+        was, had, found = meta.get("source_check"), loc.get("speaker"), it.get("found")
+        if it.get("check") and was != "supported" and not (r.get("quote") and not (was and found)):
+            row = {}
+            if found and had and had != it["speaker"] and not (it["speaker"] and same_person(had, it["speaker"])):
                 meta["source_check"] = "speaker_conflict"
                 g.stats.bump("claim", "speaker_conflict")
             else:
                 meta["source_check"] = it["check"]
-                loc.update({k: it[k] for k in ("speaker", "where") if it.get(k)})
-                row = {"quote": it["quote"]} if it.get("quote") else {}
+                if found:
+                    loc.update({k: it[k] for k in ("speaker", "where") if it.get(k) and not (k == "speaker" and had)})
+                    row = {"quote": it["quote"]} if it.get("quote") else {}
             row = {**row, "locator": loc, "metadata": meta}
             if any(r.get(k) != v for k, v in row.items()):
                 g.patch("claim", f"id=eq.{r['id']}", row)
@@ -4520,6 +4522,20 @@ def _source_line_selftest(ok, pid: str) -> None:
     ok("source lines: a later plain run does not link the corrected speaker back",
        [x["entity_id"] for x in g.t["claim_entity"] if x["claim_id"] == pg and x["role"] == "asserted_by"]
        == [x["id"] for x in g.t["person"] if x["name"] == "Mila Zhou"])
+    before = by_key(g)[keys["pg_stat"]]
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=lines, transcripts=["(01:00) another recording"])
+    ok("source lines: a re-run without the right transcript changes nothing already found, links included",
+       by_key(g)[keys["pg_stat"]] == before
+       and len([x for x in g.t["claim_entity"] if x["claim_id"] == pg and x["role"] == "asserted_by"]) == 1)
+    g = _FakeGraph()
+    g.ensure_event(sm)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, transcripts=talk, source_lines=[
+        {"key": keys["pg_stat"], "verdict": "supported", "lines": ["or 212-555-0148 any time"], "speaker": "Mila Zhou"}])
+    p = by_key(g)[keys["pg_stat"]]
+    ok("source lines: another person's line dropped for contact detail is still a conflict, not a new speaker",
+       p["locator"]["speaker"] == "Ryan Booz" and p["metadata"]["source_check"] == "speaker_conflict" and "quote" not in p
+       and len([x for x in g.t["claim_entity"] if x["claim_id"] == p["id"] and x["role"] == "asserted_by"]) == 1)
     ok("speaker map: a confidence note ('Both MED') is not a person",
        _person_from_cell("Both MED") is None and _person_from_cell("Ryan Booz") == "Ryan Booz")
 

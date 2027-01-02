@@ -37,7 +37,7 @@ CUT = re.compile(r"\[\s*(?:\.\.\.|\u2026)\s*\]|\.\.\.|\u2026")
 
 def _words(text: str) -> str:
     t = CLOCK.sub(" ", html.unescape(text or "")).lower().replace("\u2019", "'").replace("\u2018", "'")
-    return " ".join(w for w in re.findall(r"[a-z0-9']+", t) if w not in FILLER)
+    return " ".join(w for w in re.findall(r"[\w']+", t) if w not in FILLER)
 
 
 def norm(text: str) -> str:
@@ -57,6 +57,9 @@ def located(line: str, transcripts: list[str], *, least: int = MIN_WORDS, bracke
     """Is this line, word for word, inside ONE person's words in ONE transcript? A marked cut ('...' or '[...]') splits
     it into parts of at least `least` words that must follow each other closely. `brackets`: an editor's [note] in a
     claim's quotation also counts as a cut. `transcripts` are already norm()-ed."""
+    whole = f" {_words(line)} "                    # first as it stands: some transcripts contain '...' themselves
+    if len(whole.split()) >= max(least, 1) and any(whole in t for t in transcripts):
+        return True
     parts = CUT.split(re.sub(r"\[[^\]]*\]", "...", line) if brackets else line)
     parts = [f" {w} " for w in map(_words, parts) if w]
     if not parts or any(len(p.split()) < least for p in parts):
@@ -65,6 +68,9 @@ def located(line: str, transcripts: list[str], *, least: int = MIN_WORDS, bracke
     def follow(t: str, i: int, end: int, turn: int) -> bool:
         if i == len(parts):
             return True
+        if (i, end, turn) in dead:                 # without this, many one-word parts take exponential time
+            return False
+        dead.add((i, end, turn))
         at = t.find(parts[i], end)
         while at >= 0 and len(t[end:at].split()) <= MAX_GAP:
             now = t.rfind("|", 0, at)
@@ -74,6 +80,7 @@ def located(line: str, transcripts: list[str], *, least: int = MIN_WORDS, bracke
             at = t.find(parts[i], at + 1)
         return False
     for t in transcripts:
+        dead: set[tuple[int, int, int]] = set()
         at = t.find(parts[0])
         while at >= 0:
             if follow(t, 1, at + len(parts[0]) - 1, t.rfind("|", 0, at)):
@@ -213,6 +220,10 @@ def selftest() -> int:
         ("speaker and place need a line that was found", res["e"]["speaker"] is None and res["e"]["where"] is None),
         ("parts of two transcripts are not one line", not located("hire analysts anymore ... never do it again", ts)),
         ("a fragment under the minimum proves nothing", not located("most of the", ts)),
+        ("the transcript's own '...' does not hide a real line",
+         located("so ... we never ship on a Friday", [norm("so ... we never ship on a Friday")])),
+        ("text in another script is not ignored", not located("we don't wanna just \u043d\u0435\u0442 hire analysts", ts)),
+        ("many one-word cuts stay fast", not located(" ... ".join(["the"] * 15 + ["zebra"]), [norm("the cat " * 600)], least=1)),
         ("whole words only", not located("on't wanna just hire analysts", ts)),
     ]
     for name, ok in checks:
