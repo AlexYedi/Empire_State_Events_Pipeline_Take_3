@@ -28,6 +28,7 @@ NO_GMAIL_WRITES=(mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update
   mcp__claude_ai_Gmail__create_label mcp__claude_ai_Gmail__update_label mcp__claude_ai_Gmail__update_message_labels
   mcp__claude_ai_Gmail__download_gmail_attachment mcp__claude_ai_Gmail__untrash_message mcp__claude_ai_Gmail__untrash_thread)
 
+ALL=()   # every event with failed steps, for the last line of a scheduled run
 run_one() {   # run_one <slug> <checkpoint>
   local SLUG="$1" CP="$2" RUN T M RC
   local -a FAILED=() OUTS=()   # failed steps; model output files this run wrote (a resumed run dir also holds older ones)
@@ -104,6 +105,7 @@ run_one() {   # run_one <slug> <checkpoint>
   "$PY" "$IR" finish --run "$RUN"; RC=$?
   if (( ${#FAILED} )); then
     echo "   finished with failures: ${(j:, :)${(@u)FAILED}}"
+    ALL+=("$SLUG (${(j:, :)${(@u)FAILED}})")
     [[ $RC -eq 0 ]] && RC=14
   fi
   return $RC
@@ -123,5 +125,6 @@ for LINE in ${(f)DUE}; do
   run_one "${LINE%%$'\t'*}" "${LINE#*$'\t'}" || { C=$?; FAILS=$((FAILS+1)); [[ $C -ne 14 || $CODE -eq 0 ]] && CODE=$C; }   # a harder code wins over 14
 done
 echo "INBOX: done, $RUNS due, $FAILS failed"
+(( ${#ALL} )) && echo "   finished with failures: ${(j:; :)ALL}"   # again at the end: alert.py sends only the last lines
 [[ $RUNS -eq 0 ]] && exit 20   # nothing was due: run-job.sh reports no result instead of a success (YED-680)
 exit $CODE

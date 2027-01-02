@@ -101,7 +101,7 @@ def record(job, run, files):
 
 
 def summary(month):
-    groups = collections.defaultdict(lambda: [0, 0, 0.0])
+    groups = collections.defaultdict(lambda: [0, 0, 0.0, 0])
     try:
         with open(os.path.join(out_dir(), f"{month}.jsonl"), encoding="utf-8") as handle:
             rows = [json.loads(line) for line in handle if line.strip()]
@@ -113,9 +113,12 @@ def summary(month):
         g[0] += 1
         g[1] += "error" in r or bool(r.get("is_error"))
         g[2] += r.get("total_cost_usd") or 0
-    for (job, step, model), (runs, errors, cost) in sorted(groups.items()):
-        print(f"{job:6} {step:10} {model:40} runs {runs:4}  errors {errors:3}  est ${cost:.2f}")
-    print(f"{month}: {len(rows)} runs, est ${sum(g[2] for g in groups.values()):.2f} at list price, not a bill")
+        g[3] += r.get("total_cost_usd") is None
+    for (job, step, model), (runs, errors, cost, unknown) in sorted(groups.items()):
+        print(f"{job:6} {step:10} {model:40} runs {runs:4}  errors {errors:3}  est ${cost:.2f}" + (f" + {unknown} unknown" if unknown else ""))
+    unknown = sum(g[3] for g in groups.values())
+    print(f"{month}: {len(rows)} runs, est ${sum(g[2] for g in groups.values()):.2f} at list price, not a bill"
+          + (f"; INCOMPLETE, {unknown} runs have no cost" if unknown else ""))
     return 0
 
 
@@ -127,7 +130,10 @@ def selftest():
            "modelUsage": {"claude-b-2": {"costUSD": 0.2}, "claude-a-1": {"costUSD": 0.05}}}
     init = {"type": "system", "subtype": "init", "model": "claude-init-1"}
     said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "SECRET"}]}}
-    lines = lambda *evs: "\n".join(json.dumps(e) for e in evs)
+
+    def lines(*evs):
+        return "\n".join(json.dumps(e) for e in evs)
+
     cases = {"reader-0.json": json.dumps(end), "triage.stream.jsonl": lines(init, said, {**end, "num_turns": 1}, end),
              "no-usage.stream.jsonl": lines(init, {**end, "modelUsage": {}}), "ai.envelope.json": "",
              "cut.stream.jsonl": lines(init, said) + '\n{"type": "res', "text.json": "SECRET not json",
@@ -170,7 +176,8 @@ def selftest():
         ("a cost that isn't a number is unknown, a real 0 is kept", by["badcost"]["error"] == "no cost"
          and by["badcost"]["total_cost_usd"] is None and by["zero"]["total_cost_usd"] == 0 and "error" not in by["zero"]),
         ("rows group by step, with the id apart", (by["read"]["item"], by["reader"]["item"]) == ("abc", "0")),
-        ("summary adds the month up", summed == 0 and f"{len(rows)} runs, est $1.00" in said_out.getvalue()),
+        ("summary adds the month up", summed == 0 and f"{len(rows)} runs, est $1.00" in said_out.getvalue()
+         and "INCOMPLETE, 6 runs have no cost" in said_out.getvalue()),
         ("no message or result text in rows or log", "SECRET" not in raw + said_out.getvalue()),
         ("no files, or an unwritable folder, still exits 0", (none, blocked) == (0, 0)
          and "NOT recorded" in said_out.getvalue()),

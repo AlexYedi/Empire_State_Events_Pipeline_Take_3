@@ -28,7 +28,7 @@ fi
 echo "-- run $RUN"
 if [[ $RC -eq 0 ]]; then
   OUTS=()
-  PLAN="$("$PY" "$EC" plan --run "$RUN")"; LRC=$?; [[ $LRC -ne 0 && $LRC -ne 10 ]] && soft plan "plan failed (exit $LRC)"
+  PLAN="$("$PY" "$EC" plan --run "$RUN")"; LRC=$?; [[ $LRC -ne 0 && $LRC -ne 10 ]] && { soft plan "plan failed (exit $LRC)"; PLAN=""; }
   for P in ${(f)PLAN}; do
     N="${${P:t:r}#prompt-}"
     OUTS+=("$RUN/reader-$N.json")

@@ -23,7 +23,7 @@ case "$1" in
   */email_channel.py) [ "$2" = fetch ] && { mkdir -p run; echo '{"mode":"catchup"}' > run/run.json; echo run; exit ${FETCH_RC:-0}; }
     [ "$2" = plan ] && { echo '{}' > run/prompt-0.json; echo run/prompt-0.json; exit ${PLAN_RC:-0}; }
     [ "$2" = revisit ] && exit ${REVISIT_RC:-0}; [ "$2" = route ] && exit ${ROUTE_RC:-0}; exit 0 ;;
-  -c) echo catchup ;;
+  -c) echo ${MODE:-catchup} ;;
   */parity_check.py) echo "$PARITY_SAYS"; exit ${PARITY_RC:-0} ;;
 esac
 exit 0
@@ -82,6 +82,7 @@ CASES = [
     # YED-700: a job that finished with a failed step alerts under its own name, apart from the job's real failures.
     ("inbox that finishes with failed steps: 14, as inbox-steps",
      dict(job="inbox", env={"DUE": "a\\t11:00\\n", "INBOX_WRITE": "0", "CLAUDE_RC": "1"}), 14, ["inbox-steps 14", "inbox skip"]),
+    ("email poll that read mail: says nothing about the steps it skips", dict(job="email", env={"MODE": "poll"}), 0, ["email 0"]),
     ("email whose reader fails: 14, as email-steps", dict(job="email", env={"CLAUDE_RC": "1"}), 14,
      ["email-steps 14", "email skip"]),
     ("email whose planning fails: 14", dict(job="email", env={"PLAN_RC": "1"}), 14, ["email-steps 14", "email skip"]),
