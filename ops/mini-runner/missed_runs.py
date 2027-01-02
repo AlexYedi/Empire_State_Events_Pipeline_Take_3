@@ -125,12 +125,12 @@ def ask(*command, seconds=60):
     return subprocess.run(command, capture_output=True, text=True, timeout=seconds, check=True).stdout
 
 
-def minutes_open(etime):
-    """Minutes in `ps -o etime` form: [[dd-]hh:]mm:ss."""
+def seconds_open(etime):
+    """Seconds in `ps -o etime` form: [[dd-]hh:]mm:ss."""
     days, _, clock = etime.strip().rpartition("-")
     parts = [int(x) for x in clock.split(":")]
     hours = parts[-3] if len(parts) > 2 else 0
-    return int(days or 0) * 1440 + hours * 60 + parts[-2]
+    return int(days or 0) * 86400 + hours * 3600 + parts[-2] * 60 + parts[-1]
 
 
 def prompt_text(log):
@@ -142,26 +142,34 @@ def prompt_text(log):
 
 def check_dialog(now, run=ask):
     """(key, sentence) when a macOS dialog has been open DIALOG_MIN, else None."""
-    windows = [line.split(" ", 2) for line in run("/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOWS_JS).splitlines()]
-    pid, window = next((w[:2] for w in windows if w[2:] == [DIALOG_APP]), (None, None))
+    def dialogs():
+        rows = [line.split(" ", 2) for line in run("/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOWS_JS).splitlines()]
+        return [row[:2] for row in rows if row[2:] == [DIALOG_APP]]
+    pid, window = next(iter(dialogs()), (None, None))
     if not pid:
         return None
     try:   # its process starts with the dialog, so the process's age is the dialog's
-        minutes = minutes_open(run("/bin/ps", "-o", "etime=", "-p", pid))
+        seconds = seconds_open(run("/bin/ps", "-o", "etime=", "-p", pid))
     except subprocess.CalledProcessError:
         return None   # answered between the two commands
+    minutes = seconds // 60
     if minutes < DIALOG_MIN:
         return None
+    opened = now.astimezone() - timedelta(seconds=seconds)   # only a request made as it opened can be the one it shows
+    around = [f"{opened + timedelta(seconds=s):%Y-%m-%d %H:%M:%S}" for s in (-5, 5)]
     try:
-        what = prompt_text(run("/usr/bin/log", "show", "--last", f"{min(minutes + 1, 2880)}m", "--style", "compact", "--predicate",
+        what = prompt_text(run("/usr/bin/log", "show", "--start", around[0], "--end", around[1], "--style", "compact", "--predicate",
                                'process == "tccd" AND eventMessage BEGINSWITH "AUTHREQ_PROMPTING"'))
     except (OSError, subprocess.SubprocessError):
         what = ""
+    if [pid, window] not in dialogs():
+        return None   # answered while the log was being read
     return (f"dialog:{pid}:{window}:{now.astimezone():%Y%m%d}",
             f"A macOS dialog has been open on the mini for about {minutes} min, and jobs can wait behind it. "
             f"{'It probably says: ' + what if what else 'The log does not say what it asks'}. "
             "Answer it on the mini's screen, or from a laptop terminal: open vnc://alexs-mac-mini. Click Allow only if you "
-            "know the program; Don't Allow also closes it.")
+            "know the program. Don't Allow also closes it, but blocks that program until you change it in System Settings, "
+            "Privacy & Security.")
 
 
 def say(moment):
@@ -338,25 +346,32 @@ def selftest():
         logged = ("2027-01-02 05:30:10.840 Df tccd[3445:27ec2a] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=172.5455, "
                   "service=kTCCServiceSystemPolicyDocumentsFolder, subject=Sub:{/u/bin/python3.12}Resp:{TCCDProcess: pid=68723},")
 
-        def screen(windows, etime="45:10", log=logged):
-            def run(program, *_args):
+        asked_for = []
+        def screen(windows, etime="45:10", log=logged, then=None):
+            looks = [windows, windows if then is None else then]
+            def run(program, *args):
+                if program.endswith("log"):
+                    asked_for[:] = args
                 if program.endswith("log") and log is None:
                     raise subprocess.TimeoutExpired("log", 60)
                 if program.endswith("ps") and etime is None:
                     raise subprocess.CalledProcessError(1, "ps")
-                return {"osascript": windows, "ps": etime, "log": log}[Path(program).name]
+                return looks.pop(0) if program.endswith("osascript") else {"ps": etime, "log": log}[Path(program).name]
             return check_dialog(utc("2027-01-02T11:15"), run)
 
         shown = screen("180 7 loginwindow\n68728 912 UserNotificationCenter\n3461 5 Terminal")
         expect("an open dialog is reported with what it asks", shown[0] == "dialog:68728:912:20270102"
                and "/u/bin/python3.12 wants access to SystemPolicyDocumentsFolder" in shown[1] and "about 45 min" in shown[1])
+        start, end = (datetime.fromisoformat(asked_for[asked_for.index(k) + 1]).astimezone() for k in ("--start", "--end"))
+        expect("only requests from the seconds it opened in are read", (start, end) == (utc("2027-01-02T10:29:45"), utc("2027-01-02T10:29:55")))
+        expect("a dialog answered while the log is read: fine", screen("68728 912 UserNotificationCenter", then="3461 5 Terminal") is None)
         expect("no dialog, or one just opened: fine", screen("3461 5 Terminal") is None and screen("68728 912 UserNotificationCenter", "09:59") is None)
         expect("a log that can't be read still reports the dialog", "does not say" in screen("68728 912 UserNotificationCenter", log=None)[1])
         expect("a dialog answered while it is being read: fine", screen("68728 912 UserNotificationCenter", None) is None)
         later = logged + "\n" + logged.replace("/u/bin/python3.12", "/Applications/Other App.app").replace("Documents", "Desktop")
         expect("a later request is not taken for the dialog", "python3.12" in screen("68728 912 UserNotificationCenter", log=later)[1])
         expect("a program path with spaces is kept whole", "Other App.app wants" in prompt_text(later.split("\n")[1]))
-        expect("ps times", [minutes_open(t) for t in (" 00:05", "02:20:09", "04-00:47:54")] == [0, 140, 5807])
+        expect("ps times", [seconds_open(t) for t in (" 00:05", "02:20:09", "04-00:47:54")] == [5, 8409, 348474])
 
         def broken(_now):
             raise OSError
