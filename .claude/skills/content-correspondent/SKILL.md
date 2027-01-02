@@ -312,7 +312,7 @@ Don't ask for more. Produce from what you have.
 - **Supercut** → primary source. Pulled via `/post-event-content` Step 2A, conditioned in Step 3.5.
 - **Wispr Flow + phone photos/clips** → the `=== Field Color ===` input: the subway-home dictation of "things I didn't say out loud but want in the post" plus what the camera saw; the personality source for any variant, and the Snack Index
 - **Claude** → outreach and post drafts (this workflow)
-- **Notion** → all drafts land in Content Drafts DB (status: `needs_review`); the parent builds the payload and `notion-writer` executes it (CLAUDE.md invariant 5)
+- **Notion** → all drafts land in Content Drafts DB (status: `needs_review`); the parent builds the payload and `notion-writer` executes it (`notion_payload.py` VALID → `notion-writer` → `notion_readback.py` PASS); CLAUDE.md invariant 5
 - **n8n** → not used (event pipeline is Claude-skill-first, not middleware)
 - **PostHog** → future: track which posts drive profile visits and connection requests
 

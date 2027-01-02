@@ -153,7 +153,7 @@ Topics: [Topics parsed in Step 3]
 URL: [URL parsed in Step 3]
 ```
 
-The Google Calendar Event ID line is the deterministic join key for downstream `/post-event-content` runs against Granola. `/event-deep-research` writes it (inline, Step 4) to the Events DB `Google Calendar Event ID` text property.
+The Google Calendar Event ID line is the deterministic join key for downstream `/post-event-content` runs against Granola. `/event-deep-research` writes it (Step 4, via `notion-writer`) to the Events DB `Google Calendar Event ID` text property.
 
 If this batch was started with `--no-graph`, append `--no-graph` on its own line after the URL line.
 

@@ -248,7 +248,7 @@ Before content-correspondent drafts a single post, synthesize the **`post_event_
 
 **Theme-assignment marker (YED-307):** when you create the brief's Content Draft page, end its content with the marker pair `⟦theme-assignments⟧` / `⟦/theme-assignments⟧` on two lines. Step 3.8d's table goes there through a Step 5 `content_updates` op.
 
-**Who writes it:** dispatch the **`post-event-synthesizer`** agent (`model: opus` or `fable`; text-only) with local file paths for every input above (the parent fetches the pre-event brief from Notion and saves it to a file first). It returns a ≤300-word **review head**, then the brief in the schema below, then gaps, then the **routing block** (Step 3.8e). Strip the block before writing the brief: `python3 .claude/scripts/route_brief.py strip <brief.md>`. The parent builds the payload and `notion-writer` writes it to Notion (the Step 5 loop; never inline): review head at the top, the full Quote Bank inside a toggle so the page stays reviewable. If Step 3.6 hasn't run yet, dispatch it once for pass 1 (Speaker Map + UNRESOLVED queue), run 3.6 on that queue, then pass 2 for the full brief.
+**Who writes it:** dispatch the **`post-event-synthesizer`** agent (`model: opus` or `fable`; text-only) with local file paths for every input above (the parent fetches the pre-event brief from Notion and saves it to a file first). It returns a ≤300-word **review head**, then the brief in the schema below, then gaps, then the **routing block** (Step 3.8e). Strip the block before writing the brief: `python3 .claude/scripts/route_brief.py strip <brief.md>`. The parent builds the payload and `notion-writer` writes it to Notion (`notion_payload.py` VALID → `notion-writer` → `notion_readback.py` PASS); never inline: review head at the top, the full Quote Bank inside a toggle so the page stays reviewable. If Step 3.6 hasn't run yet, dispatch it once for pass 1 (Speaker Map + UNRESOLVED queue), run 3.6 on that queue, then pass 2 for the full brief.
 
 **Completeness over curation (the v2 principle, YED-96):** the brief is the *exhaustive, enriched record of the room* — capture every quote (whole, not snippets), every learning, every named concept. Content (post/visual) is **selected** from the brief downstream; the brief itself discards nothing. Validated across n=4 formats — see `.claude/evals/post-event-brief-template-evidence.md` (the learnings tier fills even at demo nights; Pre→Post Gap is conditional on a pre-event brief; Stat Bank is format-variable).
 
@@ -549,8 +549,8 @@ Evergreen, one-per-presenter teardown posts built from the `post_event_brief` + 
    hedge in that speaker's variants, sourced to the speaker's slice of the `post_event_brief`, a slide or a
    transcript timestamp; run `content_ledger.py extract --ledger $WD/ledger.json --drafts $WD/drafts.json` for what
    was missed) and `sources.md` (the excerpts the ledger cites). Then `review.py edit` and `rank --edit` with
-   `--label <event-slug>-<speaker-slug>`, flags, and `ready` on the rank run (exit 0). Then **write to Notion inline**
-   (CLAUDE.md invariant 5): one
+   `--label <event-slug>-<speaker-slug>`, flags, and `ready` on the rank run (exit 0). Then **write to Notion with the Step 5 loop**
+   (`notion-writer`, CLAUDE.md invariant 5): one
    Content Draft per speaker, `needs_review`, 3 reader variants (A, B, C; FMT-01 to FMT-04), plain paragraphs. Nothing lands in a tracked path.
 5. **Failure:** no `post_event_brief` → stop and say so; no transcript → paraphrase-only, flagged; a Notion
    write fails → return that draft in chat.
