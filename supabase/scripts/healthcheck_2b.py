@@ -8,7 +8,7 @@ check of the nightly compute (topic_intel_compute.py imports its reference + com
 compute's parity gate and this check share one definition of "correct").
 
 Reads the LIVE schemas (public + topic_intelligence) — NOT canonical_v2 (empty post-swap).
-Five layers, all read-only:
+Six layers, all read-only:
   1. Independent recompute (pure Python, from public.event/event_entity/topic) must AGREE
      row-for-row with the stored topic_intelligence.topic_trend / topic_pair_metric.
   2. The 8 structural invariants (canonical order, no-orphan, conservation, kind isolation,
@@ -32,6 +32,10 @@ Five layers, all read-only:
      2026-11-04 ruling (YED-322, Linear tracker): flip it back to fatal once lane 1 (PR #271)
      has run on schedule twice AND role_posted freshness is under 7 days. The lane_run ledger,
      registry and coverage halves of this layer stay fatal.
+  6. Claim-use logging (YED-331): FAILs when a research brief was staged in the last 7 days and
+     claim_usage gained no row in the same 7 days. Logging is a separate step of the brief run, so
+     it can stop while briefs keep arriving, and every "which claims get used" number then reads
+     zero without an error. A week with no brief is a PASS: nothing was due. Counts only.
 
 Purpose: prove the graph stays COHERENT night after night, so decommissioning the gtm spine +
 dropping pre2b is a decision backed by evidence, not vibes. Catches silent corruption / drift /
@@ -432,6 +436,35 @@ def role_posted_freshness(today) -> list[str]:
     return role_posted_warns(status)
 
 
+# ---------------------------------------------------------------- claim-use logging (YED-331)
+USAGE_WINDOW_DAYS = 7
+# One statement, one clock: both counts cover the same window, which ends now (not at the last trend
+# snapshot, so a stalled nightly compute cannot move it).
+CLAIM_USAGE_SQL = f"""select
+  (select count(*) from public.documents where source_type = 'research_brief'
+     and ingested_at >= now() - interval '{USAGE_WINDOW_DAYS} days'),
+  (select count(*) from public.claim_usage where used_at >= now() - interval '{USAGE_WINDOW_DAYS} days');"""
+
+
+def classify_claim_usage(briefs: int, uses: int) -> str:
+    """'fail' only when briefs were staged and nothing was logged. No brief -> 'idle', never a fail."""
+    if briefs == 0:
+        return "idle"
+    return "ok" if uses > 0 else "fail"
+
+
+def claim_usage_logging() -> list[str]:
+    """Layer 6. Fatal FAILs returned."""
+    briefs, uses = (int(x) for x in q(CLAIM_USAGE_SQL)[0])
+    status = classify_claim_usage(briefs, uses)
+    note = " (no brief staged, so none was due)" if status == "idle" else ""
+    print(f"  [{'FAIL' if status == 'fail' else 'PASS'}] last {USAGE_WINDOW_DAYS} days: "
+          f"{briefs} brief(s) staged, {uses} claim use(s) logged{note}")
+    if status != "fail":
+        return []
+    return [f"{briefs} brief(s) staged in {USAGE_WINDOW_DAYS}d but 0 claim uses logged"]
+
+
 def read_path_probe() -> list[str]:
     url = os.environ.get("MI_SUPABASE_URL")
     key = os.environ.get("MI_SUPABASE_ANON_KEY")
@@ -646,6 +679,28 @@ def _selftest() -> int:
     ck("lane_recent_runs aggregates newest-first (rn ascending; rn=1 is the newest row)",
        LANE_RECENT_RUNS_SQL.count("order by rn)") == 2 and "order by rn desc" not in LANE_RECENT_RUNS_SQL)
 
+    # YED-331: claim-use logging. The rule, then the layer end to end with q() stubbed.
+    for briefs, uses, want in ((0, 0, "idle"), (0, 5, "idle"), (1, 0, "fail"), (4, 0, "fail"), (1, 1, "ok")):
+        ck(f"claim use: {briefs} brief(s), {uses} use(s) -> {want}", classify_claim_usage(briefs, uses) == want)
+
+    def run_usage(briefs, uses):
+        real_q, g["q"] = g["q"], (lambda sql: [[str(briefs), str(uses)]])
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                return claim_usage_logging(), buf.getvalue()
+        finally:
+            g["q"] = real_q
+
+    f, out = run_usage(2, 0)
+    ck("claim use: 2 briefs, 0 uses -> the layer returns a fatal line and prints FAIL",
+       f == ["2 brief(s) staged in 7d but 0 claim uses logged"] and "[FAIL]" in out)
+    f, out = run_usage(0, 0)
+    ck("claim use: a week without briefs passes and says why", f == [] and "none was due" in out)
+    ck("claim use: both counts use the same window", CLAIM_USAGE_SQL.count(f"interval '{USAGE_WINDOW_DAYS} days'") == 2)
+    src_main = _inspect.getsource(main)
+    ck("claim use: main() runs the layer and its result is fatal",
+       "usage_fails = claim_usage_logging()" in src_main and "and not usage_fails" in src_main)
+
     # YED-423 (2): kind isolation runs the REAL SQL string against sqlite with public +
     # topic_intelligence attached as schemas. Cluster c1 has 2 attended events today (e3 was
     # relabelled 'researched' after the 11-13 snapshot, which counted 3).
@@ -718,14 +773,17 @@ def main() -> int:
     fresh_fails = lane_freshness(as_of)
     rp_warns = role_posted_freshness(as_of)
 
+    print("\nClaim-use logging (YED-331 — fatal when briefs were staged and no use was logged):")
+    usage_fails = claim_usage_logging()
+
     # FATAL = graph coherence (independent recompute + invariants) + an EXPOSED contact-PII column
-    # + lane_run freshness (ledger/registry/coverage). The role_posted stall is a WARNING by Alex's
+    # + lane_run freshness (ledger/registry/coverage) + claim-use logging. The role_posted stall is a WARNING by Alex's
     # 2026-11-04 ruling (YED-322): flip it back to fatal once lane 1 (PR #271) has run on schedule
     # twice AND role_posted freshness is under 7 days. The read-path probe and PII flags are also
     # secondary signals reported as WARNINGS, so an anon-key/config hiccup or an empty legacy
     # column can't masquerade as a failure.
     graph_ok = (t_mis == 0 and p_mis == 0 and not inv_fails)
-    ok = graph_ok and not pii_fails and not fresh_fails
+    ok = graph_ok and not pii_fails and not fresh_fails and not usage_fails
     if probe_fails:
         print("  ⚠️  read-path probe warnings (non-fatal): " + "; ".join(probe_fails))
     if pii_flags:
@@ -735,7 +793,7 @@ def main() -> int:
     if fresh_fails:
         print("  🚨 lane freshness FAIL: " + "; ".join(fresh_fails))
     if ok:
-        print("\n✅ PASS — graph coherent, invariants hold, no exposed contact PII, lane_run ledger fresh."
+        print("\n✅ PASS — graph coherent, invariants hold, no exposed contact PII, lane_run ledger fresh, claim use logged."
               + (" (warnings above)" if probe_fails or pii_flags or rp_warns else " read path healthy."))
     else:
         if not graph_ok:
@@ -746,6 +804,9 @@ def main() -> int:
         if fresh_fails:
             print("\n❌ FAIL — lane staleness: " + "; ".join(fresh_fails)
                   + ". A dead lane is an L1–L3/L10 failure; see the lane freshness section above.")
+        if usage_fails:
+            print("\n❌ FAIL — claim-use logging: " + "; ".join(usage_fails)
+                  + ". The brief run skipped its usage-logging step; rerun substrate.py stage-research with --usage-from.")
     return 0 if ok else 1
 
 
