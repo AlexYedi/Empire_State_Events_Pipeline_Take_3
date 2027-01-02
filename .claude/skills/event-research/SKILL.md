@@ -921,16 +921,20 @@ renderer's anti-padding gate makes it write 2–3 honest sentences and stop — 
 a failure. If a renderer call returns a `> Gap:` note (e.g. a `web-verified` fact missing its
 URL), keep it in the output and surface it to Alex; it flags a URL to attach before public reuse.
 
-**Check the length:** count each section with `wc -w`, leaving out its endnotes and `Left out:` line. Over the
+**Check the length:** count each section with `wc -w`, leaving out its Additional Notes and endnotes. Over the
 renderer's hard max by more than 10%: re-render that section once, giving the count. A smaller overrun isn't worth
 another render.
 
 ### 4.5c: Stitch
 
 Dispatch `field-guide-renderer` in **`stitch`** mode with all rendered sections in order. It adds
-the "how to read this" opener, smooths transitions into one voice, and consolidates endnotes into
-one numbered list — **without adding, changing, or removing any fact or citation.** The result is
+the "how to read this" opener, smooths transitions into one voice, gathers every section's
+**Additional Notes** into one section, and consolidates endnotes into one numbered list — **without adding, changing, or removing any fact or citation.** The result is
 the final Deep Read.
+
+**Check that nothing was left out:** `python3 .claude/scripts/deep_read_slices.py --evidence <slug>.evidence.md --coverage
+<stitched file>`. It lists every researched company or person the read never names and every source it never cites. On exit 3, send the list to the renderer in `stitch` mode with the read, to add the missing notes, and check once
+more. Anything still missing goes to Alex by name in 4.5e.
 
 ### 4.5d: Append under the marker (`notion-writer`, idempotent)
 

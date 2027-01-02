@@ -45,3 +45,6 @@ No schema migration: the Deep Read is body content on the existing `research_bri
 ## Amendment, 2 Jan 2027 (YED-700)
 
 **The depth call changes; the rest of this ADR stands.** Alex: the Deep Reads are "far too long" and should be cut in half. The Deep Read is no longer always-maximal or about 45 minutes. It is a first pass of about 4,000 words (roughly 20 minutes), read in the morning. Alex then follows up in a session, and depth is added where they ask for it. Recent Deep Reads ran mostly 7,000 to 9,500 words, filling section limits that added up to 8,200.
+
+Nothing researched is left out: a subject that doesn't make the main read gets one or two lines under **Additional Notes**,
+so Alex knows about it and can ask to move it up. `deep_read_slices.py --coverage` checks this.
