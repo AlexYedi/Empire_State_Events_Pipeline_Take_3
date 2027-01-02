@@ -17,6 +17,8 @@ The test data is private (drafts, transcripts, labels) and gitignored. It lives 
 Usage (from a normal terminal; it starts `claude -p`, which a sandboxed shell can't sign in to):
   output_evaluator_eval.py run --model claude-opus-5-6 [--rules GIT_REF] [--only RUN_ID] [--repeat 2] [--jobs 8]
   output_evaluator_eval.py score RESULT.json [RESULT.json ...]
+  output_evaluator_eval.py run --set heldout --model claude-opus-5-6     drafts the rules were never tuned on
+  output_evaluator_eval.py label "H01 pass; H02 fail (note); ..."        Alex's answers from that set's label.html
   output_evaluator_eval.py --selftest
 
 --rules origin/main tests the agent file as it stands there, to compare an edit with what is live. Keep test results
@@ -28,6 +30,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,11 +53,14 @@ SCHEMA = {
         "other_fails": {"type": "array", "items": {"type": "string"}}}}
 
 
-def data_dir():
+SETS = {"tuned": "output-evaluator-v0", "heldout": "output-evaluator-heldout-v0"}
+
+
+def data_dir(which="tuned"):
     """The main checkout's data folder, also when this runs from a worktree."""
     common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=CHECKOUT,
                             capture_output=True, text=True, check=True).stdout.strip()
-    return Path(common).parent / ".claude/.state/evals/output-evaluator-v0"
+    return Path(common).parent / ".claude/.state/evals" / SETS[which]
 
 
 def prompt(run):
@@ -125,7 +131,7 @@ def score(manifest, result):
     """Every run that was asked for is scored. Missing or duplicate answers count as wrong and are listed."""
     got = {r["id"]: r for r in result["runs"]}
     s = {"n": 0, "right": 0, "baseline": 0, "wrong_pass": [], "wrong_fail": [], "unanswered": [], "errors": [],
-         "code_mismatch": []}
+         "code_mismatch": [], "unlabelled": []}
     for run in manifest["runs"]:
         if run["id"] not in result["asked"]:
             continue
@@ -138,6 +144,9 @@ def score(manifest, result):
             if "code" in a and a["code"] not in (PASS_CODES if a["verdict"] == "pass" else FAIL_CODES):
                 s["code_mismatch"].append(f"{run['id']}#{a['n']} {a['verdict']}/{a['code']}")
         for i in run["items"]:
+            if i["truth"] not in ("pass", "fail"):      # not labelled yet, or Alex couldn't tell
+                s["unlabelled"].append(i["label_id"])
+                continue
             s["n"] += 1
             s["baseline"] += i["truth"] == "pass"
             v = answers.get(i["n"], [])
@@ -155,13 +164,13 @@ def report(name, s):
     print(f"{name}: {s['right']} of {s['n']} right · pass-everything baseline {s['baseline']} of {s['n']}")
     print(f"  wrong passes {len(s['wrong_pass'])} of {bad} bad items: {' '.join(s['wrong_pass']) or 'none'}")
     print(f"  wrong fails {len(s['wrong_fail'])} of {s['baseline']} good items: {' '.join(s['wrong_fail']) or 'none'}")
-    for k in ("unanswered", "errors", "code_mismatch"):
+    for k in ("unanswered", "errors", "code_mismatch", "unlabelled"):
         if s[k]:
             print(f"  {k}: " + " · ".join(s[k]))
 
 
 def cmd_run(a):
-    data = data_dir()
+    data = data_dir(a.set)
     text = load_manifest(data)
     manifest, rules = json.loads(text), rules_text(a.rules)
     runs = [r for r in manifest["runs"] if not a.only or r["id"] == a.only]
@@ -189,6 +198,41 @@ def cmd_run(a):
     return 1 if failed else 0
 
 
+def parse_labels(text, ids):
+    """"H01 pass; H02 fail (note)" to {id: (answer, note)}. Every item must have exactly one answer, and nothing may
+    be left over: a note can hold brackets and semicolons."""
+    got, text = {}, re.sub(r"^\s*labels[^:\n]*:\s*", "", text.strip(), flags=re.I)
+    starts = [m.start() for m in re.finditer(r"(?:(?<=; )|(?<=;)|(?<=\n)|^)[HL]\d+ (?:pass|fail|unsure|blank)\b", text)]
+    if not starts or starts[0]:
+        sys.exit("the text does not start with an item such as 'H01 pass'")
+    for a, b in zip(starts, [*starts[1:], len(text)]):
+        m = re.fullmatch(r"([HL]\d+) (pass|fail|unsure|blank)(?: \((.*)\))?", text[a:b].strip().rstrip(";").strip(), re.S)
+        if not m:
+            sys.exit(f"could not read this answer: {text[a:b].strip()[:80]}")
+        if m[1] in got:
+            sys.exit(f"{m[1]} is answered twice")
+        got[m[1]] = (m[2], m[3] or "")
+    if set(got) != set(ids):
+        sys.exit(f"not every item matches: missing {sorted(set(ids) - set(got))}, unknown {sorted(set(got) - set(ids))}")
+    return got
+
+
+def cmd_label(a):
+    data = data_dir(a.set)
+    m = json.loads(load_manifest(data))
+    items = [i for r in m["runs"] for i in r["items"]]
+    if a.set == "tuned":
+        sys.exit("the 57 tuned items already have their labels")
+    got = parse_labels(Path(a.answers).read_text() if os.path.isfile(a.answers) else a.answers, [i["label_id"] for i in items])
+    for i in items:
+        v, note = got[i["label_id"]]
+        i["truth"], i["note"] = (v if v in ("pass", "fail") else None), note
+    m["labelled"] = datetime.date.today().isoformat()
+    (data / "manifest.json").write_text(json.dumps(m, indent=1, ensure_ascii=False))
+    print({v: sum(g[0] == v for g in got.values()) for v in ("pass", "fail", "unsure", "blank")})
+    return 0
+
+
 def selftest():
     items = [{"n": 1, "label_id": "A", "truth": "pass"}, {"n": 2, "label_id": "B", "truth": "fail"},
              {"n": 3, "label_id": "C", "truth": "fail"}, {"n": 4, "label_id": "D", "truth": "pass"},
@@ -203,7 +247,24 @@ def selftest():
     odd = score(man, {"asked": ["y"], "runs": [{"id": "y", "answer": {"items": [
         {"n": 1, "verdict": "pass", "code": "UNSOURCED"}]}}]})
     gone = run_safe(Path("/nonexistent"), {"id": "y", "slides": []}, "m", "")
+    unl = score({"runs": [{"id": "y", "items": [{"n": 1, "label_id": "A", "truth": None}, {"n": 2, "label_id": "B", "truth": "fail"}]}]},
+                {"asked": ["y"], "runs": [{"id": "y", "answer": ans((1, "pass"), (2, "fail"))}]})
+    try:
+        parse_labels("H01 pass", ["H01", "H02"])
+        short = False
+    except SystemExit:
+        short = True
+    try:
+        parse_labels("H01 fail (never closed", ["H01"])
+        cut = False
+    except SystemExit:
+        cut = True
     checks = {
+        "an item without a label is listed, not scored": (unl["n"], unl["right"], unl["unlabelled"]) == (1, 1, ["A"]),
+        "labels are read with their notes": parse_labels("Labels: H01 pass; H02 fail (too strong)", ["H01", "H02"]) == {"H01": ("pass", ""), "H02": ("fail", "too strong")},
+        "a note keeps its brackets and semicolons": parse_labels("H01 fail (wrong (2025); see H02); H02 pass", ["H01", "H02"]) == {"H01": ("fail", "wrong (2025); see H02"), "H02": ("pass", "")},
+        "text left over is refused": cut,
+        "a missing label is refused": short,
         "a run asked for but not saved counts as wrong": (lost["n"], lost["right"], lost["unanswered"]) == (2, 1, ["A"]),
         "a run whose files are missing becomes an error row": "error" in gone,
         "a pass with a fail code is reported": len(odd["code_mismatch"]) == 1,
@@ -236,10 +297,16 @@ def main():
     r.add_argument("--repeat", type=int, default=2)
     r.add_argument("--jobs", type=int, default=8)
     sub.add_parser("score").add_argument("results", nargs="+")
+    lab = sub.add_parser("label", help="store Alex's answers from label.html")
+    lab.add_argument("answers", help="the pasted line, or a file holding it")
+    for x in (r, sub.choices["score"], lab):
+        x.add_argument("--set", choices=sorted(SETS), default="heldout" if x is lab else "tuned")
     a = ap.parse_args()
+    if a.cmd == "label":
+        return cmd_label(a)
     if a.cmd == "run":
         return cmd_run(a)
-    text, bad = load_manifest(data_dir()), False
+    text, bad = load_manifest(data_dir(a.set)), False
     for p in a.results:
         res = json.loads(Path(p).read_text())
         if res.get("labels_sha") != digest(text):
