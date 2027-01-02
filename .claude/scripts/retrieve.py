@@ -621,11 +621,19 @@ def partition(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     return room, web
 
 
+# metadata.source_check -> what a reader must know. No key = stored before YED-653, or staged without source lines.
+SOURCE_FLAG = {"supported": [], "overstated": ["overstated: use the speaker's line"],
+               "reworded": ["reworded: use the speaker's line"], "not_found": ["not found in the transcript"],
+               "not_checkable": ["our reading, not said"]}
+
+
 def claim_flags(c: dict) -> list[str]:
     """Pure. The same markers the pack renderer uses: metadata.do_not_publish and the ADR-16 private tier tag.
     visibility is not flagged: every claim is 'private' today (no reader filters on it yet, spine_client ALLOW note)."""
     out = ["do-not-publish"] if (c.get("metadata") or {}).get("do_not_publish") else []
     out += ["unverified"] if c.get("_doubt") else []
+    if c.get("provenance_tier") == "first_hand":                  # YED-653: was it checked against the transcript?
+        out += SOURCE_FLAG.get((c.get("metadata") or {}).get("source_check"), ["wording unchecked"])
     tag = public_tiers.private_tag(c.get("provenance_tier")).strip()
     return out + ([tag.strip("[]")] if tag else [])
 
@@ -1193,9 +1201,12 @@ def selftest() -> bool:
         ("ask partition: room = first_hand only; web = every other tier, PROV order",
          [c["id"] for c in part_r] == ["f1", "f2"] and [c["id"] for c in part_w] == ["w2", "m1", "w1"]),
         ("ask flags: do_not_publish and email_signal kept but flagged; plain claim unflagged",
-         claim_flags(d("z", md={"do_not_publish": True})) == ["do-not-publish"]
+         claim_flags(d("z", tier="web_verified", md={"do_not_publish": True})) == ["do-not-publish"]
          and claim_flags(d("z", tier="email_signal")) == ["private: email_signal"]
-         and claim_flags(d("z")) == []),
+         and claim_flags(d("z", tier="web_verified")) == []),
+        ("ask flags (YED-653): a room claim is flagged until checked; only 'supported' clears it",
+         claim_flags(d("z")) == ["wording unchecked"] and claim_flags(d("z", md={"source_check": "supported"})) == []
+         and claim_flags(d("z", md={"source_check": "overstated"})) == ["overstated: use the speaker's line"]),
         ("ask render: event groups ordered by best-ranked claim (not date), date on each heading; locator hint shown",
          md_.index("### Event e1 · 2026-11-02") < md_.index("### Event e3 · 2026-09-01")
          < md_.index("### Event e2 · 2026-11-10")

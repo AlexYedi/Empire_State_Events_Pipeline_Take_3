@@ -294,6 +294,24 @@ Before content-correspondent drafts a single post, synthesize the **`post_event_
 
 After writing the brief, capture its URL and pass it to Step 4 (content-correspondent uses it as `=== Post-Event Brief ===` input alongside the conditioned quote bank).
 
+## Step 3.7b — Check the brief's claims against the transcript (YED-653)
+
+Run this after the synthesizer returns and **before** the brief is written to Notion, so a correction lands in every copy.
+On 2 Jan 2027, 12 of 42 checkable claims from earlier briefs did not match their transcript, mostly in the summary
+sections. Skip it only in lite mode (no transcript); the claims are then stored as unchecked.
+
+1. Save the brief to `.claude/.state/briefs/<event-slug>.md`, then
+   `.venv/bin/python .claude/scripts/source_lines.py list --brief <brief.md> --out <dir>/claims.json`.
+2. Dispatch `post-event-synthesizer` in **source-lines mode** with only `claims.json` and the transcript paths, in a new
+   dispatch, never by continuing the one that wrote the brief. Over about 60 claims, split the file and run the parts
+   in parallel. Save the joined reply as `<dir>/lines.json`.
+3. `.venv/bin/python .claude/scripts/source_lines.py check --brief <brief.md> --lines <dir>/lines.json --transcript <t.md>`
+   (repeat `--transcript` per file). It looks up every line and every quotation, and prints a `FIX` list.
+4. Correct each `FIX` in the brief: use the speaker's words, put the hedge back, or cut it. A corrected claim is a new
+   claim, so run 1 to 3 again for the changed ones and add their entries to `lines.json`.
+
+Keep `lines.json` for Step 3.8c. Put the counts in the Step 6 summary.
+
 ## Step 3.8 — Knowledge-graph write-back: Notion (3.8a) + the MI graph (3.8b · 3.8c · 3.8d)
 
 Until 2026-09-18 this step wrote **Notion only**, despite its name — which is why 24 of 27 events after Aug 20 never reached the Supabase graph and no person was added after Aug 6 (`docs/archive/notes/yed-160-scope-2026-09-17.md`). It now has three sub-steps. **All three are mandatory** (ADR-10; YED-160). Nothing blocks on them, but the **Step 6.5 close-check counts them**: a missing graph event row, zero claims or unthemed topics print as FAIL unless run-state records the step `skipped` with a reason. Run every sub-step and mark its outcome.
@@ -333,8 +351,11 @@ After 3.8a, the Notion Event row's People / Companies / Topics relations are the
 Save the Step 3.7 `post_event_brief` body to `.claude/.state/briefs/<event-slug>.md` (gitignored; the same text written to Notion), then:
 ```
 .venv/bin/python .claude/scripts/substrate.py stage-claims --manifest <m.json> --brief <brief.md> \
-    --brief-ref "notion:<post_event_brief page id>"
+    --brief-ref "notion:<post_event_brief page id>" --source-lines <dir>/lines.json --transcript <t.md>
 ```
+- With Step 3.7b's `lines.json`, each claim stores the speaker's words (`quote`), who said them and the verdict
+  (`metadata.source_check`). Code repeats the lookup before writing. Without it the claim is stored as unchecked, and
+  `retrieve.py` shows `⚠ wording unchecked` beside it.
 - Parses **only** The Thesis · Pro-Tips · Best Practices · Pitfalls · Hot Takes · Substantive Insights · Stat Bank. No inference: the brief is already written, so this is parsing plus a local embedding (bge-small, no metered API).
 - Each claim points at this event (`claim.event_id`), carries `provenance_tier = first_hand`, `asserted_at` = the event date, confidence from the brief's HIGH/MED tags (0.8 / 0.6; 0.7 untagged), and a speaker link when the bullet names someone on this event's roster.
 - Rule-12 lines ("unsourced", "don't publish") are staged with `metadata.do_not_publish = true`, confidence ≤ 0.5, and are **never** auto-approved.
@@ -461,7 +482,7 @@ Connection notes and DMs skip this loop. Every other public post runs the full l
 
 Public copy only (posts, first comment, creative directions, and later the text of the creative Alex picks, before its final); DMs skip this. The check is evidence for Alex's review, not a gate: every draft still lands as `needs_review`, with the verdict on top.
 
-1. **Write the inputs to local files** in `$WD` (Step 1): each public draft *with its first comment and sources*, and the Step 3.7 `post_event_brief` (speaker map, quote bank, evidence). A check that can't see the sources reports false "unsourced" fails (validated 2026-10-15).
+1. **Write the inputs to local files** in `$WD` (Step 1): the transcript of any **earlier** event a draft borrows a room claim from (its claim line says `⚠ wording unchecked` unless it was checked), each public draft *with its first comment and sources*, and the Step 3.7 `post_event_brief` (speaker map, quote bank, evidence). A check that can't see the sources reports false "unsourced" fails (validated 2026-10-15).
 2. **Run the deterministic pass** for each draft file:
    `python3 .claude/scripts/output_checks.py quotes --draft <draft> --transcript <conditioned transcript>` (repeat `--transcript` per recording) and `python3 .claude/scripts/output_checks.py sources --draft <draft>`, and `python3 .claude/scripts/output_checks.py pronouns --draft <draft>` (YED-596: names and they/them only; exit 4 lists each sentence with a gendered pronoun outside a quotation; fix them before Step 5).
 3. **Dispatch `output-evaluator` twice in one message** (`model: opus`), mode `quote` and mode `source`, passing the draft, both JSON outputs, the transcript path(s), the brief file, and the event folder's slide photos. It is read-only; it never edits copy.
