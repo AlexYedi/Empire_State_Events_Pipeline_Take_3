@@ -487,6 +487,11 @@ Public copy only (posts, first comment, creative directions, and later the text 
    `python3 .claude/scripts/output_checks.py quotes --draft <draft> --transcript <conditioned transcript>` (repeat `--transcript` per recording) and `python3 .claude/scripts/output_checks.py sources --draft <draft>`, and `python3 .claude/scripts/output_checks.py pronouns --draft <draft>` (YED-596: names and they/them only; exit 4 lists each sentence with a gendered pronoun outside a quotation; fix them before Step 5).
 3. **Dispatch `output-evaluator` twice in one message** (`model: opus`), mode `quote` and mode `source`, passing the draft, both JSON outputs, the transcript path(s), the brief file, and the event folder's slide photos. It is read-only; it never edits copy.
 4. **Carry the verdict into Step 5:** each draft page starts with a callout `Checks: PASS` or `Checks: FAIL n` plus the fails table (item · code · evidence · direction). Fix nothing silently: Alex decides each fail at review. A `PARAPHRASE-AS-QUOTE` or `MISATTRIBUTED` finding is named in the Step 6 summary.
+5. **Log both verdicts (YED-698),** one line per dispatch, with the agent id the Agent tool returned:
+   `python3 .claude/scripts/fact_check_log.py add --draft draft:<event-slug>:<content-type>:<n> --mode quote|source --agent <agent id>`
+   (`--draft` = the draft's Step 5 payload `key`). Exit 3 = logged, but some rows need a look: read what it prints.
+   When a fail is dealt with, now or at Alex's review, record it:
+   `… settle --run <run> --item <n> --as fixed|cut|kept|verified` (kept = Alex kept the copy; verified = checked, the copy was right).
 
 ## Step 5 — Write drafts to Notion (via `notion-writer`, CLAUDE.md invariant 5) — YED-259
 
@@ -619,6 +624,7 @@ Graph write-back (3.8b/3.8c): [ensure-event ok / claims staged N / skipped: reas
 Theme assignment (3.8d): [N assigned · M none-fits / skipped: reason], followed by one line per topic: "topic → theme (confidence)" or "topic → none fits (reason)"
 Routing (3.8e): [N Linear issues (C created · M matched) · P Project Ideas rows · S stories (local) / skipped: reason]
 Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE or MISATTRIBUTED finding]
+Fact-check log (4.5): [paste `fact_check_log.py count --month <YYYY-MM>`; fails still open: n]
 Drafts created: N  (notion-writer: created C · skipped S · failed F · manifest <path>)
   - Tier 1 comment: [Notion URL]
   - Tier 2 post + creative directions ([forms]; waiting for Alex / chosen: [form]): [Notion URL]
