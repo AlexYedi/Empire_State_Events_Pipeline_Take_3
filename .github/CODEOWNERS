@@ -58,6 +58,8 @@
 /.claude/scripts/dockb_common.py           @AlexYedi
 /.claude/scripts/recompute_relevance.py    @AlexYedi
 /.claude/scripts/slice.py                  @AlexYedi
+# Writes claim verdicts and text to the prod spine (YED-684).
+/.claude/scripts/claim_regrade.py          @AlexYedi
 /supabase/                          @AlexYedi
 **/*.sql                            @AlexYedi
 **/.github/**                       @AlexYedi
