@@ -132,9 +132,9 @@ sync_memory() {
 }
 
 # YED-680: set NORESULT=1 when a run exits 0 without having done its work. alert.py is then told `skip`, so the run
-# can't close the issue of an earlier, real failure. no_result_if <text> sets it when the job's own log says so.
+# can't close the issue of an earlier, real failure. no_result_if <regex> sets it when the job's own log says so.
 NORESULT=""
-no_result_if() { [[ $RC -eq 0 ]] && grep -qF -- "$1" "$LOG" && NORESULT=1; }
+no_result_if() { [[ $RC -eq 0 ]] && grep -qE -- "$1" "$LOG" && NORESULT=1; }
 case "$JOB" in
   sync)
     # One sync at a time: /freshen and the hourly launchd run can overlap. Wait up to 90 s; a lock older than
@@ -155,7 +155,7 @@ case "$JOB" in
       sync_private; PRC=$?; [[ $PRC -eq 255 ]] && { PRC=0; NORESULT=1; }; [[ $RC -eq 0 && $PRC -ne 0 ]] && RC=$PRC
       sync_memory;  MRC=$?; [[ $MRC -eq 255 ]] && { MRC=0; NORESULT=1; }; [[ $RC -eq 0 && $MRC -ne 0 ]] && RC=10
     fi
-    (( GOT )) && { [[ $RC -eq 0 ]] && echo "sync OK: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
+    (( GOT )) && { [[ $RC -eq 0 ]] && echo "sync OK${NORESULT:+ for inputs; private or memory skipped (laptop went away)}: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
                     || { [[ $RC -eq 255 ]] && echo "sync SKIP: laptop unreachable (asleep / off Tailscale); next hour retries" \
                                            || echo "sync FAIL rc=$RC: a real error, read this log"; }; }
     ;;
@@ -184,8 +184,8 @@ case "$JOB" in
 (d) hostname   -> PASS only if exactly esep-mini.
 End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS or SMOKE: FAIL (<which>)."
     RC=$?
-    # claude exits 0 whatever the checks said (YED-680): only the verdict line makes this a pass.
-    [[ $RC -eq 0 ]] && ! grep -qF "SMOKE: ALL PASS" "$LOG" && { echo "FAIL: no 'SMOKE: ALL PASS' line"; RC=15; }
+    # claude exits 0 whatever the checks said (YED-680): only a verdict line of its own makes this a pass.
+    [[ $RC -eq 0 ]] && ! grep -qE '^[*` ]*SMOKE: ALL PASS[*`. ]*$' "$LOG" && { echo "no line says the smoke test passed"; RC=15; }
     ;;
   sweep)
     # YED-384: daily theme sweep, the first scheduled job that runs a model. Read-only: the theme-sweeper agent holds
@@ -214,6 +214,7 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     sync_inputs >/dev/null 2>&1 && echo "pre-email sync OK" || echo "WARN: pre-email sync failed; using last mirror"
     INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" ESEP_PRIVATE="$PRIVATE" PY="$PY" zsh ops/mini-runner/email-channel.sh auto
     RC=$?
+    no_result_if "^EMAIL: nothing to read"   # an idle poll doesn't show that the reader works again
     ;;
   email-heartbeat)
     # YED-571: alerts when no email run has landed for 2 hours inside 07:00-19:30 ET. Runs from its own plist, so a
@@ -316,7 +317,7 @@ PYEOF
     # never syncs or fixes. Exit 11 on any FAIL, which alerts. Writes esep-private/parity.json for /freshen.
     "$PY" ops/mini-runner/parity_check.py
     RC=$?
-    no_result_if "laptop unreachable (asleep or off Tailscale); compared next run"   # half the checks didn't run
+    no_result_if "^(private|memory) +SKIP"   # the laptop was asleep or a key is missing: those checks didn't run
     ;;
   build-dispatch)
     # YED-564 (M3): the factory dispatcher. Picks up Linear issues labelled factory:build, runs the read-only builder as
@@ -338,8 +339,8 @@ PYEOF
         echo "alex-factory $(git -C "$AF" log -1 --format='%h %s')"
         ESEP_PRIVATE="$PRIVATE" /usr/bin/python3 "$AF/factory/factory_dispatch.py" tick
         RC=$?
-        no_result_if "factory-dispatch: STOP file present"
-        no_result_if "factory-dispatch: another tick is running"
+        no_result_if "^factory-dispatch: STOP file present"
+        no_result_if "^factory-dispatch: another tick is running"
         # Exit 12 = GitHub or Linear gave no clear answer this tick; the dispatcher retries next tick and escalates a
         # stuck run to needs-human on its own. One blip is not worth an alert: alert only after 3 in a row (30 min).
         STREAK="$PRIVATE/factory/.retry-streak"

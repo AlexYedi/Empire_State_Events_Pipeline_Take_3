@@ -20,6 +20,7 @@ case "$1" in
   */gate_watch.py) exit ${GATE_RC:-0} ;;
   */missed_runs.py) exit ${MISSED_RC:-0} ;;
   */inbox_refresh.py) [ "$2" = due ] && { printf "$DUE"; exit ${DUE_RC:-0}; }; echo "ran $4"; exit ${INBOX_RC:-0} ;;
+  */email_channel.py) [ "$2" = fetch ] && { echo run; exit ${FETCH_RC:-0}; }; [ "$2" = route ] && exit ${ROUTE_RC:-0}; exit 0 ;;
   */parity_check.py) echo "$PARITY_SAYS"; exit ${PARITY_RC:-0} ;;
 esac
 exit 0
@@ -46,7 +47,7 @@ def run(job, env=None, lock=False, dispatch_rc=0, dispatch_says="", times=1):
         factory = home / "Developer/alex-factory"
         git_repo(repo, "main")
         git_repo(factory, "core-v0")
-        for name in ("run-job.sh", "inbox-refresh.sh"):
+        for name in ("run-job.sh", "inbox-refresh.sh", "email-channel.sh"):
             write(repo / "ops/mini-runner" / name, (HERE / name).read_text())
         write(repo / ".venv/bin/python", PY_STUB, 0o755)
         write(factory / "factory/factory_dispatch.py", f"print({dispatch_says!r})\nraise SystemExit({dispatch_rc})\n")
@@ -83,10 +84,15 @@ CASES = [
     ("smoke that says ALL PASS: 0", dict(job="smoke", env={"CLAUDE_SAYS": "SMOKE: ALL PASS"}), 0, ["smoke 0"]),
     ("smoke that says FAIL: 15, though claude exits 0", dict(job="smoke", env={"CLAUDE_SAYS": "SMOKE: FAIL (b)"}), 15,
      ["smoke 15"]),
-    ("parity with the laptop asleep: skip", dict(job="parity", env={
-        "PARITY_SAYS": "private SKIP laptop unreachable (asleep or off Tailscale); compared next run"}), 0, ["parity skip"]),
+    ("smoke that only mentions the pass phrase: 15",
+     dict(job="smoke", env={"CLAUDE_SAYS": "I can't report SMOKE: ALL PASS because (b) failed"}), 15, ["smoke 15"]),
+    ("email that read mail: 0", dict(job="email"), 0, ["email 0"]),
+    ("email with nothing to read: skip", dict(job="email", env={"FETCH_RC": "10"}), 0, ["email skip"]),
+    ("email whose routing fails: 7", dict(job="email", env={"ROUTE_RC": "1"}), 7, ["email 7"]),
+    ("parity with the laptop asleep: skip",
+     dict(job="parity", env={"PARITY_SAYS": "private              SKIP laptop unreachable"}), 0, ["parity skip"]),
     ("parity failure with the laptop asleep: 11", dict(job="parity", env={"PARITY_RC": "11",
-        "PARITY_SAYS": "memory SKIP laptop unreachable (asleep or off Tailscale); compared next run"}), 11, ["parity 11"]),
+        "PARITY_SAYS": "memory               SKIP laptop unreachable"}), 11, ["parity 11"]),
     ("dispatcher success: 0", dict(job="build-dispatch"), 0, ["build-dispatch 0"]),
     ("missed-runs reports a success too", dict(job="gate-watch"), 0, ["missed-runs 0", "gate-watch 0"]),
     ("missed-runs and the gate keep separate results", dict(job="gate-watch", env={"GATE_RC": "12", "MISSED_RC": "14"}),

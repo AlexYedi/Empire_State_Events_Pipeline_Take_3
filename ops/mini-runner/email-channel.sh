@@ -74,5 +74,6 @@ if [[ "$M" == "catchup" ]]; then
   [[ $RRC -ne 0 && $RRC -ne 10 ]] && echo "   revisit failed (exit $RRC)"
 fi
 [[ $FAIL -eq 0 ]] && FAIL=$TFAIL
+[[ $RC -eq 10 ]] && echo "EMAIL: nothing to read"   # run-job.sh looks for this line (YED-680)
 echo "EMAIL: done ($M), exit $FAIL"
 exit $FAIL

@@ -241,11 +241,12 @@ until it is unlocked.
   once on the new version (same log). Without this, zsh runs the copy it already read: on 2026-11-13 the first `sweep` run
   failed `unknown job` right after pulling the commit that added it.
 - **Alerts.** At the end of every job, `ops/mini-runner/alert.py` opens a Linear issue in EMPIRE-STATE when the job exits
-  non-zero (once per job per day; `sync` exit 255 = laptop asleep, never alerts), copies it to Slack, posts a macOS
+  non-zero (once a day while the job stays failing; `sync` exit 255 = laptop asleep, never alerts), copies it to Slack, posts a macOS
   notification and appends to `~/Library/Logs/esep-runner/ALERTS.txt`. While a job is failing,
   `~/Library/Logs/esep-runner/.alerts/job-<job>.json` names its issue (YED-680): later days comment on that issue, and the
-  next successful run closes it and deletes the file. Don't close these issues by hand. A run that exits 0 without doing
-  its work (sync lock held, no inbox checkpoint due, dispatcher retry or STOP, parity with the laptop asleep) is reported as `skip` and closes nothing. After `sweep`, `smoke` and `brief` it also checks `claude auth status` and alerts when the
+  next successful run closes it and deletes the file. Don't close these issues by hand. Issues opened
+  before YED-680 have no such file: close any that are open once, after it merges (none were on 1 Jan). A run that exits 0 without doing
+  its work (sync lock held, no inbox checkpoint due, dispatcher retry or STOP, parity with the laptop asleep, idle email poll) is reported as `skip` and closes nothing. After `sweep`, `smoke` and `brief` it also checks `claude auth status` and alerts when the
   mini's login expires within 5 days. Test with `ALERT_DRY_RUN=1`.
   A dry run writes no alert state. One test trap: `claude auth status` over SSH reads "logged out" because an SSH
   session cannot reach the login keychain. Only the launchd run's login check is meaningful.
