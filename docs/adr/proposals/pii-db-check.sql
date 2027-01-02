@@ -4,8 +4,10 @@
 -- Status:   APPLIED, THEN REPLACED. Parts 1-3 ran on prod on 2026-11-02.
 --           Migration 0017 (2026-11-04) added international phones, and
 --           0025 moved the patterns into public.no_contact_pii_v2, which is
---           what runs today. Do not paste this file: Part 1 would put the
---           first version back. Kept as the record of S-04 (YED-183) and as
+--           what runs today. Do not paste this file: its trigger would
+--           bypass that function and lose its handling of invisible
+--           characters and the no-reply allowlist. A note further down
+--           saying prod still waits for 0017 is history. Kept as the record of S-04 (YED-183) and as
 --           an input to check_pii_regex_parity.py and the S-04 rehearsal.
 -- Repaired: 2026-11-01 per YED-279 (defects verified against the live
 --           The-Prod-Brain project during the PR #235 review):

@@ -163,7 +163,7 @@ flowchart LR
 
 **Phase A — most insight per unit of risk (about 3 weeks of sessions, zero credits).**
 1. **ADR-13 + migration 0016 `mi_semantic_layer`** (0016, not 0015: `0015_scrub_pre2b_person_email.sql` is applied to prod and lives on PR #261, not yet merged to main): `topic_cluster_membership` (seeded from today's `topic.cluster_id`, `valid_from = cluster_assigned_at or 2026-08-08`), `company_segment_history`, `lane_run`, `event.signal_type`, the `mi` views, `public.mi_slice`. Additive only; rollback drops only what it adds. Rehearsed on the twin (`ytfzzsxcxxbejnowmkmk`) by a `rehearse_0016.py` in the `rehearse_s1a.py` shape: planted fault the verify must catch, rollback to an identical schema fingerprint. Then Alex pastes into prod. `spine_client.ALLOW` gains three table rows; that is a guard diff, so human review plus `--selftest` (with negative cases: an email in `feed_items.summary` must hard-fail) and `--check-writers`.
-2. **Lane 0** backfill: exact-name pass, then session batches, each a dry-run table before `--apply`. Target ≥95% linked.
+2. **Lane 0** backfill: session batches (the exact-name script was deleted), each a dry-run table before `--apply`. Target ≥95% linked.
 3. **Lane 1** `ats_pulse.py` + Action; **Lane 3** HF in the brief.
 4. **`slice.py`** and `slices.md` with the six canonical slices.
 5. **Monday Market Brief v1** (lanes 0, 1, 3). First brief is the Phase A acceptance test.
@@ -178,9 +178,9 @@ flowchart LR
 
 | Measure | Null baseline | Floor / decision |
 |---|---|---|
-| Lane 0 link rate | 78% on 2026-11-04 | ≥95% linked; below 90% after the backfill → new claims arrive unlinked: fix write-time linking in `substrate.py` (no extractor fills `proposed_entities`) |
+| Lane 0 link rate | 78% on 2026-11-04 | ≥95% linked; below 90% after the backfill → new claims arrive unlinked: fix write-time linking in `substrate.py` (only `email_channel.py` fills `proposed_entities`) |
 | Lead/lag per theme | shuffle lens labels across facts 200×; report the observed lead against the null band | show only when outside the 90% band **and** both lenses clear the 3-fact floor; otherwise "no information" |
-| Brief usefulness | 0 used items/week (every prior lane's record) | ≥1 claim in the approved brief for 4 consecutive weeks (not `claim_usage`, which every brief now logs) → Phase B; 0 for 4 weeks → stop the lane that contributed nothing, decision issue |
+| Brief usefulness | 0 used items/week (every prior lane's record) | ≥1 claim in the approved brief for 4 consecutive weeks (not `claim_usage`, which every research brief now logs) → Phase B; 0 for 4 weeks → stop the lane that contributed nothing, decision issue |
 | Market coverage of the watchlist | 0 | ≥60% of pilot companies with ≥1 fact in 90 days, else widen sources before widening the list |
 | akta cost per cited item | credits ÷ items Alex used | review at 30 days; over the cap Alex set → pause, never silently continue |
 | Lane freshness | `trend_radar`: 33 days of life | FLAG at 7 days stale, FAIL at 14, as a new freshness layer in `healthcheck_2b.py` (it documents three read-only layers today; YED-297 and W3 add more) |
