@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tell Alex when a scheduled mini job did not run, or started and never finished (YED-673).
+"""Tell Alex when a scheduled mini job did not run or never finished, or a macOS dialog is holding jobs up (YED-673).
 
   missed_runs.py check [--state PATH] [--dry-run] [--at ISO]
   missed_runs.py --selftest
@@ -7,10 +7,13 @@
 Nothing else says so: alert.py only speaks when a job ends badly, and the cloud heartbeat only when the whole mini is
 silent. On 25-29 Dec five daily jobs did not run, and on 11-18 Dec one sweep sat for 7.2 days; neither raised an alert.
 
-Two checks, from files that already exist (the schedules in ~/Library/LaunchAgents and the run-job.sh logs):
+Two checks from files that already exist (the schedules in ~/Library/LaunchAgents and the run-job.sh logs), and one of
+the screen:
   missed   a job with one fixed time (daily or weekly) has no log that starts at or after its latest due time, GRACE_MIN
            later. Only the latest due time counts, and any later run clears it, by hand or not.
   stuck    a job's newest log has no end line STUCK_H after it started. Covers every run-job.sh job.
+  dialog   a macOS dialog has been open for DIALOG_MIN. On 2 Jan a folder-permission prompt nobody saw stopped the sweep
+           and then the email channel (YED-713). Alerts once a day per dialog, naming what it asks when the log says.
 Jobs that run many times a day are not checked for "missed": email has its own heartbeat, and build-dispatch feeds the
 cloud one. Runs every 15 min inside the gate-watch job. If that job stops too, this check is silent.
 
@@ -26,6 +29,7 @@ import json
 import os
 import plistlib
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -38,6 +42,12 @@ AGENTS = Path.home() / "Library/LaunchAgents"
 LOGS = Path.home() / "Library/Logs/esep-runner"
 GRACE_MIN = 60
 STUCK_H = 2
+DIALOG_MIN = 10
+DIALOG_APP = "UserNotificationCenter"   # the macOS process that draws permission prompts
+# Window owner names need no permission of their own; window titles would.
+WINDOWS_JS = ('ObjC.import("CoreGraphics"); var l = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = []; '
+              'for (var i = 0; i < l.count; i++) { var w = l.objectAtIndex(i); o.push([ObjC.unwrap(w.objectForKey('
+              '"kCGWindowOwnerPID")), ObjC.unwrap(w.objectForKey("kCGWindowOwnerName"))].join(" ")) } o.join("\\n")')
 SLACK_CHARS = 2800   # alert.slack_dm cuts a message at 3,000
 EARLY = timedelta(minutes=2)   # a log may be stamped just before the due minute
 KEYS = {"Hour", "Minute", "Weekday"}
@@ -110,6 +120,44 @@ def check_job(info, logs, now):
             f"{job} did not run at {say(due)}. {last}. To run it now: launchctl kickstart gui/$(id -u)/{label}")
 
 
+def ask(*command, seconds=60):
+    return subprocess.run(command, capture_output=True, text=True, timeout=seconds, check=True).stdout
+
+
+def minutes_open(etime):
+    """Minutes in `ps -o etime` form: [[dd-]hh:]mm:ss."""
+    days, _, clock = etime.strip().rpartition("-")
+    parts = [int(x) for x in clock.split(":")]
+    hours = parts[-3] if len(parts) > 2 else 0
+    return int(days or 0) * 1440 + hours * 60 + parts[-2]
+
+
+def prompt_text(log):
+    """What the newest permission request in tccd's log asks, or ''."""
+    asked = re.findall(r"AUTHREQ_PROMPTING: .*?service=kTCCService(\w+), subject=(?:Sub:\{)?([^}\s,]+)", log)
+    return f"{asked[-1][1]} wants access to {asked[-1][0]}" if asked else ""
+
+
+def check_dialog(now, run=ask):
+    """(key, sentence) when a macOS dialog has been open DIALOG_MIN, else None."""
+    owners = [line.split(" ", 1) for line in run("/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOWS_JS).splitlines()]
+    pid = next((o[0] for o in owners if o[1:] == [DIALOG_APP]), None)
+    if not pid:
+        return None
+    minutes = minutes_open(run("/bin/ps", "-o", "etime=", "-p", pid))
+    if minutes < DIALOG_MIN:
+        return None
+    try:
+        what = prompt_text(run("/usr/bin/log", "show", "--last", f"{min(minutes + 2, 2880)}m", "--style", "compact", "--predicate",
+                               'process == "tccd" AND eventMessage BEGINSWITH "AUTHREQ_PROMPTING"'))
+    except (OSError, subprocess.SubprocessError):
+        what = ""
+    return (f"dialog:{pid}:{now.astimezone():%Y%m%d}",
+            f"A macOS dialog has been open on the mini for about {minutes} min, and jobs can wait behind it. "
+            f"{'The latest permission request: ' + what if what else 'The log does not say what it asks'}. "
+            "Answer it on the mini's screen, or from the laptop: open vnc://alexs-mac-mini")
+
+
 def say(moment):
     return f"{moment.astimezone():%a %d %b %H:%M}"
 
@@ -152,7 +200,7 @@ def deliver(new, send):
     """(keys Slack accepted, what went wrong or None)."""
     accepted = []
     for batch in batches(new):
-        title = f"Mini: {len(batch)} scheduled job{'s' if len(batch) > 1 else ''} late or stuck (run commands over ssh esep-mini)"
+        title = f"Mini: {len(batch)} thing{'s' if len(batch) > 1 else ''} late, stuck or waiting for a click (run commands over ssh esep-mini)"
         try:
             result = send(title, "\n\n".join(f"• {text}" for _, text in batch))
         except Exception as err:
@@ -171,12 +219,17 @@ def load_state(path):
         return []
 
 
-def check(args, send=alert.slack_dm, agents=AGENTS, logs=LOGS):
+def check(args, send=alert.slack_dm, agents=AGENTS, logs=LOGS, dialog=check_dialog):
     now = datetime.fromisoformat(args.at.replace("Z", "+00:00")) if args.at else datetime.now(timezone.utc)
     jobs, found, problems = survey(agents, logs, now)
+    if not args.at:   # the screen can only be read as it is now
+        try:
+            found = [f for f in [dialog(now)] if f] + found
+        except Exception as err:   # never at the cost of the job checks
+            problems.append(f"screen not readable ({type(err).__name__})")
     sent = load_state(args.state) if args.state else []
     new = [f for f in found if f[0] not in sent]
-    print(f"missed-runs: {len(jobs)} jobs, {len(found)} late or stuck, {len(new)} new")
+    print(f"missed-runs: {len(jobs)} jobs, {len(found)} late, stuck or waiting, {len(new)} new")
     for text in [f[1] for f in new] + [f"PROBLEM {p}" for p in problems]:
         print(f"  {text}")
     if new and not (args.dry_run or args.at):
@@ -252,11 +305,11 @@ def selftest():
                 if answer == "raise":
                     raise OSError
                 return answer
-            return check(args, send, agents, logs)
+            return check(args, send, agents, logs, lambda _now: None)
 
         expect("Slack down: exit 14, nothing marked as sent", run("raise") == 14 and not state.exists())
         expect("sent once, then quiet", run("Slack DM") == 0 and run("Slack DM") == 0 and len(calls) == 2)
-        expect("one message covers every finding", "2 scheduled jobs" in calls[1] and "email started" in calls[1])
+        expect("one message covers every finding", "2 things" in calls[1] and "email started" in calls[1])
         state.write_text("{broken")
         expect("a broken state file sends again instead of failing", run("Slack DM") == 0 and len(calls) == 3)
         long = [(f"k{n}", "x" * 1000) for n in range(5)]
@@ -273,7 +326,34 @@ def selftest():
         (logs / "email-20261224T130000Z.log").rmdir()
         (agents / "com.esep.bad.plist").write_text("not a plist")
         expect("an unreadable schedule is exit 14", run("Slack DM") == 14)
-        expect("no schedules at all is exit 14", check(args, None, Path(tmp) / "none", logs) == 14)
+        expect("no schedules at all is exit 14", check(args, None, Path(tmp) / "none", logs, lambda _now: None) == 14)
+
+        # The 2 Jan prompt, as the mini's own log recorded it.
+        logged = ("2027-01-02 05:30:10.840 Df tccd[3445:27ec2a] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=172.5455, "
+                  "service=kTCCServiceSystemPolicyDocumentsFolder, subject=Sub:{/u/bin/python3.12}Resp:{TCCDProcess: pid=68723},")
+
+        def screen(windows, etime="45:10", log=logged):
+            def run(program, *_args):
+                if program.endswith("log") and log is None:
+                    raise subprocess.TimeoutExpired("log", 60)
+                return {"osascript": windows, "ps": etime, "log": log}[Path(program).name]
+            return check_dialog(utc("2027-01-02T11:15"), run)
+
+        shown = screen("180 loginwindow\n68728 UserNotificationCenter\n3461 Terminal")
+        expect("an open dialog is reported with what it asks", shown[0] == "dialog:68728:20270102"
+               and "/u/bin/python3.12 wants access to SystemPolicyDocumentsFolder" in shown[1] and "about 45 min" in shown[1])
+        expect("no dialog, or one just opened: fine", screen("3461 Terminal") is None and screen("68728 UserNotificationCenter", "09:59") is None)
+        expect("a log that can't be read still reports the dialog", "does not say" in screen("68728 UserNotificationCenter", log=None)[1])
+        expect("ps times", [minutes_open(t) for t in (" 00:05", "02:20:09", "04-00:47:54")] == [0, 140, 5807])
+
+        def broken(_now):
+            raise OSError
+        os.remove(agents / "com.esep.bad.plist")
+        calls.clear()
+        state.unlink()
+        args.state = str(state)
+        code = check(args, lambda t, b: calls.append(b) or "Slack DM", agents, logs, broken)
+        expect("an unreadable screen is exit 14, and the job findings still go out", code == 14 and len(calls) == 1)
     print(f"selftest: {sum(results)}/{len(results)} passed")
     return 0 if all(results) else 1
 

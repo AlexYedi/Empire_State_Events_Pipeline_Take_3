@@ -38,7 +38,8 @@ FAILS=0; TOTAL=0
 while IFS=$'\t' read -r SLUG TID FROM TO THEME; do
   # claude gets /dev/null as stdin because this loop reads plan.tsv on stdin and claude must not eat its lines.
   echo "-- $THEME ($FROM..$TO)"
-  "$PY" ops/mini-runner/run_limited.py "$LIMIT" claude -p --agent theme-sweeper --model sonnet --permission-mode dontAsk --strict-mcp-config \
+  # /usr/bin/python3, never $PY: see run_limited.py on permissions (YED-713).
+  /usr/bin/python3 ops/mini-runner/run_limited.py "$LIMIT" claude -p --agent theme-sweeper --model sonnet --permission-mode dontAsk --strict-mcp-config \
     --no-session-persistence --allowedTools WebSearch WebFetch --max-budget-usd "$BUDGET" --output-format json -- \
     "Sweep this theme. Inputs as JSON; return only the manifest JSON per your contract:
 $(cat "$OUT/$SLUG.input.json")" < /dev/null > "$OUT/$SLUG.envelope.json" 2> "$OUT/$SLUG.stderr"
@@ -46,7 +47,7 @@ $(cat "$OUT/$SLUG.input.json")" < /dev/null > "$OUT/$SLUG.envelope.json" 2> "$OU
   "$PY" ops/mini-runner/run_meta.py sweep "$TODAY" "$OUT/$SLUG.envelope.json"   # model and cost (YED-700)
   # Before the envelope is read: a stopped theme must not leave a raw manifest for the Monday brief to pick up.
   if [[ $RC -eq 124 ]]; then
-    echo "   TIMED OUT: stopped after $LIMIT s (a theme normally takes under 4 min; stderr in $OUT/$SLUG.stderr). Next theme continues. If this repeats, look at the mini's screen for a macOS prompt waiting for a click."
+    echo "   TIMED OUT: stopped after $LIMIT s (a theme normally takes under 4 min; stderr in $OUT/$SLUG.stderr). Next theme continues. Look at the mini's screen for a macOS prompt waiting for a click: open vnc://alexs-mac-mini"
     FAILS=$((FAILS+1)); continue
   fi
   # The envelope carries run metadata (subtype, turns, list-price estimate) and the final message in `result`.

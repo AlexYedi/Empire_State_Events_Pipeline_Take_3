@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Run a command with a wall-clock limit, and stop everything it started (YED-673).
 
-  run_limited.py SECONDS command [args ...]
+  /usr/bin/python3 run_limited.py SECONDS command [args ...]
   run_limited.py --selftest
 
 macOS has no `timeout`. Exit code: the command's own; 124 if the limit was reached; 128 + signal if a
 signal ended the command or this script. stdin, stdout and stderr pass straight through.
+
+Start it with /usr/bin/python3, Apple's own. macOS charges file access to the program responsible for a process. Under
+Apple's Python the command answers for itself, as it does under zsh. Under any other Python, that Python answers for it: on
+2 Jan `claude`, which may read ~/Documents, was charged to the venv's Python, which may not, so a prompt opened at 05:30
+with nobody there to click it and every theme timed out (YED-713).
 
 The command gets its own process group, so the limit also stops its children. The clock is wall time,
 not the monotonic clock, which stops while a Mac sleeps. Stdlib only.
@@ -129,7 +134,13 @@ def selftest():
         outer_code = outer.wait(15)
         outer_gone = gone(pid)
         early_code = signal_while_starting(pid)
+        here = os.path.dirname(os.path.abspath(__file__))
+        uses = [line.strip() for name in sorted(os.listdir(here)) if name.endswith(".sh")
+                for line in open(os.path.join(here, name), encoding="utf-8")
+                if "run_limited.py " in line and not line.lstrip().startswith("#")]
         checks = [
+            ("every script starts it with /usr/bin/python3",
+             bool(uses) and all("/usr/bin/python3 ops/mini-runner/run_limited.py" in use for use in uses)),
             ("exit code, stdin, stdout and stderr pass through",
              (ok.returncode, ok.stdout, ok.stderr) == (7, "in", "err\n")),
             ("limit reached: exit 124, promptly", late.returncode == 124 and took < 8 and "stopped after 1 s" in late.stderr),
