@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Runs the scorer's offline selftest in CI, which only picks up test_*.py here (YED-610). No model calls."""
+"""Runs output_evaluator_eval.py --selftest in CI (the *_eval.py files themselves are not picked up). Offline, free."""
+import pathlib
+import subprocess
 import sys
 
-import output_evaluator_eval
-
-sys.exit(output_evaluator_eval.selftest())
+sys.exit(subprocess.run([sys.executable, str(pathlib.Path(__file__).with_name("output_evaluator_eval.py")), "--selftest"]).returncode)

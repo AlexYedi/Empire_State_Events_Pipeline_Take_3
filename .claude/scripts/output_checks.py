@@ -48,6 +48,7 @@ MONEY_VERB = re.compile(r"\b(raised|valuation|valued|series [a-e]|acquired|acqui
 URL = re.compile(r"https?://\S+")
 FILLER = {"uh", "uhh", "um", "umm", "mm", "hmm", "er", "erm", "ah"}
 ELLIPSIS = re.compile(r"…|\.{3,}|\[[^\]]*\]")     # a cut, or the editor's own words in [brackets]
+TIMESTAMP = re.compile(r"\(\d+:\d\d(?::\d\d)?\)")      # (40:16) beside a speaker tag: not a spoken word
 REACH = 400                                       # how far after one part of a cut quote the next part may sit, in words
 
 
@@ -97,7 +98,8 @@ def differences(part, toks, at):
         if tag == "insert" and i1 in (0, len(part)):       # transcript words around the quote, not in it
             start, end = (lo + j2, end) if i1 == 0 else (start, lo + j1)
             continue
-        out.append({"insert": {"dropped": said}, "delete": {"added": quoted},
+        repeat = tag == "insert" and near[j1:j2] in (near[j2:2 * j2 - j1], near[max(0, 2 * j1 - j2):j1])
+        out.append({"insert": {"dropped repeat" if repeat else "dropped": said}, "delete": {"added": quoted},
                     "replace": {"changed": quoted, "said": said}}[tag])
     return out, start, end
 
@@ -141,7 +143,7 @@ def cmd_quotes(args):
     draft = open(args.draft, errors="ignore").read()
     corpora = []
     for path in args.transcript:
-        raw = open(path, errors="ignore").read()
+        raw = TIMESTAMP.sub(" ", open(path, errors="ignore").read())
         # keep a per-word speaker tag so a match can name its speaker
         # keep a per-word speaker tag and section heading, so a match can name who said it
         # (speaker ids restart per recording, so the section disambiguates them)
@@ -382,7 +384,7 @@ def selftest():
 
         # quotes — word by word (YED-699): each once passed as a match, at a score of 0.85 or more
         talk = ("we do not ship an agent until um three people have read every single trace it left and "
-                "signed the page that is the rule and nobody gets to skip it not even me").split()
+                "signed the page that is the rule and nobody gets to skip it so we so we wait not even me").split()
         for name, quote, want in (
                 ("verbatim, filler aside", "We do not ship an agent until three people have read every single trace", []),
                 ("a dropped word", "three people have read every trace it left and signed the page", [{"dropped": "single"}]),
@@ -391,11 +393,19 @@ def selftest():
                 ("a lost not", "we do ship an agent until three people have read every single trace", [{"dropped": "not"}]),
                 ("a changed first word", "four people have read every single trace it left", [{"changed": "four", "said": "three"}]),
                 ("a changed last word", "three people have read every single trace it wrote", [{"changed": "wrote", "said": "left"}]),
+                ("a stammer left out", "nobody gets to skip it so we wait", [{"dropped repeat": "so we"}]),
                 ("a marked cut", "three people have read every single trace… nobody gets to skip it", []),
                 ("the editor's own word in brackets", "three people have read every [agent] trace it left", []),
                 ("parts out of order", "nobody gets to skip it… we do not ship an agent", None)):
             got = word_check(quote, words(" ".join(talk)))["differences"]
             ck(f"quotes: {name}", bool(got) if want is None else got == want)
+        stamped = os.path.join(td, "stamped.md")
+        with open(stamped, "w") as fh:
+            fh.write("**[speaker_1]** (40:16)  Red flags, we are not\n**[speaker_1]** (40:19)  allowed to drop any.\n")
+        with open(passing, "w") as fh:
+            fh.write('"Red flags, we are not allowed to drop any"\n')
+        ck("quotes: a timestamp inside the passage is not a word",
+           run(["quotes", "--draft", passing, "--transcript", stamped])["quotes"][0]["verdict"] == "match")
         with open(passing, "w") as fh:
             fh.write('"The world model is the platform, and every company will be rebuilt on top of it"\n')
         out = run(["quotes", "--draft", passing, "--transcript", transcript])
