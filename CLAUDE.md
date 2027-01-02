@@ -13,7 +13,8 @@ Alex is a senior enterprise B2B SaaS operator (12+ years: Meltwater, Bazaarvoice
 - Confidence as a percentage plus a plain-language qualifier. A stated 40% beats an inflated 80%.
 - Debugging: inspect the actual data at the failure point before proposing a fix. Verify live system state via MCP before assuming. Use `/calmate` after two failed attempts at the same problem.
 - Stack first, then free, then paid with rationale. Never commit secrets: keys live in `.env`.
-- Before any dispatch, pick from `.claude/references/agent-routing.md`; when nothing fits, say so in one `gap:` line. `general-purpose` is a container, not a thinker.
+- An audit, a plan or a backlog review runs its command (`/audit`, `/plan`, `/backlog-review`), also when asked in plain words.
+- Before any dispatch, pick from `.claude/references/agent-routing.md`. `general-purpose` is a container, not a thinker.
 
 ## 2. What this is
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """test_dispatch_record.py — offline regression for dispatch_record.py. Free, synthetic transcripts only.
 
-Pins the stale-attribution bug: a `gap:` line written before dispatch N used to be credited to every later
-dispatch until new assistant text appeared. Also pins model_source and the skill_load rows.
+Pins model_source, the skill_load rows, and that the retired `gap:` line (YED-681) leaves nothing in a row.
 
 Usage: python3 .claude/scripts/test_dispatch_record.py [path/to/dispatch_record.py]
 """
@@ -47,13 +46,9 @@ def skill(tid, name):
 tmp = tempfile.mkdtemp(prefix="dispatch-test-")
 transcript = os.path.join(tmp, "sess.jsonl")
 rows = [
-    asst(text("gap: no fitting agent · interim general-purpose"), agent("t1")),  # turn 1: line, then dispatch
+    asst(text("gap: no fitting agent · interim general-purpose"), agent("t1")),  # the retired line, in an old transcript
     result("t1", "a1"),
-    asst(agent("t2")),                                                         # turn 2: no line (the bug)
-    result("t2", "a2"),
-    asst(text("Fan out.\ngap: no fitting agent · interim general-purpose"), agent("t3"), agent("t4")),  # one line, two calls
-    result("t3", "a3"), result("t4", "a4"),
-    asst(text("route: alex:research-analyst"), agent("t5", "alex:research-analyst", model="fable")),  # old prefix still parses
+    asst(agent("t5", "alex:research-analyst", model="fable")),
     result("t5", "a5"),
     asst(agent("t6", "company-researcher"), agent("t7", "alex:builder"), skill("s1", "post-event-content")),
 ]
@@ -63,14 +58,10 @@ os.makedirs(os.path.join(tmp, "sess", "subagents"))
 with open(os.path.join(tmp, "sess", "subagents", "agent-a5.jsonl"), "w") as fh:
     fh.write(json.dumps(asst(skill("s2", "alex:systems-thinking"))) + "\n")
 
-print("route/gap attribution")
+print("dispatch rows")
 recs = {r["tool_use_id"]: r for r in dr.build(transcript, "sess")}
-ck("a gap: line before the call is credited to it", recs["t1"]["route_line"] and recs["t1"]["unexplained"] is False)
-ck("a LATER dispatch with no line of its own is not credited (stale-attribution bug)", recs["t2"]["route_line"] is None)
-ck("...and that general-purpose dispatch is flagged unexplained", recs["t2"]["unexplained"] is True)
-ck("one line, two calls in the same turn: the first call consumes it", recs["t3"]["route_line"] and not recs["t3"]["unexplained"])
-ck("...the second needs its own line", recs["t4"]["route_line"] is None and recs["t4"]["unexplained"] is True)
-ck("the dropped route: prefix still parses (old transcripts)", (recs["t5"]["route_line"] or "").startswith("route:"))
+ck("no agent named: recorded as general-purpose, completed", (recs["t1"]["agent"], recs["t1"]["status"]) == ("general-purpose", "completed"))
+ck("the retired gap: fields are gone", not {"route_line", "unexplained"} & set(recs["t1"]))
 
 print("model_requested / model_source")
 models = {"company-researcher": "sonnet", "alex:builder": None, "alex:research-analyst": None}
