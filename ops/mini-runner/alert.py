@@ -22,6 +22,7 @@ the key. Never fails the job: every error here is caught and logged.
 import json, os, subprocess, sys, urllib.parse, urllib.request
 import contextlib
 import fcntl
+import functools
 import io
 import tempfile
 import threading
@@ -241,7 +242,7 @@ def job_failed(job, rc, log, rec):
             f"Runbook: `.claude/references/mini-runner.md`. This issue closes itself on the next successful run.")
     rec = dict(rec, day=today)
     save_record(job, rec)
-    save = lambda new: save_record(job, new)
+    save = functools.partial(save_record, job)
     if repeat:   # alerted today, but Linear was down: only the issue is still owed
         print(f"ALERT: {title} -> {linear_issue(title, body, rec, save)} (Slack already sent today)")
     else:
