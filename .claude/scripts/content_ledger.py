@@ -46,6 +46,9 @@ The check, per variant (the shared block is checked as its own variant, "shared"
      3,000 characters. x: --x-mode is required; a standalone final is one post of at most 280 characters; a thread
      splits into posts on numbered markers ("1/" at a line start) or else on blank lines, each at most 280, and
      output_checks.py's X checks run on the posts (the hook under 200 applies only to thread post 1).
+  4. style, report only (YED-688): `style_notes` lists an unfilled [PLACEHOLDER], a banned word or filler phrase
+     (VOX-12), markdown bold or a header (VOX-15) and the literal tells a pattern can see (VOX-13), each with its
+     rule id. It never changes `ok` or the exit code: Alex may have dictated the span, and code cannot tell.
 """
 from __future__ import annotations
 import argparse, json, os, re, sys
@@ -302,6 +305,28 @@ def direct_quotes(text: str, ledger: dict) -> list[str]:
     return out
 
 
+# --- style patterns (report only) -----------------------------------------------------------------------------------
+# The literal part of each registry rule. What editors mostly cut under VOX-13 is padding, which no pattern sees.
+STYLE = (
+    ("PLACEHOLDER", re.compile(r"\[[^\[\]\n]*[A-Z]{3,}[^\[\]\n]*\](?!\()|#\[N\]")),
+    ("VOX-12", re.compile(r"\b(?:leverag(?:e[sd]?|ing)|unlock(?:s|ed|ing)?|synerg(?:y|ies)|ecosystems?|disrupt(?:s|ed|ing|ive)?"
+                          r"|game[- ]chang(?:er|ers|ing)|revolutionary|visionary|thought leaders?|i['’]m excited to announce"
+                          r"|i['’]m curious to hear your thoughts|i['’]d love to hear|i['’]m wondering if)\b", re.I)),
+    ("VOX-13", re.compile(r"—|\b(?:here['’]s why that matters|the real takeaway|the quiet tension|the uncomfortable truth"
+                          r"|that changes everything|that['’]s the whole game|read that again|worth noting|here['’]s the thing"
+                          r"|delv(?:e[sd]?|ing)|in today['’]s landscape|it could be said|arguably)\b", re.I)),
+    ("VOX-15", re.compile(r"\*\*[^*\n]+\*\*|^#{1,6} .*$", re.M)),
+)
+
+
+def style_notes(text: str) -> list[dict]:
+    """[{rule, text, at}] in reading order; the two wording rules skip direct quotes (both rules exempt them)."""
+    prose = QUOTE_RE.sub(lambda m: " " * len(m.group()), text)
+    out = [{"rule": rule, "text": m.group().strip(), "at": m.start()} for rule, rx in STYLE
+           for m in rx.finditer(prose if rule in ("VOX-12", "VOX-13") else text)]
+    return sorted(out, key=lambda n: n["at"])
+
+
 # --- the check ------------------------------------------------------------------------------------------------------
 def check_variant(name: str, draft: str, final: str, ledger: dict, shared_final: str = "",
                   notes: list | None = None, channel: str = "linkedin", x_mode: str | None = None,
@@ -418,7 +443,8 @@ def check(drafts: dict, finals: dict, ledger: dict, channel: str = "linkedin", x
         notes = new_cap_words(final, drafts[name] + "\n" + led)[1]
         rep["variants"][name] = {"ok": not vs, "chars": chars, "violations": vs, "pre_existing": pre,
                                  "notes": [f"new sentence-opening word '{w}' (not a failure; check it is not a name)"
-                                           for w in notes] + hnotes, "blocking_notes": block}
+                                           for w in notes] + hnotes, "blocking_notes": block,
+                                 "style_notes": style_notes(final)}
         rep["ok"] &= not vs
     missing = sorted(set(drafts) - set(finals))
     if missing:
@@ -596,6 +622,15 @@ def selftest() -> bool:
 
     case("control: finals == drafts", lambda f: None, True)
     case("deleted 'tried to'", lambda f: f.update(A=f["A"].replace("tried to ship", "shipped")), False, "hedge")
+    st = ("**Speed:** we leverage it — “unlock the ecosystem,” they said.\n## Head\n[PERSONALITY LINE NEEDED: why?] "
+          "Room #[N]. #VoiceAI [docs](https://x.example) [1] [the AI one]")
+    got = [(n["rule"], n["text"]) for n in style_notes(st)]
+    want = [("VOX-15", "**Speed:**"), ("VOX-12", "leverage"), ("VOX-13", "—"), ("VOX-15", "## Head"),
+            ("PLACEHOLDER", "[PERSONALITY LINE NEEDED: why?]"), ("PLACEHOLDER", "#[N]")]
+    rep = check({**drafts, "A": drafts["A"] + "\n\nwe leverage it"}, {**drafts, "A": drafts["A"] + "\n\nwe leverage it"}, FX_LEDGER)
+    good = got == want and rep["ok"] and [n["rule"] for n in rep["variants"]["A"]["style_notes"]] == ["VOX-12"]
+    ok &= good
+    print(("ok  " if good else "FAIL"), "YED-688: style patterns are reported with their rule, skip quotes, never fail the check")
     case("added number", lambda f: f.update(B=f["B"].replace("120 teams", "120 teams and 9 vendors")),
          False, "new_fact")
     case("new name", lambda f: f.update(A=f["A"].replace("Orbitline", "Orbitline and Kestrel Labs")),
