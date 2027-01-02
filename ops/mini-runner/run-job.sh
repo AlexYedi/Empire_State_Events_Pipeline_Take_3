@@ -131,6 +131,10 @@ sync_memory() {
     --extra "$HOME/.claude/projects/-Users-sameoldexpressions/memory"
 }
 
+# YED-680: set NORESULT=1 when a run exits 0 without having done its work. alert.py is then told `skip`, so the run
+# can't close the issue of an earlier, real failure. no_result_if <regex> sets it when the job's own log says so.
+NORESULT=""
+no_result_if() { [[ $RC -eq 0 ]] && grep -qE -- "$1" "$LOG" && NORESULT=1; }
 case "$JOB" in
   sync)
     # One sync at a time: /freshen and the hourly launchd run can overlap. Wait up to 90 s; a lock older than
@@ -145,13 +149,13 @@ case "$JOB" in
       RC=$?
     else
       echo "sync: another sync still holds $LOCK after 90 s; skipping this run (exit 0, no alert)"
-      RC=0
+      RC=0; NORESULT=1
     fi
     if (( GOT )) && [[ $RC -ne 255 ]]; then   # no lock: skip the private and memory syncs too
-      sync_private; PRC=$?; [[ $PRC -eq 255 ]] && PRC=0; [[ $RC -eq 0 && $PRC -ne 0 ]] && RC=$PRC
-      sync_memory;  MRC=$?; [[ $MRC -eq 255 ]] && MRC=0; [[ $RC -eq 0 && $MRC -ne 0 ]] && RC=10
+      sync_private; PRC=$?; [[ $PRC -eq 255 ]] && { PRC=0; NORESULT=1; }; [[ $RC -eq 0 && $PRC -ne 0 ]] && RC=$PRC
+      sync_memory;  MRC=$?; [[ $MRC -eq 255 ]] && { MRC=0; NORESULT=1; }; [[ $RC -eq 0 && $MRC -ne 0 ]] && RC=10
     fi
-    (( GOT )) && { [[ $RC -eq 0 ]] && echo "sync OK: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
+    (( GOT )) && { [[ $RC -eq 0 ]] && echo "sync OK${NORESULT:+ for inputs; private or memory skipped (laptop went away)}: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
                     || { [[ $RC -eq 255 ]] && echo "sync SKIP: laptop unreachable (asleep / off Tailscale); next hour retries" \
                                            || echo "sync FAIL rc=$RC: a real error, read this log"; }; }
     ;;
@@ -180,6 +184,8 @@ case "$JOB" in
 (d) hostname   -> PASS only if exactly esep-mini.
 End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS or SMOKE: FAIL (<which>)."
     RC=$?
+    # claude exits 0 whatever the checks said (YED-680): only a verdict line of its own makes this a pass.
+    [[ $RC -eq 0 ]] && ! grep -qE '^[*` ]*SMOKE: ALL PASS[*`. ]*$' "$LOG" && { echo "no line says the smoke test passed"; RC=15; }
     ;;
   sweep)
     # YED-384: daily theme sweep, the first scheduled job that runs a model. Read-only: the theme-sweeper agent holds
@@ -197,6 +203,7 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" INBOX_MANIFEST_DIR="$INPUTS/.claude/.state/notion-manifests" \
       PY="$PY" zsh ops/mini-runner/inbox-refresh.sh
     RC=$?
+    [[ $RC -eq 20 ]] && { RC=0; NORESULT=1; }   # 20 = no checkpoint was due, so nothing ran
     ;;
   email)
     # YED-571 / ADR-18, delivery v2 YED-584 / ADR-19: email channel (hiring + information). launchd wakes it every 30
@@ -207,6 +214,7 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     sync_inputs >/dev/null 2>&1 && echo "pre-email sync OK" || echo "WARN: pre-email sync failed; using last mirror"
     INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" ESEP_PRIVATE="$PRIVATE" PY="$PY" zsh ops/mini-runner/email-channel.sh auto
     RC=$?
+    no_result_if "^EMAIL: nothing to read"   # an idle poll doesn't show that the reader works again
     ;;
   email-heartbeat)
     # YED-571: alerts when no email run has landed for 2 hours inside 07:00-19:30 ET. Runs from its own plist, so a
@@ -224,7 +232,7 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     # still works when GitHub doesn't. It alerts under its own name, so a gate failure earlier in the day can't use up
     # its one alert, and the job's exit code stays the gate's.
     "$PY" ops/mini-runner/missed_runs.py check --state "$HOME/Library/Logs/esep-runner/.missed-runs.json"
-    MRC=$?; [[ $MRC -ne 0 ]] && "$PY" ops/mini-runner/alert.py job missed-runs "$MRC" "$LOG"
+    "$PY" ops/mini-runner/alert.py job missed-runs $? "$LOG"
     ;;
   factory-digest)
     # YED-564: the factory's 05:30 Slack DM (alex-factory factory_report.py digest): the session status block's
@@ -309,6 +317,7 @@ PYEOF
     # never syncs or fixes. Exit 11 on any FAIL, which alerts. Writes esep-private/parity.json for /freshen.
     "$PY" ops/mini-runner/parity_check.py
     RC=$?
+    no_result_if "^(private|memory) +SKIP"   # the laptop was asleep or a key is missing: those checks didn't run
     ;;
   build-dispatch)
     # YED-564 (M3): the factory dispatcher. Picks up Linear issues labelled factory:build, runs the read-only builder as
@@ -330,12 +339,14 @@ PYEOF
         echo "alex-factory $(git -C "$AF" log -1 --format='%h %s')"
         ESEP_PRIVATE="$PRIVATE" /usr/bin/python3 "$AF/factory/factory_dispatch.py" tick
         RC=$?
+        no_result_if "^factory-dispatch: STOP file present"
+        no_result_if "^factory-dispatch: another tick is running"
         # Exit 12 = GitHub or Linear gave no clear answer this tick; the dispatcher retries next tick and escalates a
         # stuck run to needs-human on its own. One blip is not worth an alert: alert only after 3 in a row (30 min).
         STREAK="$PRIVATE/factory/.retry-streak"
         if [[ $RC -eq 12 ]]; then
           N=$(( $(cat "$STREAK" 2>/dev/null || echo 0) + 1 )); echo $N > "$STREAK"
-          (( N < 3 )) && { echo "build-dispatch: retry $N in a row; alerting at 3"; RC=0; }
+          (( N < 3 )) && { echo "build-dispatch: retry $N in a row; alerting at 3"; RC=0; NORESULT=1; }
         else
           rm -f "$STREAK"
         fi
@@ -346,9 +357,10 @@ PYEOF
     echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, build-dispatch, factory-digest, export, brief, parity)"; RC=64 ;;
 esac
 echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
-# Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus a notification and ALERTS.txt; once per job per day),
-# and a login check after every model job. alert.py never changes the exit code.
-"$PY" ops/mini-runner/alert.py job "$JOB" "$RC" "$LOG"
+# Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus Slack, a notification and ALERTS.txt; once per job
+# per day); a success closes the issue again. Then a login check after every model job. alert.py never changes the exit code.
+RESULT=$RC; [[ $RC -eq 0 && -n "$NORESULT" ]] && RESULT=skip
+"$PY" ops/mini-runner/alert.py job "$JOB" "$RESULT" "$LOG"
 # brief runs no model, but it is the one job sure to run every Monday: a weekly early warning before sweeps start failing.
 [[ "$JOB" == (sweep|smoke|brief|inbox|email) ]] && "$PY" ops/mini-runner/alert.py login
 exit $RC
