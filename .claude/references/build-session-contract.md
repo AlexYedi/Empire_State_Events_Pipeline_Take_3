@@ -57,10 +57,14 @@ v3 adds a second, local-only event; the `build_session` row's shape is unchanged
 | `sub_turns`, `sub_tool_calls`, `sub_tool_names` | the subagent's own activity | — |
 | `mcp_write_tool_names` | MCP tools the subagent called whose name implies a write | — |
 | `duration_s` | first-to-last record of the subagent transcript | span duration |
+| `sub_models` | sorted exact model IDs on the subagent's assistant messages (`<synthetic>` skipped); more than one = the model changed mid-run | `gen_ai.response.model` |
+| `sub_input_tokens`, `sub_output_tokens`, `sub_cache_read_tokens`, `sub_cache_creation_tokens` | token sums over distinct API messages (a message's lines repeat its `id` and `usage`; the last one counts). Null when the transcript has no usage | `gen_ai.usage.*` |
+
+**Usage fields (added 2027-01-02, YED-700).** Additive, so `contract_version` stays `"3"`, as when `model_source` was added; rows without them predate the change or had no subagent transcript. The token note above still holds: a sum of `input_tokens` says nothing about context *size*, but these four sums are billing *quantities*, where every call's input is charged again and each kind has its own rate, so they are kept apart. **No dollar figure:** the runs are on a subscription and a price table here would go stale; compute cost when reading, from the tokens and `sub_models`. Transcripts from before about Claude Code 2.1.309 (Nov 2026) often hold only a stream-start `output_tokens`, so a rebuild of those sessions undercounts output.
 
 **Validated 2026-10-15** against four audit sessions: it reproduced the audit's 23 concurrency-cap bounces exactly and found **9** spend-limit kills where the manual audit counted 3 (the audit's extractor missed background failures that arrive as queued notifications). Runtime ≈0.1 s on a 14-dispatch session.
 
-**Known gaps:** no per-dispatch tokens or cost (subagent transcripts carry usage per message; add when the cost ledger is built); no per-event `run_key` (needs the pipeline commands to label dispatches).
+**Known gaps:** no per-dispatch cost (see the usage fields); no per-event `run_key` (needs the pipeline commands to label dispatches).
 
 ## Deferred upgrade (non-destructive) — do NOT build now — recorded in `platform-constraints.md` §Vendors (2026-09-18)
 Per the 2026-06-26 decision (lean foundation, defer the platform): the **OTEL collector + Langfuse** path is deferred. Add it only on a named trigger — weekly prompt-level agent-trace debugging, or wanting the deferred Langfuse path's datasets/experiments for the rubric. When added: Claude Code OTEL → collector → relabel to `gen_ai.*` → fan out to {PostHog, the deferred Langfuse}, each writing/deriving this same `build_session` contract. **If the deferred Langfuse is ever adopted, first resolve judge ownership (eval-harness vs that platform) to avoid two judges.**

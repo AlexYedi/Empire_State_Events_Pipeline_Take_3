@@ -66,6 +66,28 @@ def error_class(status, is_error, text):
     return None
 
 
+# row field -> key in the API message's `usage`
+USAGE = {"sub_input_tokens": "input_tokens", "sub_output_tokens": "output_tokens",
+         "sub_cache_read_tokens": "cache_read_input_tokens", "sub_cache_creation_tokens": "cache_creation_input_tokens"}
+SUB_KEYS = {"sub_turns", "sub_tool_calls", "sub_tool_names", "sub_models", *USAGE}  # copied onto the dispatch row
+
+
+def sub_usage(rows):
+    """Exact model IDs and token sums. One API message spans several lines (one per content block) that
+    repeat its id and usage, so keep the last usage per id. No usage anywhere -> None, not 0."""
+    seen, usage = set(), {}
+    for r in rows:
+        msg = r.get("message")
+        if r.get("type") != "assistant" or not isinstance(msg, dict) or msg.get("model") == "<synthetic>":
+            continue
+        if msg.get("model"):
+            seen.add(msg["model"])
+        if msg.get("id") and isinstance(msg.get("usage"), dict):
+            usage[msg["id"]] = msg["usage"]
+    sums = {field: sum(u.get(key) or 0 for u in usage.values()) if usage else None for field, key in USAGE.items()}
+    return {"sub_models": sorted(seen), **sums}
+
+
 def sub_stats(path):
     rows = load(path)
     if not rows:
@@ -86,6 +108,7 @@ def sub_stats(path):
         "mcp_write_tool_names": sorted({t for t in tools if t.startswith("mcp__") and WRITE_TOOL.search(t.split("__")[-1])}),
         "sub_first_ts": stamps[0] if stamps else None,
         "sub_last_ts": stamps[-1] if stamps else None,
+        **sub_usage(rows),
     }
 
 
@@ -236,7 +259,7 @@ def build(transcript, session_id, models=None):
         rec["concurrent_at_dispatch"] = live
         if rec["agent_id"]:
             stats = sub_stats(os.path.join(subdir, f"agent-{rec['agent_id']}.jsonl"))
-            rec.update({k: v for k, v in stats.items() if not k.startswith("sub_") or k in ("sub_turns", "sub_tool_calls", "sub_tool_names")})
+            rec.update({k: v for k, v in stats.items() if not k.startswith("sub_") or k in SUB_KEYS})
             if rec["ended_at"] is None and rec["status"] == "async_launched":
                 rec["ended_at"] = stats.get("sub_last_ts")  # still running, or completion not yet seen
             if stats.get("sub_first_ts") and stats.get("sub_last_ts"):

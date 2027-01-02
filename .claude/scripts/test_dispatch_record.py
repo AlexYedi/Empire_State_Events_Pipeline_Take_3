@@ -87,5 +87,38 @@ ck("parent Skill call logged", by.get("s1", {}).get("where") == "parent" and by[
 ck("subagent Skill call logged with its agent", by.get("s2", {}).get("where") == "subagent" and by["s2"]["agent"] == "alex:research-analyst")
 ck("skill args never recorded", "SECRET-ARGS" not in json.dumps(skills))
 
+print("subagent usage")
+
+
+def msg(mid, model, usage=None):
+    m = {"id": mid, "model": model, "content": [text("SECRET-TEXT")]}
+    if usage:
+        m["usage"] = dict(zip(("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"), usage))
+    return {"type": "assistant", "timestamp": "2026-10-24T00:00:02Z", "message": m}
+
+
+def usage_row(name, sub_rows):
+    """Build one dispatch whose subagent transcript is sub_rows (None = no transcript file)."""
+    path = os.path.join(tmp, name + ".jsonl")
+    with open(path, "w") as fh:
+        fh.write("\n".join(json.dumps(r) for r in [asst(agent("u1")), result("u1", "b1")]) + "\n")
+    if sub_rows is not None:
+        os.makedirs(os.path.join(tmp, name, "subagents"))
+        with open(os.path.join(tmp, name, "subagents", "agent-b1.jsonl"), "w") as fh:
+            fh.write("\n".join(json.dumps(r) for r in sub_rows) + "\n")
+    return dr.build(path, name, models={})[0]
+
+
+TOKENS = ("sub_input_tokens", "sub_output_tokens", "sub_cache_read_tokens", "sub_cache_creation_tokens")
+row = usage_row("dup", [msg("m1", "model-a", (2, 5, 100, 50)), msg("m1", "model-a", (2, 40, 100, 50)), msg("m2", "model-a", (3, 10, 150, 0))])
+ck("lines repeating a message id count once, last usage wins", [row[k] for k in TOKENS] == [5, 50, 250, 50])
+ck("no message text in the row", "SECRET-TEXT" not in json.dumps(row))
+row = usage_row("two", [msg("m1", "model-b", (1, 1, 1, 1)), msg("m2", "model-a", (1, 1, 1, 1)), msg("m3", "<synthetic>", (9, 9, 9, 9))])
+ck("two models in one run both show; <synthetic> is skipped", row["sub_models"] == ["model-a", "model-b"] and row["sub_input_tokens"] == 2)
+row = usage_row("nousage", [msg("m1", "model-a")])
+ck("no usage in the transcript -> null, not 0", row["sub_models"] == ["model-a"] and all(row[k] is None for k in TOKENS))
+row = usage_row("missing", None)
+ck("missing transcript: the row survives without usage fields", row["status"] == "completed" and not {"sub_models", *TOKENS} & set(row))
+
 print(f"\n{ok}/{n} passed")
 sys.exit(0 if ok == n else 1)
