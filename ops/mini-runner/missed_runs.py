@@ -277,6 +277,29 @@ def check(args, send=alert.slack_dm, agents=AGENTS, logs=LOGS, dialog=check_dial
     return 14 if problems else 0
 
 
+def remote_cases(expect, agents, now):
+    def remote(pids, *connected):
+        looks, waits = list(connected), []
+        def run(program, *_args):
+            if pids == "broken":
+                raise subprocess.CalledProcessError(2, program)
+            out = pids if program.endswith("pgrep") else looks.pop(0)
+            if not out:
+                raise subprocess.CalledProcessError(1, program)
+            return out
+        return check_remote(now, run, waits.append, agents), waits
+    expect("Remote Control not installed: nothing to check", remote("", "")[0] is None)
+    (agents / "com.esep.remote-control.plist").write_bytes(plistlib.dumps({"Label": "com.esep.remote-control"}))
+    expect("Remote Control connected, or back within 20 s: fine", remote("36\n", "36")[0] is None and remote("36\n", "", "36") == (None, [20]))
+    expect("Remote Control alive but cut off, or not running: reported", "kickstart -k" in remote("36\n", "", "")[0][1] and remote("")[0] is not None)
+    try:
+        remote("broken")
+        expect("a check that fails is not taken for a lost connection", False)
+    except subprocess.CalledProcessError:
+        expect("a check that fails is not taken for a lost connection", True)
+    (agents / "com.esep.remote-control.plist").unlink()
+
+
 def selftest():
     os.environ["TZ"] = "America/New_York"
     time.tzset()
@@ -395,26 +418,7 @@ def selftest():
         expect("a program path with spaces is kept whole", "Other App.app wants" in prompt_text(later.split("\n")[1]))
         expect("ps times", [seconds_open(t) for t in (" 00:05", "02:20:09", "04-00:47:54")] == [5, 8409, 348474])
 
-        def remote(pids, *connected):
-            looks, waits = list(connected), []
-            def run(program, *_args):
-                if pids == "broken":
-                    raise subprocess.CalledProcessError(2, program)
-                out = pids if program.endswith("pgrep") else looks.pop(0)
-                if not out:
-                    raise subprocess.CalledProcessError(1, program)
-                return out
-            return check_remote(utc("2027-01-02T11:15"), run, waits.append, agents), waits
-        expect("Remote Control not installed: nothing to check", remote("", "")[0] is None)
-        (agents / "com.esep.remote-control.plist").write_bytes(plistlib.dumps({"Label": "com.esep.remote-control"}))
-        expect("Remote Control connected, or back within 20 s: fine", remote("36\n", "36")[0] is None and remote("36\n", "", "36") == (None, [20]))
-        expect("Remote Control alive but cut off, or not running: reported", "kickstart -k" in remote("36\n", "", "")[0][1] and remote("")[0] is not None)
-        try:
-            remote("broken")
-            expect("a check that fails is not taken for a lost connection", False)
-        except subprocess.CalledProcessError:
-            expect("a check that fails is not taken for a lost connection", True)
-        (agents / "com.esep.remote-control.plist").unlink()
+        remote_cases(expect, agents, utc("2027-01-02T11:15"))
 
         def broken(_now):
             raise OSError
