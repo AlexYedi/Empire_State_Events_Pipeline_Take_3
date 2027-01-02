@@ -109,16 +109,28 @@ def usage_row(name, sub_rows):
     return dr.build(path, name, models={})[0]
 
 
-TOKENS = ("sub_input_tokens", "sub_output_tokens", "sub_cache_read_tokens", "sub_cache_creation_tokens")
+def tokens(row, model):
+    return list(row["sub_usage"][model].values())
+
+
 row = usage_row("dup", [msg("m1", "model-a", (2, 5, 100, 50)), msg("m1", "model-a", (2, 40, 100, 50)), msg("m2", "model-a", (3, 10, 150, 0))])
-ck("lines repeating a message id count once, last usage wins", [row[k] for k in TOKENS] == [5, 50, 250, 50])
+ck("lines repeating a message id count once, last usage wins", tokens(row, "model-a") == [5, 50, 250, 50, 0])
 ck("no message text in the row", "SECRET-TEXT" not in json.dumps(row))
-row = usage_row("two", [msg("m1", "model-b", (1, 1, 1, 1)), msg("m2", "model-a", (1, 1, 1, 1)), msg("m3", "<synthetic>", (9, 9, 9, 9))])
-ck("two models in one run both show; <synthetic> is skipped", row["sub_models"] == ["model-a", "model-b"] and row["sub_input_tokens"] == 2)
+row = usage_row("two", [msg("m1", "model-b", (1, 100, 1, 1)), msg("m2", "model-a", (1, 1, 1, 1)), msg("m3", "<synthetic>", (9, 9, 9, 9))])
+ck("two models in one run: tokens stay with their model; <synthetic> is skipped", row["sub_models"] == ["model-a", "model-b"]
+   and tokens(row, "model-b")[1] == 100 and tokens(row, "model-a")[1] == 1)
+hour = msg("m1", "model-a", (1, 1, 1, 50))
+hour["message"]["usage"]["cache_creation"], hour["version"] = {"ephemeral_1h_input_tokens": 30, "ephemeral_5m_input_tokens": 20}, "2.1.400"
+row = usage_row("hour", [hour])
+ck("one-hour cache writes and the client version are recorded", tokens(row, "model-a")[3:] == [50, 30] and row["sub_cc_version"] == "2.1.400")
 row = usage_row("nousage", [msg("m1", "model-a")])
-ck("no usage in the transcript -> null, not 0", row["sub_models"] == ["model-a"] and all(row[k] is None for k in TOKENS))
+ck("no usage in the transcript -> null, not 0", row["sub_models"] == ["model-a"] and row["sub_usage"] is None)
+empty = msg("m1", "model-a"); empty["message"]["usage"] = {}
+ck("an empty usage object is unknown, not 0", usage_row("empty", [empty])["sub_usage"] is None)
+ck("...and doesn't overwrite real usage for the same id", tokens(usage_row("late", [msg("m1", "model-a", (1, 2, 3, 4)), empty]), "model-a") == [1, 2, 3, 4, 0])
+ck("explicit zeros are kept as 0", tokens(usage_row("zero", [msg("m1", "model-a", (0, 0, 0, 0))]), "model-a") == [0] * 5)
 row = usage_row("missing", None)
-ck("missing transcript: the row survives without usage fields", row["status"] == "completed" and not {"sub_models", *TOKENS} & set(row))
+ck("missing transcript: the row survives without usage fields", row["status"] == "completed" and "sub_usage" not in row)
 
 print(f"\n{ok}/{n} passed")
 sys.exit(0 if ok == n else 1)

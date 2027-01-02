@@ -66,26 +66,30 @@ def error_class(status, is_error, text):
     return None
 
 
-# row field -> key in the API message's `usage`
-USAGE = {"sub_input_tokens": "input_tokens", "sub_output_tokens": "output_tokens",
-         "sub_cache_read_tokens": "cache_read_input_tokens", "sub_cache_creation_tokens": "cache_creation_input_tokens"}
-SUB_KEYS = {"sub_turns", "sub_tool_calls", "sub_tool_names", "sub_models", *USAGE}  # copied onto the dispatch row
+USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+SUB_KEYS = {"sub_turns", "sub_tool_calls", "sub_tool_names", "sub_models", "sub_usage", "sub_cc_version"}  # copied onto the row
 
 
 def sub_usage(rows):
-    """Exact model IDs and token sums. One API message spans several lines (one per content block) that
-    repeat its id and usage, so keep the last usage per id. No usage anywhere -> None, not 0."""
-    seen, usage = set(), {}
+    """Exact model IDs, and token sums per model. One API message spans several lines (one per content block)
+    that repeat its id and usage, so keep the last usable usage per id. No usage anywhere -> None, not 0."""
+    seen, last, version = set(), {}, None
     for r in rows:
+        version = r.get("version") or version
         msg = r.get("message")
-        if r.get("type") != "assistant" or not isinstance(msg, dict) or msg.get("model") == "<synthetic>":
+        if r.get("type") != "assistant" or not isinstance(msg, dict) or msg.get("model") in (None, "<synthetic>"):
             continue
-        if msg.get("model"):
-            seen.add(msg["model"])
-        if msg.get("id") and isinstance(msg.get("usage"), dict):
-            usage[msg["id"]] = msg["usage"]
-    sums = {field: sum(u.get(key) or 0 for u in usage.values()) if usage else None for field, key in USAGE.items()}
-    return {"sub_models": sorted(seen), **sums}
+        seen.add(msg["model"])
+        u = msg.get("usage")
+        if msg.get("id") and isinstance(u, dict) and any(isinstance(u.get(k), int) for k in USAGE):
+            last[msg["id"]] = (msg["model"], u)
+    sums = {}
+    for model, u in last.values():
+        m = sums.setdefault(model, dict.fromkeys((*USAGE, "cache_creation_1h_input_tokens"), 0))
+        for k in USAGE:
+            m[k] += u.get(k) or 0
+        m["cache_creation_1h_input_tokens"] += (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+    return {"sub_models": sorted(seen), "sub_usage": sums or None, "sub_cc_version": version}
 
 
 def sub_stats(path):
