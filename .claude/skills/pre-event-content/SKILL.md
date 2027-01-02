@@ -230,8 +230,9 @@ Every LinkedIn post ships with supporting creative; the idea picks its form and 
 `.claude/skills/content-patterns/visual-briefs.md` → *Default output* and *Option framework*. This step
 is **not optional**. DMs and prepared questions get no creative.
 
-**First pass (with the variants):** read that file, write two or three directions for the #1 variant, and
-put them on the draft's page under `## Creative directions`. **Then stop.** No brief, no render.
+**First pass (after Step 5.5 has ranked the variants):** read that file, write two or three directions for
+the #1 variant, and include them in the Step 6 payload under `## Creative directions`. No brief and no
+render yet; carry on with the remaining steps.
 
 **Second pass (after Alex's direction):** one rough version, Alex's notes, then the final. If the chosen
 form is a carousel, follow Steps 3b.1 to 3b.4. For any other form, write a short brief (what it shows,

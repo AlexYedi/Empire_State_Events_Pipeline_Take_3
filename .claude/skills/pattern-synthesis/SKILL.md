@@ -40,8 +40,8 @@ shape, voice rules, and gating conditions come from there.
 
 Also read `../content-patterns/visual-briefs.md` in full. The carousel-as-narrative
 spec, the four arcs, the universal slide requirements, and the quality gates
-come from there. The required arc for pattern-synthesis output is **Arc 2 —
-Thesis A → Thesis B → Tension → Take → Invitation**.
+come from there. When Alex picks a carousel, the arc for pattern-synthesis is
+**Arc 2 — Thesis A → Thesis B → Tension → Take → Invitation**.
 
 Everything below assumes both files have been loaded.
 
@@ -223,7 +223,8 @@ Create a Content Draft via `notion-create-pages` targeting data source
   briefs.
 - **Body:** All three variants, clearly labeled "Variant 1", "Variant 2" and "Variant 3," followed
   by the **Step 6b directions under a `## Creative directions` H2** (the brief for the
-  chosen form is added after Alex's direction), followed by the per-person DM drafts under
+  chosen form is added after Alex's direction, at the page's closing `⟦carousel-link⟧` line, as in
+  `pre-event-content` Step 3b.5 item 4), followed by the per-person DM drafts under
   a "Speaker/Host DMs" header.
 
 Follow `.claude/references/notion-write-gotchas.md` exactly:
@@ -272,6 +273,5 @@ Return to Alex:
 - `../content-patterns/two-thesis-synthesis.md` — text pattern definition
   (required reading every invocation).
 - `../content-patterns/visual-briefs.md` — carousel-as-narrative visual pattern
-  (required reading every invocation; Arc 2 is the required arc for synthesis
-  posts).
+  (required reading every invocation; Arc 2 when Alex picks a carousel).
 - `.claude/references/notion-schema.md` (schema, write order) + `notion-write-gotchas.md` (property formats).

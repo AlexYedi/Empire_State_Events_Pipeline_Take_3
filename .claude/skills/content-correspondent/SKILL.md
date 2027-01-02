@@ -172,7 +172,7 @@ mechanic), apply **`../content-patterns/founder-showcase.md`**. It governs: esta
 the **showcase focus** (hiring / product-launch / funding / mixed — Alex can clarify it),
 the per-company **6-dimension breakdown** (who they are · problem · what's unique · culture
 · recent/funding · hiring), the recap post shape (**every company referenced — none dropped**),
-the **one-slide-per-company carousel** (Arc-4 company-spotlight grid), the **focus-driven
+**creative directions** (the one-slide-per-company grid is one option), the **focus-driven
 first comment** (one verified reference link per company — careers pages if hiring, launch/blog
 pages if product, etc.), the **contact-extraction → CRM + Apollo** flow (founders + explicitly
 called-out teammates in the crowd), and the sensitivities (**funding disclosed on stage is on the record; nothing is
@@ -263,13 +263,15 @@ When Alex gives you event input, produce:
    - **Event-type gate:** topics×perspectives is for **shared-conversation panels / roundtables only.** For **multi-presenter events** (each speaker their own talk or demo, e.g. a demo night), do NOT use it — use per-presenter / per-demo angles (what each actually built or showed).
 5. **Creative directions for the Tier 2 post**: two or three, in at least two forms, under a
    `## Creative directions` H2 below the #1 variant. The idea picks the form; no form is the default.
-   Read `../content-patterns/visual-briefs.md` → *Default output* and *Option framework* first. Then stop:
-   no brief and no render until Alex directs.
+   Read `../content-patterns/visual-briefs.md` → *Default output* and *Option framework* first. The
+   page ends with the line `⟦carousel-link⟧`, where the creative is added later. No brief and no render
+   until Alex directs; carry on with the rest of the run.
 
 6. **Make the creative after Alex's direction.** One rough version, Alex's notes, then the final, with its
    brief under `## Visual Brief — <form>` on the same page. For a carousel, pick the arc that matches the
    argument (single-thesis field dispatch → Arc 1; change over time → Arc 3; several perspectives → Arc 4)
    and run the quality gates. Mechanics for every form: `visual-briefs.md` → `## Execution`.
+   Add the brief and link to the page with the operation in `pre-event-content` Step 3b.5 item 4.
 
 **On request (or when Day 7 / Day 21 timing comes up in the conversation):**
 

@@ -52,8 +52,11 @@ Starting points, not rules:
 2. **Alex directs.** Having read the Deep Read and the variants, Alex picks or changes a direction and sets
    its shape, its style and the information it must carry. A direction Alex gave earlier, in the Deep Read
    session or a steering interview, counts: lead with it, and still show one alternative.
-3. **One rough version,** then Alex's notes.
-4. **The final,** with its brief under a `## Visual Brief — <form>` H2. Carousels keep
+3. **One rough version,** then Alex's notes. Write a short working brief from Alex's direction first and make the
+   rough from it. Keep roughs out of the event folder and out of Drive: a scratch folder, with
+   `ESEP_PUBLISH=off` in front of `render_carousel.py` (name both in a `visual-renderer` dispatch).
+4. **Check, then the final.** Run the quote and source checks (`/post-event-content` Step 4.5) on the creative's
+   own text and numbers, because it is written after the post was checked. Then make the final, with its brief under a `## Visual Brief — <form>` H2. Carousels keep
    `## Visual Brief — N-slide carousel`.
 
 No answer yet: the draft waits in `needs_review` with its directions. Never pick for Alex, and never fall
@@ -473,7 +476,7 @@ visually — what the reader should walk away with after swiping through.]
 
 The style guide now holds voice only (`.claude/references/style/registry.yaml` plus the readable guide). Everything below is the visual and platform spec. Stale tool and workflow sections were dropped in the move (Gemini/Imagen 3, the manual ⌘P export as default, "no locked brand kit"); the routing above is current.
 
-**Visuals must add, never repeat.** A visual earns its place only by adding information the post text doesn't carry: a structure, comparison, progression, architecture, or "where the value moves" view. Most posts ship a visual; a text-only post is a deliberate choice, noted as such. Each post offers three visual options (structured, field media, wild); field media leads when it exists.
+**Visuals must add, never repeat.** A visual earns its place only by adding information the post text doesn't carry: a structure, comparison, progression, architecture, or "where the value moves" view. Every post ships with creative; the idea picks the form and Alex steers it (see *Default output* above).
 
 ### Format & Sizing (LinkedIn-Optimized)
 
