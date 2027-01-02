@@ -333,11 +333,16 @@ def _now() -> str:
 
 
 def lane_run_row(started_at: str, finished_at: str, status: str, seen: int, written: int,
-                 refused: int, error: str | None) -> dict:
-    return {"lane": LANE, "started_at": started_at, "finished_at": finished_at, "status": status,
+                 refused: int, error: str | None, dry_run: bool = False) -> dict:
+    """dry_run (0037, YED-465) marks a run that wrote nothing on purpose. It is sent only once spine_client
+    allows the column, and that allowlist line merges after 0037 is on prod, so no run sends a missing column."""
+    row = {"lane": LANE, "started_at": started_at, "finished_at": finished_at, "status": status,
             "items_seen": seen, "items_written": written, "items_refused": refused,
             "credits_spent": 0,                       # public API, no credits
             "error": error[:1000] if error else None}
+    if "dry_run" in ALLOW["lane_run"]:
+        row["dry_run"] = dry_run
+    return row
 
 
 def run(asof: date, *, dry_run: bool, env=None, fetch=fetch_json, reader=read_existing_sources,
@@ -367,7 +372,7 @@ def run(asof: date, *, dry_run: bool, env=None, fetch=fetch_json, reader=read_ex
     except (FetchError, ValueError, PIIViolation, RuntimeError, OSError) as e:
         rep["status"], rep["error"] = "failed", f"{type(e).__name__}: {e}"
     rep["lane_run"] = lane_run_row(started, _now(), rep["status"], rep["seen"], rep["written"],
-                                   rep["refused"], rep["error"])
+                                   rep["refused"], rep["error"], dry_run=not live)
     if not dry_run:
         lane_writer(rep["lane_run"])
     return rep
@@ -678,6 +683,19 @@ def selftest() -> int:
     check("lane_run row: exact 0016 contract columns, error capped at 1000, passes the guard",
           set(lr) == ALLOW["lane_run"] - {"run_id"} and len(lr["error"]) == 1000
           and spine_client.guard("lane_run", lr) is lr)
+    allowed = ALLOW["lane_run"]
+    try:
+        ALLOW["lane_run"] = allowed - {"dry_run"}
+        check("lane_run row: no dry_run key until spine_client allows it (0037 not on prod yet)",
+              "dry_run" not in lane_run_row("a", "b", "success", 1, 0, 0, None, dry_run=True))
+        ALLOW["lane_run"] = allowed | {"dry_run"}
+        dry = run(ASOF, dry_run=False, env={}, fetch=_fetch_fixture, reader=lambda s: set(), writer=len, lane_writer=lambda r: None)
+        wet = run(ASOF, dry_run=False, env={EVENT_WRITES_ENV: "true"}, fetch=_fetch_fixture, reader=lambda s: set(),
+                  writer=len, lane_writer=lambda r: None)
+        check("lane_run row: dry_run true with the gate off, false with it on",
+              dry["lane_run"]["dry_run"] is True and wet["lane_run"]["dry_run"] is False)
+    finally:
+        ALLOW["lane_run"] = allowed
     check("summary: counts only — no titles, ids or URLs",
           "huggingface.co" not in json.dumps(summary(r1)) and "Kimi" not in json.dumps(summary(r1)))
 

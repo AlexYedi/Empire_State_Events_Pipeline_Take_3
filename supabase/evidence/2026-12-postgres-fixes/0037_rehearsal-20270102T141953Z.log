@@ -1,0 +1,41 @@
+TARGET twin ytfzzsxcxxbejnowmkmk; prod is refused
+[0] as found
+  [PASS] 0 snapshot Z  10 keys
+[P] setup
+  OK  0036
+  [PASS] P 0036 applied
+[1] negative control
+  [PASS] 1 no value check passes before apply
+  [PASS] 1 keep checks pass before apply
+[2] guard
+  [PASS] 2 a row in doc_claims stops the migration
+  [PASS] 2 nothing was changed
+[3] apply
+  [PASS] 3 0037 applies  1.3s wall clock
+  [PASS] 3 verify 22/22 t
+  [PASS] 3 the other five health rows are unchanged
+  [PASS] 3 the verify file pasted whole returns one result set, all t
+[4] re-apply
+  [PASS] 4 second paste succeeds and changes nothing (a later run keeps dry_run = false)
+[5] behaviour
+  [PASS] 5a every new CHECK calls no_contact_pii_v2 on its own column
+  [PASS] 5b email and phone refused, identifiers in use accepted
+  [PASS] 5c a real UPDATE of claim.judge_model with an email is refused by its CHECK
+  [PASS] 5d a full judge record with a model id is accepted
+  [PASS] 5e maturity refuses an unknown state
+  [PASS] 5f updated_at still moves on UPDATE with the empty search_path
+  [PASS] 5g lane_run takes a dry_run row
+  [PASS] 5 probes left nothing behind
+[6] planted faults
+  [PASS] 6 pii_judge_audit_batch catches its fault, and only it
+  [PASS] 6 maturity_values catches its fault, and only it
+  [PASS] 6 dry_run_backfill catches its fault, and only it
+  [PASS] 6 search_path_fixed catches its fault, and only it
+  [PASS] 6 faults undone
+[7] rollback
+  [PASS] 7 rollback returns the post-setup snapshot
+[T] teardown
+  OK  0036 rolled back
+  [PASS] T the twin equals snapshot Z
+
+rehearse_0037: 26/26 gates passed
