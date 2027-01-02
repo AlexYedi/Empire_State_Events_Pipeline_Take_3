@@ -184,7 +184,7 @@ Pick the 2–3 most on-point results; `notion-fetch` an ambiguous one to read wh
 The 3,000-character LinkedIn cap is the only length limit (`PLAT-01`); no target below it. Count every variant including the shared events block, cut only when over, and show the count on hand-off ("1,180 / 3,000"). Sources never go inline; the first comment follows `PLAT-03`.
 
 <!-- GENERATED:BEGIN style_compile.py; do not edit by hand; edit style/registry.yaml and rebuild -->
-## Rule reference (generated from `style/registry.yaml` @ 32dd3e1cba46)
+## Rule reference (generated from `style/registry.yaml` @ 0f97c4448bba)
 
 Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the registry and run `python3 .claude/scripts/style_compile.py`.
 
@@ -316,10 +316,10 @@ Every enforceable rule, by tier. Editors cite these IDs. To change one, edit the
   Fail: The reader learns it was a webinar at the closing thank-you.
   Scope: linkedin, hub, day-post, pre-event, post-event, livestream, multi-talk, past-present · block · enforced by editor · source: Table-set rule, 9 Sep 2026; voice v2
 - **FMT-06** (tier 4, edit): On a day post the event Alex is going to leads, and the day's other events follow under the exact header "Additional notable events today:", shared by all three variants and edited once.
-  Exception: If he is approved for nothing that day, all events get equal billing.
+  Exception: If he is approved for nothing that day, all Pending events get equal billing; Alternative events stay under the header.
   Pass: Main event body, then "Additional notable events today:" and the list.
   Fail: "Also happening:" or a different order per variant.
-  Scope: day-post · block · enforced by script · source: Alex, 9 Nov 2026
+  Scope: day-post · block · enforced by script · source: Alex, 9 Nov 2026; Alternative events, 2 Jan 2027
 - **FMT-07** (tier 4, edit): A pre-event post sets the table (the topic's current state, the specific perspective the event and its presenter carry, what that implies) and opens the question without declaring a verdict.
   Exception: Alex's direction for the event overrides the default (tier 3).
   Pass: The open question tonight: does eval-first work outside regulated industries?

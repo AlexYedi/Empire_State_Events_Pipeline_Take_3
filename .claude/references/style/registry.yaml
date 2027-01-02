@@ -403,10 +403,10 @@ rules:
     action: "edit"
     enforced_by: "script"
     rule: "On a day post the event Alex is going to leads, and the day's other events follow under the exact header \"Additional notable events today:\", shared by all three variants and edited once."
-    exception: "If he is approved for nothing that day, all events get equal billing."
+    exception: "If he is approved for nothing that day, all Pending events get equal billing; Alternative events stay under the header."
     pass: "Main event body, then \"Additional notable events today:\" and the list."
     fail: "\"Also happening:\" or a different order per variant."
-    source: "Alex, 9 Nov 2026"
+    source: "Alex, 9 Nov 2026; Alternative events, 2 Jan 2027"
     status: "active"
 
   - id: "FMT-07"
