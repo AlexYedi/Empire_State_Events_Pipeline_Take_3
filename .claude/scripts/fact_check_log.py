@@ -6,30 +6,36 @@ dispatch. It reads the evaluator's own saved reply, so nobody retypes a verdict.
 
   fact_check_log.py add --draft ID --mode quote|source --agent AGENT_ID      # the id the Agent tool returned
   fact_check_log.py add --draft ID --mode quote|source --report R.md --model MODEL_ID    # from a file instead
-  fact_check_log.py settle --run RUN --item N[,N…] --as fixed|cut|kept|verified [--note T]
-  fact_check_log.py open [--draft ID]            # fails nobody has settled yet
+      [--replace RUN]       # this report corrects RUN, which then stops counting
+  fact_check_log.py settle --run RUN --item N[,N…] --as fixed|cut|kept|verified|passed [--note T]
+  fact_check_log.py open [--draft ID]            # what nobody has settled yet, with its run and item number
   fact_check_log.py count [--month YYYY-MM]      # by month, mode and model
   fact_check_log.py --selftest                   # offline
 
---draft is the draft's key in the Notion payload: `draft:<event-slug>:<content-type>[:<n>]`.
-What happened to a fail: fixed (copy changed) · cut (claim removed) · kept (Alex kept the copy) · verified (checked,
-and the copy was right). fixed and cut mean the evaluator was right; kept and verified mean it was a false alarm.
+--draft is the draft's key in the Notion payload: `draft:<event-slug>:<content-type>[:<n>]`. --mode is used for a row
+whose code belongs to neither mode; otherwise the code decides, so one reply covering both modes is logged once.
+What happened to a fail: fixed (copy changed) · cut (claim removed) · kept (Alex kept the copy, which does not say the
+evaluator was wrong) · verified (checked, and the copy was right: a false alarm). A row whose code is not in the
+evaluator's list is stored as `unread` and stays open until someone settles it; `passed` is for an unread row that
+turns out to be a pass.
 
 The log is `.claude/.state/fact-checks/verdicts.jsonl` in the MAIN checkout (gitignored), also when run from a
-worktree. Append-only: `settle` adds a row, it never edits one. Adding the same reply twice changes nothing.
-Exit codes: 0 ok · 2 bad input, nothing written · 3 written, but the reply's own FAIL count and the parsed rows disagree.
+worktree. Append-only: settle and --replace add rows, they never edit one. Adding the same reply twice changes nothing.
+Exit codes: 0 ok · 2 bad input, nothing written · 3 written, but something needs a look (it prints what and why).
 The count cannot see what the evaluator missed: only Alex's blind labels can (YED-430).
 """
 from __future__ import annotations
 import argparse, collections, datetime, glob, hashlib, json, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PASS = ("VERBATIM", "SLIDE", "NOT-A-QUOTE", "CITED", "FROM-ROOM", "ALEX-VIEW")
-FAIL = ("PARAPHRASE-AS-QUOTE", "MISATTRIBUTED", "UNVERIFIABLE", "EMAIL-SIGNAL", "UNSOURCED", "CONTRADICTED")
-RIGHT, FALSE_ALARM = ("fixed", "cut"), ("kept", "verified")
-CODE = re.compile(r"(?<![A-Z-])(" + "|".join(sorted(PASS + FAIL, key=len, reverse=True)) + r")(?![A-Z-])", re.I)
+QUOTE, SOURCE = (("VERBATIM", "SLIDE", "NOT-A-QUOTE", "PARAPHRASE-AS-QUOTE", "MISATTRIBUTED", "UNVERIFIABLE"),
+                 ("CITED", "FROM-ROOM", "ALEX-VIEW", "EMAIL-SIGNAL", "UNSOURCED", "CONTRADICTED"))
+FAIL = QUOTE[3:] + SOURCE[3:]
+OUTCOMES = ("fixed", "cut", "kept", "verified", "passed")
+CODE = re.compile(r"(?<![A-Z-])(NOT\s+)?(" + "|".join(sorted(QUOTE + SOURCE, key=len, reverse=True)) + r")(?![A-Z-])", re.I)
 PLAIN = re.compile(r"\W*(PASS|FAIL)\b", re.I)    # a bare pass or fail counts only at the start of the cell
 STATED = re.compile(r"Verdict:?\W*(?:(PASS)\b|FAIL\W*(\d+))", re.I)
+HEADS = ("code", "result", "verdict", "p/f", "call")    # the column that holds the code, best first
 DRAFT = re.compile(r"^[a-z_]+:[a-z0-9-]+(:[A-Za-z0-9_.-]+)*$")
 
 
@@ -45,40 +51,48 @@ def cells(line: str) -> list[str]:
     return [c.replace("\\|", "|").strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
-def parse(report: str) -> tuple[list[dict], list[str]]:
-    """Every row of every findings table -> items; rows in such a table with no known code -> leftovers."""
-    items, leftovers, head = [], [], None
+def read_code(cell: str) -> tuple[str, str]:
+    """(code, pass|fail|unread). Any fail code in the cell wins over a pass code; "not verbatim" is unread."""
+    found = [(m.group(2).upper(), bool(m.group(1))) for m in CODE.finditer(cell)]
+    fails = [c for c, negated in found if c in FAIL and not negated]
+    plain = PLAIN.match(cell)
+    if fails:
+        return fails[0], "fail"
+    if plain and plain.group(1).upper() == "FAIL":
+        return "FAIL", "fail"
+    if any(negated for _, negated in found) or not (found or plain):
+        return cell[:80], "unread"
+    return (found[0][0] if found else "PASS"), "pass"
+
+
+def parse(report: str) -> list[dict]:
+    """Every row of every findings table, numbered from 1 in reading order."""
+    items, head, at = [], None, 0
     for line in report.splitlines():
         if not line.lstrip().startswith("|"):
             head = None
             continue
         row = cells(line)
-        names = [re.sub(r"[*_`]", "", c).strip().lower() for c in row]
-        if "code" in names and len(row) > 1:
-            head = names
+        if head is None:                                   # the first line of a table is its header
+            head = [re.sub(r"[*_`]", "", c).strip().lower() for c in row]
+            at = next((head.index(h) for h in HEADS if h in head), -1)
             continue
-        if head is None or all(re.fullmatch(r":?-+:?", c) for c in row):
+        if at < 0 or all(re.fullmatch(r":?-+:?", c) for c in row):
             continue
-        at = head.index("code")
-        m = (CODE.search(row[at]) or PLAIN.match(row[at])) if at < len(row) else None
-        if not m:
-            leftovers.append(line.strip())
-            continue
-        code = m.group(1).upper()
+        code, verdict = read_code(row[at]) if at < len(row) else ("", "unread")
         rest = [(h, c) for i, (h, c) in enumerate(zip(head, row)) if i != at]
         pick = lambda *keys: next((c for h, c in rest if h.startswith(keys)), "")
-        before = [c for i, (h, c) in enumerate(zip(head, row)) if i < at and h != "#"]
-        items.append({"item": " · ".join(c for c in before if c), "code": code,
-                      "verdict": "fail" if code in FAIL + ("FAIL",) else "pass",
+        what = [c for i, (h, c) in enumerate(zip(head, row)) if i != at and c
+                and h != "#" and not h.startswith(("evidence", "direction", "fix", "note", "minimal"))]
+        items.append({"n": len(items) + 1, "item": " · ".join(what), "code": code, "verdict": verdict,
                       "evidence": pick("evidence"), "direction": pick("direction", "fix", "call", "note", "minimal")})
-    for n, it in enumerate(items, 1):
-        it["n"] = n
-    return items, leftovers
+    return items
 
 
 def stated_fails(report: str) -> int | None:
-    m = STATED.search(report)
-    return None if not m else 0 if m.group(1) else int(m.group(2))
+    """The fails the reply itself claims, summed over its verdict lines; None when no line is readable."""
+    said = [int(m.group(2) or 0) for m in STATED.finditer(report)]
+    return sum(said) if said else None
 
 
 def from_agent(agent: str, home: str | None = None) -> tuple[str, str, str]:
@@ -124,68 +138,86 @@ def append(path: str, rows: list[dict]) -> None:
         f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
 
-def add(path: str, draft: str, mode: str, report: str, model: str, day: str) -> int:
+def live(rows: list[dict]) -> list[dict]:
+    """Verdict rows of runs not replaced, each with `outcome`: its latest settle, else open, or None on a pass."""
+    gone = {r["run"] for r in rows if r["kind"] == "void"}
+    settled = {(r["run"], r["n"]): r["outcome"] for r in rows if r["kind"] == "settle"}
+    return [{**r, "outcome": None if r["verdict"] == "pass" else settled.get((r["run"], r["n"]), "open")}
+            for r in rows if r["kind"] == "verdict" and r["run"] not in gone]
+
+
+def add(path: str, draft: str, mode: str, report: str, model: str, day: str, replace: str | None = None) -> int:
     if not DRAFT.match(draft):
         raise ValueError(f"--draft must be a payload key like draft:<event-slug>:linkedin_post_pre, got {draft!r}")
     if not model or model in ("opus", "sonnet", "haiku", "fable"):
         raise ValueError("--model must be the exact model id, not an alias")
     datetime.date.fromisoformat(day)
-    items, leftovers = parse(report)
+    items, old = parse(report), read(path)
     if not items:
-        raise ValueError("no findings table with a Code column in this reply; nothing written")
-    run = hashlib.sha256(f"{draft}\0{mode}\0{report}".encode()).hexdigest()[:10]
-    if any(r.get("run") == run and r["kind"] == "verdict" for r in read(path)):
+        raise ValueError("no findings table in this reply; nothing written. Copy its findings into a file as a table "
+                         "with the columns Item, Code, Evidence, Direction, then add that with --report and --model")
+    if replace and replace not in {r["run"] for r in live(old)}:
+        raise ValueError(f"--replace: no live run {replace}")
+    run = hashlib.sha256(f"{draft}\0{report}".encode()).hexdigest()[:10]
+    if any(r["run"] == run for r in old):
         print(f"run {run} is already in the log; nothing added")
         return 0
-    append(path, [{"kind": "verdict", "run": run, "date": day, "draft": draft, "mode": mode, "model": model, **it}
-                  for it in items])
-    fails = [it for it in items if it["verdict"] == "fail"]
-    print(f"run {run}: {len(items)} items, {len(fails)} fail(s) -> {path}")
-    for it in fails:
-        print(f"  {it['n']}. {it['code']} · {it['item'][:110]}")
-    said, off = stated_fails(report), []
-    if said is not None and said != len(fails):
-        off.append(f"the reply says {said} fail(s), {len(fails)} parsed")
-    if leftovers:
-        off.append(f"{len(leftovers)} row(s) with no known code:\n    " + "\n    ".join(l[:160] for l in leftovers))
-    for o in off:
+    said = stated_fails(report)
+    got = sum(it["verdict"] != "pass" for it in items)
+    for it in items:
+        it["mode"] = "quote" if it["code"] in QUOTE else "source" if it["code"] in SOURCE else mode
+    append(path, ([{"kind": "void", "run": replace, "by": run, "date": day}] if replace else [])
+           + [{"kind": "verdict", "run": run, "date": day, "draft": draft, "model": model, "stated_fails": said, **it}
+              for it in items])
+    print(f"run {run}: {len(items)} items, {got} to settle -> {path}")
+    for it in items:
+        if it["verdict"] != "pass":
+            print(f"  {it['n']}. {it['verdict']} · {it['code']} · {it['item'][:110]}")
+    look = []
+    if any(it["verdict"] == "unread" for it in items):
+        look.append("a row marked unread has a code this script does not know; read it and settle it like a fail, or "
+                    "--as passed")
+    if said is None:
+        look.append("the reply states no fail count to compare with; compare the list above with the reply")
+    elif said != got:
+        look.append(f"the reply states {said} fail(s), {got} listed above; if one is missing, put the full findings "
+                    f"table in a file and add it with --report --model --replace {run}")
+    for o in look:
         print(f"CHECK BY HAND: {o}", file=sys.stderr)
-    return 3 if off else 0
-
-
-def fold(rows: list[dict]) -> list[dict]:
-    """Verdict rows, each with `outcome`: the latest settle row for it, else 'open' on a fail, None on a pass."""
-    settled = {(r["run"], r["n"]): r["outcome"] for r in rows if r["kind"] == "settle"}
-    return [{**r, "outcome": settled.get((r["run"], r["n"]), "open") if r["verdict"] == "fail" else None}
-            for r in rows if r["kind"] == "verdict"]
+    return 3 if look else 0
 
 
 def settle(path: str, run: str, ns: list[int], outcome: str, note: str) -> None:
-    fails = {r["n"] for r in fold(read(path)) if r["run"] == run and r["verdict"] == "fail"}
-    bad = [n for n in ns if n not in fails]
+    rows = {r["n"]: r for r in live(read(path)) if r["run"] == run and r["verdict"] != "pass"}
+    bad = [n for n in ns if n not in rows or (outcome == "passed" and rows[n]["verdict"] != "unread")]
     if bad:
-        raise ValueError(f"run {run} has no fail numbered {bad}; its fails are {sorted(fails)}")
+        raise ValueError(f"run {run}: cannot settle {bad} as {outcome}; to settle: {sorted(rows)}")
     today = datetime.date.today().isoformat()
     append(path, [{"kind": "settle", "run": run, "n": n, "outcome": outcome, "date": today, "note": note} for n in ns])
-    print(f"run {run}: {len(ns)} fail(s) settled as {outcome}")
+    for n in ns:
+        print(f"{outcome}: {run} {n} · {rows[n]['code']} · {rows[n]['item'][:110]}")
 
 
 def count(rows: list[dict], month: str | None = None) -> str:
     groups = collections.defaultdict(list)
-    for r in fold(rows):
+    for r in live(rows):
         if not month or r["date"].startswith(month):
             groups[(r["date"][:7], r["mode"], r["model"])].append(r)
     if not groups:
         return "no verdicts logged" + (f" in {month}" if month else "")
-    out = ["| Month | Mode | Model | Drafts | Runs | Fails | Right (fixed or cut) | False alarm (kept or verified) | Open "
-           "| With no check |", "|" + "---|" * 10]
+    out = ["| Month | Mode | Model | Drafts | Checks | Items | Flagged | Evaluator right (fixed or cut) | Kept by Alex "
+           "| False alarm | Open | of which unread |", "|" + "---|" * 12]
+    right = still = 0
     for (mo, mode, model), rs in sorted(groups.items()):
         o = collections.Counter(r["outcome"] for r in rs)
-        right, wrong = sum(o[k] for k in RIGHT), sum(o[k] for k in FALSE_ALARM)
-        out.append(f"| {mo} | {mode} | {model} | {len({r['draft'] for r in rs})} | {len({r['run'] for r in rs})} | "
-                   f"{right + wrong + o['open']} | {right} | {wrong} | {o['open']} | 0 caught, {right} would have shipped |")
-    return "\n".join(out + ["", "With no check every item passes. Misses are not in this table: it only sees what the "
-                            "evaluator flagged."])
+        good = o["fixed"] + o["cut"]
+        right, still = right + good, still + o["open"]
+        unread = sum(r["verdict"] == "unread" and r["outcome"] == "open" for r in rs)
+        out.append(f"| {mo} | {mode} | {model} | {len({r['draft'] for r in rs})} | {len({r['run'] for r in rs})} | {len(rs)} "
+                   f"| {good + o['kept'] + o['verified'] + o['open']} | {good} | {o['kept']} | {o['verified']} | {o['open']} | {unread} |")
+    return "\n".join(out + ["", f"Baseline, no check: every item passes, so the {right} confirmed problem(s) would have gone "
+                            f"out; {still} flag(s) not settled yet. A draft checked twice counts twice. Misses are not "
+                            "here: the log only sees what the evaluator flagged."])
 
 
 SAMPLE = """## Verdict: FAIL 2 (UNSOURCED 1, CONTRADICTED 1)
@@ -210,17 +242,21 @@ Passes, short form:
 
 
 def selftest() -> bool:
-    items, left = parse(SAMPLE)
+    one = lambda cell, head="Code": [(i["code"], i["verdict"]) for i in parse(f"| Item | {head} |\n|---|---|\n| x | {cell} |")]
+    items = parse(SAMPLE)
     checks = [
-        ("every findings table is read, other tables are not", len(items) == 5 and not left),
+        ("every findings table is read, other tables are not", len(items) == 5),
         ("bold, suffixed and PASS codes", [i["code"] for i in items] == ["UNSOURCED", "CONTRADICTED", "CITED", "PASS", "VERBATIM"]),
         ("fail and pass split", [i["verdict"] for i in items] == ["fail", "fail", "pass", "pass", "pass"]),
         ("escaped pipe stays in its cell", items[0]["evidence"] == "none | searched" and items[0]["direction"] == "Soften"),
-        ("unknown code is a leftover, not a pass", parse("| Item | Code |\n|---|---|\n| x | OVERSTATED |")[1] != []),
-        ("lower-case pass is read; 'see the first fail row' is a leftover",
-         [len(x) for x in parse("| Item | Code |\n|---|---|\n| x | pass |\n| y | see the first fail row |")] == [1, 1]),
-        ("NOT-A-QUOTE is not read as PARAPHRASE-AS-QUOTE", parse("| Item | Code |\n|---|---|\n| x | NOT-A-QUOTE |")[0][0]["verdict"] == "pass"),
-        ("stated count", stated_fails(SAMPLE) == 2 and stated_fails("**Verdict: PASS.** all") == 0 and stated_fails("none") is None),
+        ("an unknown code is unread, never a pass", one("OVERSTATED") == [("OVERSTATED", "unread")]
+         and one("see the first fail row")[0][1] == "unread"),
+        ("a fail code anywhere in the cell wins", one("CITED; figure CONTRADICTED") == [("CONTRADICTED", "fail")]),
+        ("'not verbatim' is not a pass", one("NOT VERBATIM")[0][1] == "unread"),
+        ("lower-case pass, and a table headed Result", one("pass") == [("PASS", "pass")] == one("pass", "Result")),
+        ("NOT-A-QUOTE is not read as PARAPHRASE-AS-QUOTE", one("NOT-A-QUOTE") == [("NOT-A-QUOTE", "pass")]),
+        ("stated count, two verdicts summed", stated_fails(SAMPLE) == 2 and stated_fails("**Verdict: PASS.** all") == 0
+         and stated_fails("Verdict: PASS\nVerdict: FAIL 2") == 2 and stated_fails("**Verdict: FAIL** (x)") is None),
     ]
 
     def refused(fn) -> bool:
@@ -234,14 +270,25 @@ def selftest() -> bool:
         p, key = os.path.join(d, "s", "v.jsonl"), "draft:demo-night:linkedin_post_pre"
         out, sys.stdout, err, sys.stderr = sys.stdout, open(os.devnull, "w"), sys.stderr, open(os.devnull, "w")
         try:
-            first, again = add(p, key, "source", SAMPLE, "claude-x-1", "2026-12-10"), add(p, key, "source", SAMPLE, "claude-x-1", "2026-12-10")
-            n = len(read(p))
-            short = add(p, key, "quote", SAMPLE.replace("FAIL 2", "FAIL 3"), "claude-x-1", "2026-12-10")
+            log = lambda text, mode="source", **k: add(p, key, mode, text, "claude-x-1", "2026-12-10", **k)
+            first, again, other_mode = log(SAMPLE), log(SAMPLE), log(SAMPLE, "quote")
+            n, modes = len(read(p)), [r["mode"] for r in read(p)]
             run = read(p)[0]["run"]
             settle(p, run, [1], "fixed", ""); settle(p, run, [2], "kept", ""); settle(p, run, [2], "verified", "")
-            bad = [refused(lambda: settle(p, run, [3], "fixed", "")), refused(lambda: add(p, "my draft", "source", SAMPLE, "claude-x-1", "2026-12-10")),
+            line = next(l for l in count(read(p), "2026-12").splitlines() if "| source |" in l)
+            odd = SAMPLE.replace("**UNSOURCED**", "OVERSTATED").replace("FAIL 2", "FAIL 3")
+            short = log(odd)
+            bad_run = read(p)[-1]["run"]
+            shown = count(read(p), "2026-12")
+            settle(p, bad_run, [1], "passed", "")
+            settled = [r["outcome"] for r in live(read(p)) if r["run"] == bad_run][:2]
+            fixed = log(odd + "| 9 | late | UNSOURCED | | |\n", replace=bad_run)
+            gone = bad_run not in {r["run"] for r in live(read(p))}
+            quiet = log(SAMPLE.replace("FAIL 2 ", "FAIL "))
+            bad = [refused(lambda: settle(p, run, [3], "fixed", "")), refused(lambda: settle(p, run, [1], "passed", "")),
+                   refused(lambda: add(p, "my draft", "source", SAMPLE, "claude-x-1", "2026-12-10")),
                    refused(lambda: add(p, key, "source", SAMPLE + " ", "opus", "2026-12-10")),
-                   refused(lambda: add(p, key, "source", "Looks fine.", "claude-x-1", "2026-12-10"))]
+                   refused(lambda: log("Looks fine.")), refused(lambda: log(SAMPLE + "  ", replace="nope"))]
             sub = os.path.join(d, ".claude/projects/p/s/subagents"); os.makedirs(sub)
             for a, kind in (("a1", "output-evaluator"), ("a2", "reviewer")):
                 json.dump({"agentType": kind}, open(os.path.join(sub, f"agent-{a}.meta.json"), "w"))
@@ -252,12 +299,15 @@ def selftest() -> bool:
             got, other = from_agent("agent-a1", d), refused(lambda: from_agent("a2", d))
         finally:
             sys.stdout, sys.stderr = out, err
-        line = next(l for l in count(read(p), "2026-12").splitlines() if "| source |" in l)
         checks += [
-            ("add writes every item once", first == again == 0 and n == 5),
-            ("a count that disagrees exits 3 but is kept", short == 3 and len(read(p)) > n),
-            ("the last settle wins; right and false alarm split", "| 2 | 1 | 1 | 0 | 0 caught, 1 would have shipped |" in line),
-            ("refused: settling a pass, a bad draft id, a model alias, no table", all(bad)),
+            ("a reply is logged once, whatever mode is passed", first == again == other_mode == 0 and n == 5),
+            ("the code decides the mode", modes == ["source"] * 4 + ["quote"]),
+            ("the last settle wins; right and false alarm split", "| 4 | 2 | 1 | 0 | 1 | 0 | 0 |" in line),
+            ("an unread row is kept, counted open and exits 3", short == 3 and "| 4 | 1 | 0 | 1 | 2 | 1 |" in shown),
+            ("an unread row can be settled as passed", settled == ["passed", "open"]),
+            ("--replace takes the old run out of the count", gone and fixed in (0, 3)),
+            ("no readable fail count exits 3", quiet == 3),
+            ("refused: settling a pass, passing a fail, a bad draft id, a model alias, no table, an unknown run", all(bad)),
             ("month filter", count(read(p), "2026-11") == "no verdicts logged in 2026-11"),
             ("reply, model and date come from the saved dispatch", got == (SAMPLE, "claude-x-1", "2026-12-10")),
             ("another agent's reply is refused", other),
@@ -280,11 +330,12 @@ def main() -> int:
     src.add_argument("--agent")
     src.add_argument("--report")
     a.add_argument("--model")
+    a.add_argument("--replace", metavar="RUN", help="an earlier run this report corrects")
     a.add_argument("--date", default=datetime.date.today().isoformat(), help="with --report only")
     s = sub.add_parser("settle")
     s.add_argument("--run", required=True)
     s.add_argument("--item", required=True)
-    s.add_argument("--as", dest="outcome", required=True, choices=RIGHT + FALSE_ALARM)
+    s.add_argument("--as", dest="outcome", required=True, choices=OUTCOMES)
     s.add_argument("--note", default="")
     o = sub.add_parser("open")
     o.add_argument("--draft")
@@ -299,12 +350,12 @@ def main() -> int:
             else:
                 with open(x.report, encoding="utf-8") as f:
                     report, model, day = f.read(), x.model, x.date
-            return add(path, x.draft, x.mode, report, model, day)
+            return add(path, x.draft, x.mode, report, model, day, x.replace)
         if x.cmd == "settle":
             settle(path, x.run, [int(n) for n in x.item.split(",")], x.outcome, x.note)
         elif x.cmd == "open":
-            rows = [r for r in fold(read(path)) if r["outcome"] == "open" and x.draft in (None, r["draft"])]
-            print("\n".join(f"{r['run']} {r['n']} · {r['draft']} · {r['code']} · {r['item'][:110]}" for r in rows) or "no open fails")
+            rows = [r for r in live(read(path)) if r["outcome"] == "open" and x.draft in (None, r["draft"])]
+            print("\n".join(f"{r['run']} {r['n']} · {r['draft']} · {r['code']} · {r['item'][:110]}" for r in rows) or "nothing open")
         else:
             print(count(read(path), x.month))
     except (ValueError, OSError) as e:

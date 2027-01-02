@@ -489,8 +489,8 @@ Public copy only (posts, first comment, creative directions, and later the text 
 4. **Carry the verdict into Step 5:** each draft page starts with a callout `Checks: PASS` or `Checks: FAIL n` plus the fails table (item · code · evidence · direction). Fix nothing silently: Alex decides each fail at review. A `PARAPHRASE-AS-QUOTE` or `MISATTRIBUTED` finding is named in the Step 6 summary.
 5. **Log both verdicts (YED-698),** one line per dispatch, with the agent id the Agent tool returned:
    `python3 .claude/scripts/fact_check_log.py add --draft draft:<event-slug>:<content-type>:<n> --mode quote|source --agent <agent id>`
-   (`--draft` = the draft's Step 5 payload `key`). Exit 3 = logged, but some rows need a look: read what it prints.
-   When a fail is dealt with, now or at Alex's review, record it:
+   (`--draft` = the draft's Step 5 payload `key`). Exit 2 or 3: do what the message says, so no finding is lost.
+   **Settle each flag when it is dealt with,** here if the copy changed before the write, otherwise in whatever session works through Alex's review comments on the draft: `… open --draft <key>` lists the run and item numbers, then
    `… settle --run <run> --item <n> --as fixed|cut|kept|verified` (kept = Alex kept the copy; verified = checked, the copy was right).
 
 ## Step 5 — Write drafts to Notion (via `notion-writer`, CLAUDE.md invariant 5) — YED-259
