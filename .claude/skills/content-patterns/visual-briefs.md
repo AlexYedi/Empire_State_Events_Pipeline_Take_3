@@ -28,13 +28,76 @@ a job the previous slide couldn't do.
 
 ---
 
-## Default output
+## Default output: the idea picks the form, Alex steers (Alex, 2027-01-02)
 
-**Most LinkedIn posts ship with an accompanying visual (a single image or a 3-5 slide carousel) — but not all** (softened 2026-05-27).
-A text-only post is a valid, intentional variety choice for a simple informative summary; visuals are the default on most posts, not a hard requirement on every one. DMs and prepared questions never get visuals — they are private artifacts.
+**Every post ships with supporting creative. No form is the default.** The research and the shape of the
+idea decide whether it is a carousel, a graph, a diagram, video, photography or something else. This
+replaces the 27 May allowance for text-only posts and the one-carousel-per-post rule. DMs and prepared
+questions never get creative.
 
-The carousel brief is embedded in the LinkedIn post's Notion page body under a
-`## Visual Brief — N-slide carousel` H2 heading, immediately after the post copy.
+Starting points, not rules:
+
+| If the idea is | Try |
+|---|---|
+| A number or a trend | one strong graph |
+| A process, or an argument in steps | a carousel, one of the four arcs below |
+| A comparison or a system | one diagram |
+| Something Alex built | a screen recording or short video |
+| A room, a person or a moment | photography |
+
+**The order. Nothing is rendered before Alex directs.**
+
+1. **Offer directions.** Once the variants are ranked, put two or three creative directions for #1 under a
+   `## Creative directions` H2 directly below it, followed by the line `⟦carousel-link⟧` (the insert point for
+   any form). Write the draft to Notion and carry on with the run.
+2. **Alex directs.** Having read the Deep Read and the variants, Alex picks or changes a direction and sets its
+   shape, its style and the information it must carry. If Alex already gave a direction, in the Deep Read
+   session or a steering interview, that is step 2: write that one under `## Creative directions` instead of
+   inventing others, and start the rough once the draft is in Notion.
+3. **One rough version, then stop and wait** for Alex's notes. If Alex approves the rough as it is, it becomes
+   the final. Only Alex can shorten this, by saying so.
+4. **Check, then the final.**
+
+No answer yet: the draft waits in `needs_review` with its directions, and the run summary lists it as
+**waiting for Alex's creative direction**. Never pick for Alex, and never fall back to a carousel.
+
+### Finishing a waiting draft (steps 2 to 4, in this run or a later session)
+
+Starts when Alex gives a direction in chat. A Notion comment counts too, but nothing watches for it: read the
+comments when Alex opens a session on that draft.
+
+1. **Load** the Content Draft page, its Event page with the research brief, and the run's `ledger.json` if it
+   still exists. Skip a draft that is `scheduled` or `published`. **Confirm which variant Alex is posting.** If
+   it is not #1, recheck the direction against that variant's reader and claims, and say what changes.
+2. **Rough, made in the main conversation,** not by `visual-renderer`. Structured visuals: HTML in the session
+   scratchpad, rendered with `ESEP_PUBLISH=off python3 .claude/scripts/render_carousel.py …`. Images and video:
+   the prompt and a described frame, since generating spends credits and waits for Alex's go. Photos and
+   screen recordings: which one, the crop and the caption. **Show it and stop until Alex answers.**
+3. **Check the creative's own text,** because it is written after the post was checked. Put every headline,
+   label, number and quote in a file, each as a plain full sentence with its context ("42% of teams stall at
+   handoff", not "42%"), because `output_checks.py` skips headings, bullets and lines under 12 characters. Run its
+   `sources` and `pronouns` checks, plus `quotes` against the transcript for anything post-event, then
+   `output-evaluator`. Evidence: pre-event = the research brief; roundup = each event's brief; synthesis = both
+   briefs; post-event = the `post_event_brief` and transcript. Verify, soften or cut anything unsourced.
+4. **Final, by form.**
+
+   | Form | Made by | Delivered |
+   |---|---|---|
+   | Carousel | `visual-renderer`, brief text in the dispatch | the PDF; `render_carousel.py` copies it to Drive |
+   | One graph or diagram | main conversation, one `.slide`, `render_carousel.py <file> --png <out.png>` in the event folder | the PNG (a one-page PDF posts as a document); the same command copies it to Drive, so do not publish it again |
+   | Generated image | Higgsfield, after Alex's go on credits | the image, through `publish_finals.py` |
+   | Generated video or audio | Higgsfield or Runway, after Alex's go on credits | its link; `publish_finals.py` refuses video and audio, to protect raw recordings |
+   | Photo or screen recording | Alex | Alex's own file, with the agreed crop and caption |
+
+5. **Attach.** One `notion-writer` update on the page, with the page id in `allowed_page_ids` and
+   `key` = `creative:<page id>:r<n>`. First time: `old_str` = `⟦carousel-link⟧`, `new_str` = the brief under
+   `## Visual Brief — <form>` (carousels: `## Visual Brief — N-slide carousel`) + `**Creative (<form>):** <path or link>`
+   + a blank line + `⟦carousel-link⟧`. A later version replaces the earlier one: `old_str` = the whole stored block
+   from that heading through `⟦carousel-link⟧`, as fetched from the page. Then run `notion_readback.py`.
+6. **Report** the form, the number of rounds and the link.
+
+Everything below about arcs, slides and slide count applies **only when the chosen form is a carousel**.
+Sourcing, accessibility, recording and consent rules apply to every form.
 
 **Default ship path (updated 2026-08-07 — Claude design; Gamma REMOVED).** Claude
 is the default generator for all structured / label-dense visual content — singles
@@ -72,15 +135,18 @@ copy.
 
 ---
 
-## Option framework — 1/1/1 (voice v2, 2026-09-28; replaces the 2026-05-26 four-option set)
+## Option framework: two or three directions (2027-01-02; replaces the 1/1/1 set of 2026-09-28)
 
-When proposing a post's visual, offer **three options of different kinds**, not near-identical candidates of one design:
+Offer **two or three directions in at least two different forms**, not near-identical candidates of one
+design. Each is short enough to read in ten seconds:
 
-1. **Structured** — one Claude HTML/SVG → PDF visual (single image or 3–5 slide carousel, arc per below).
-2. **Field media** — one of Alex's own photos, phone clips, or a short motion loop from the room (Content Drafts `Format`: photo / clip / motion). Offered whenever `=== Field Color ===` media exists; subject to the recording/consent rules below.
-3. **Wild** — one unexpected cut: a map, a poll, a joke card, an audio clip, a format the series hasn't used yet.
+- **Form**, and why this idea has that shape (one sentence).
+- **What it shows:** the exact information it carries that the post text does not, with its source.
+- **Rough sketch:** a few lines of text or ASCII. No HTML, image or video yet.
+- **What it needs from Alex,** if anything: a photo, a clip, a screen recording.
 
-**The carousel is no longer the default when field media exists** — lead with option 2 and let the structured visual earn its slot.
+When `=== Field Color ===` media exists, one direction uses it. One direction may be unexpected: a map, a
+poll, a joke card, a format the series hasn't used. Say which one you recommend.
 
 ### Recording and consent (short rules)
 
@@ -291,7 +357,8 @@ CSS class per paired slide type.
 
 ## Quality gates
 
-Run these against every carousel brief before shipping it into Notion:
+Run these against every carousel brief before shipping it into Notion. For any other form, run the ones that
+apply: thumb test, source citations, and "does it add information the post lacks?"
 
 - **Arc fit** — does the chosen arc match the post's argumentative structure?
   If you used Arc 1 (Hook → Evidence → Mechanism → CTA) for a two-thesis
@@ -442,7 +509,7 @@ visually — what the reader should walk away with after swiping through.]
 
 The style guide now holds voice only (`.claude/references/style/registry.yaml` plus the readable guide). Everything below is the visual and platform spec. Stale tool and workflow sections were dropped in the move (Gemini/Imagen 3, the manual ⌘P export as default, "no locked brand kit"); the routing above is current.
 
-**Visuals must add, never repeat.** A visual earns its place only by adding information the post text doesn't carry: a structure, comparison, progression, architecture, or "where the value moves" view. Most posts ship a visual; a text-only post is a deliberate choice, noted as such. Each post offers three visual options (structured, field media, wild); field media leads when it exists.
+**Visuals must add, never repeat.** A visual earns its place only by adding information the post text doesn't carry: a structure, comparison, progression, architecture, or "where the value moves" view. Every post ships with creative; the idea picks the form and Alex steers it (see *Default output* above).
 
 ### Format & Sizing (LinkedIn-Optimized)
 

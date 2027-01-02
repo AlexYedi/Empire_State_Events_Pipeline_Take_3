@@ -14,6 +14,10 @@ section cites.
   python3 .claude/scripts/deep_read_slices.py --evidence <slug>.evidence.md --out-dir <scratch>/<slug>.slices
       writes one file per section (01-the-frame.md ... 05-cross-event-threads.md) and prints sizes;
       exit 2 if the five exact '### <Section>' headings (written by the fanout workflow, YED-498) are not all there once
+  python3 .claude/scripts/deep_read_slices.py --evidence <slug>.evidence.md --coverage <deep-read>.md
+      lists what the finished read left out: each company or person it never names and each ledger source it never
+      cites; exit 3 if there is any. It can't see a dropped fact whose source is cited for another fact, a ledger row
+      without a URL, or an entity with no ledger.
   python3 .claude/scripts/deep_read_slices.py --selftest
 
 Pure text in, text out: no network, no writes outside --out-dir.
@@ -94,6 +98,23 @@ def section_slices(evidence: str) -> dict[str, str]:
     return {name: out[name] for name in SECTIONS}
 
 
+def left_out(evidence: str, read: str) -> tuple[list[str], list[str]]:
+    """(entities the read never names, source-index rows whose URL it never cites). Alex, 2 Jan 2027: nothing is left out."""
+    def plain(s):
+        return re.sub(r"[‐‑–—]", "-", s).lower()
+    # a name counts only in readable text: not inside a link, not in an endnote
+    text = plain(re.sub(r"https?://\S+", "", re.sub(r"(?m)^\s*(?:- )?\[\d+\].*$", "", read)))
+    named = evidence.split("\n### Companies", 1)[-1]  # a topic's label needn't appear; its sources are checked below
+    entities = dict.fromkeys(m.group(1) for m in map(LEDGER_HEAD.match, named.splitlines()) if m)
+    names = [e for e in entities if not re.search(rf"(?<!\w){re.escape(plain(re.sub(r'\s*\(.*?\)', '', e)))}(?!\w)", text)]
+
+    def cited(row):
+        u = re.sub(r"^https?://(www\.)?", "", re.search(r"https?://\S+", row).group()).rstrip("/")
+        return re.search(rf"//(?:www\.)?{re.escape(u)}/?(?![\w/?&=%#-])", read)
+    rows = [r for r in source_index(evidence) if not cited(r)]
+    return names, rows
+
+
 def selftest() -> bool:
     ev = ("## Evidence Set\n### The Frame\n- Room: Acme hosts.\n### Primer / Landscape\n#### Topic: X\n"
           "##### Evidence Ledger — X\n- claim: X grew | tier: web-verified | source: Blog | url: https://x.example/a | date: 2026-11-01\n"
@@ -114,6 +135,13 @@ def selftest() -> bool:
         ("an unrelated ### heading stays with the section it follows", "noise" in s["Companies"] and "noise" not in s["People"]),
         ("an empty section comes back empty", s["People"] == ""),
     ]
+    checks.append(("coverage: names the missing entity and the uncited source", left_out(ev, "It grew [1]\n[1] Blog — http://www.x.example/a/") == (
+        ["Acme"], ["- [Acme] Acme raised $4M — TC · 2026-10-01 · https://tc.example/b"])))
+    checks.append(("coverage: a complete read leaves nothing", left_out(ev, "X, Acme (https://x.example/a) https://tc.example/b.") == ([], [])))
+    checks.append(("coverage: a name inside a link, an endnote or a longer word doesn't count", left_out(
+        ev, "Acmeville https://acme.example/n\n[1] Acme — https://x.example/a\n[2] https://tc.example/b")[0] == ["Acme"]))
+    checks.append(("coverage: a longer link isn't the same source", len(left_out(ev, "Acme https://x.example/a/2 https://tc.example/b")[1]) == 1))
+
     def raises(text):
         try:
             section_slices(text)
@@ -133,12 +161,18 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--evidence")
     ap.add_argument("--out-dir")
+    ap.add_argument("--coverage", metavar="DEEP_READ")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return 0 if selftest() else 1
+    if a.evidence and a.coverage:
+        names, rows = left_out(open(a.evidence, encoding="utf-8").read(), open(a.coverage, encoding="utf-8").read())
+        print("\n".join([f"never named: {n}" for n in names] + [f"never cited: {r[2:]}" for r in rows]))
+        print(f"coverage: {len(names)} subject(s) never named, {len(rows)} sourced fact(s) never cited")
+        return 3 if names or rows else 0
     if not (a.evidence and a.out_dir):
-        ap.error("--evidence and --out-dir are required (or --selftest)")
+        ap.error("--evidence with --out-dir or --coverage is required (or --selftest)")
     try:
         s = section_slices(open(a.evidence, encoding="utf-8").read())
     except SliceError as e:

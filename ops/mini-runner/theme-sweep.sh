@@ -43,6 +43,7 @@ while IFS=$'\t' read -r SLUG TID FROM TO THEME; do
     "Sweep this theme. Inputs as JSON; return only the manifest JSON per your contract:
 $(cat "$OUT/$SLUG.input.json")" < /dev/null > "$OUT/$SLUG.envelope.json" 2> "$OUT/$SLUG.stderr"
   RC=$?
+  "$PY" ops/mini-runner/run_meta.py sweep "$TODAY" "$OUT/$SLUG.envelope.json"   # model and cost (YED-700)
   # Before the envelope is read: a stopped theme must not leave a raw manifest for the Monday brief to pick up.
   if [[ $RC -eq 124 ]]; then
     echo "   TIMED OUT: stopped after $LIMIT s (a theme normally takes under 4 min; stderr in $OUT/$SLUG.stderr). Next theme continues. If this repeats, look at the mini's screen for a macOS prompt waiting for a click."

@@ -143,7 +143,7 @@ So the post is **prose, not a data table**: each company still gets its **elevat
 funding fact**, but then comes to life — the founding story, the conviction behind it, the
 human detail they offered (the cabin-in-the-woods bet, the closet tatami mat, "we're all in
 on the nepotism problem," the deck built between a crying baby and a tired wife). The
-**carousel carries the scannable bullets**, which is exactly what frees the post to tell the
+**supporting creative can carry the scannable facts**, which frees the post to tell the
 story. Mine the transcript for these moments — they are the point, not garnish. **Dig deep.**
 
 A showcase recap post. Structure:
@@ -160,7 +160,7 @@ A showcase recap post. Structure:
   one-liner + the single most timely/interesting hook (tuned to the focus) + the
   focus tag ("hiring [roles]" / "just launched [X]"). **HARD RULE: every company that
   presented is named and referenced in the post — nobody gets dropped for length.** The
-  carousel carries the depth; the post carries the roll-call.
+  post carries the roll-call whatever form the creative takes.
 - **The curator's read** — a short, *earned* synthesis: the pattern across the companies
   (e.g., "five of six are building agents that operate, not just generate"). Stance
   is earned by the space a recap gives it (`feedback_upcoming_week_stance_and_self`).
@@ -193,7 +193,10 @@ Rules for the first comment:
 
 ---
 
-## The carousel — one slide per company (Arc 4 variant)
+## The company grid — one slide per company (Arc 4 variant)
+
+**Applies only if Alex picks a carousel.** Offer it as one of the two or three creative directions
+(`visual-briefs.md` → *Default output*), next to a different form.
 
 Uses **Arc 4 (One Question / N Perspectives)** from `visual-briefs.md`, specialized
 as a **company-spotlight grid**:
@@ -258,7 +261,7 @@ each founder **names co-workers in the room** who are there to recruit or suppor
 ## Notion output (pipeline canonical)
 
 Write to Content Drafts per the standard post-event flow: the LinkedIn post
-(both variants) + the embedded `## Visual Brief` carousel block, Event Phase =
+(all three reader variants in rank order, with `## Creative directions` and the line `⟦carousel-link⟧` below #1), Event Phase =
 `post_event`, related to the Event row (create it if missing), People (founders),
 and Companies (the six). The internal 6-dimension brief is the `post_event_brief`
 analog — store it as the browsable source of truth.

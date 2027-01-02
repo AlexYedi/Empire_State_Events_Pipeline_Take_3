@@ -486,7 +486,7 @@ aim for, and what to pay attention to. No bullet points, no hedging. Three sente
 
 ## Step 3: Present the Brief — the SCAN HEAD (ADR-5)
 
-The brief is **one artifact with two layers** (ADR-5 · `docs/archive/proposals/event-field-guide.md`): a **Scan head** (in-room, phone-glanceable) and a **Deep Read** (the prose commute read). **Step 3 presents and commits the Scan head. The Deep Read is rendered and appended later, in Step 4.5, decoupled — a render failure never blocks this.**
+The brief is **one artifact with two layers** (ADR-5 · `docs/archive/proposals/event-field-guide.md`): a **Scan head** (in-room, phone-glanceable) and a **Deep Read** (the prose morning read). **Step 3 presents and commits the Scan head. The Deep Read is rendered and appended later, in Step 4.5, decoupled — a render failure never blocks this.**
 
 The synthesizer returns two blocks: the **Scan head** and a `## Evidence Set` (URL-carrying, organized by render section). **Display only the Scan head to Alex** — the Evidence Set is internal fuel for Step 4.5, not brief content. Use this exact head structure:
 
@@ -521,7 +521,7 @@ unsourced thesis/positioning claims. Surfaced here, never silently resolved.]
 ---
 
 **This is the scan layer.** On approval I'll (1) write entities to Notion + HubSpot, then
-(2) render and append the prose **Deep Read** (~45-min commute read) beneath it.
+(2) render and append the prose **Deep Read** (~20-min morning read) beneath it.
 Any changes before I proceed?
 ```
 
@@ -874,7 +874,8 @@ manifest is the record; a `failed` row is reported, never rounded up to done):
 
 ## Step 4.5: Render + append the Deep Read (ADR-5 — decoupled, additive)
 
-The Deep Read is the prose "commute read" half of the one brief. It is rendered **after** Step 4
+The Deep Read is the prose "morning read" half of the one brief: about 4,000 words, a first pass that Alex reads and
+then asks about. It is rendered **after** Step 4
 has committed the Scan head + entity records, and **appended** under the `## Deep Read` marker.
 This phase is **decoupled and non-blocking**: a render failure is a warning, never a pipeline
 failure — the Scan head, the entity records, and the content pipeline are already intact and
@@ -920,12 +921,21 @@ renderer's anti-padding gate makes it write 2–3 honest sentences and stop — 
 a failure. If a renderer call returns a `> Gap:` note (e.g. a `web-verified` fact missing its
 URL), keep it in the output and surface it to Alex; it flags a URL to attach before public reuse.
 
+**Check the length:** count each section with `wc -w`, leaving out its Additional Notes and endnotes. Over the
+renderer's hard max by more than 10%: re-render that section once, giving the count. A smaller overrun isn't worth
+another render.
+
 ### 4.5c: Stitch
 
 Dispatch `field-guide-renderer` in **`stitch`** mode with all rendered sections in order. It adds
-the "how to read this" opener, smooths transitions into one voice, and consolidates endnotes into
-one numbered list — **without adding, changing, or removing any fact or citation.** The result is
+the "how to read this" opener, smooths transitions into one voice, gathers every section's
+**Additional Notes** into one section, and consolidates endnotes into one numbered list — **without adding, changing, or removing any fact or citation.** The result is
 the final Deep Read.
+
+**Check that nothing was left out:** `python3 .claude/scripts/deep_read_slices.py --evidence <slug>.evidence.md --coverage
+<stitched file>`. It lists every researched company or person the read never names and every source it never cites. On exit 3, re-render each section the missing items belong to (same slice, plus the list), stitch again and check once
+more. Anything still missing goes to Alex by name in 4.5e. The check can't see a dropped fact whose source is cited for
+another fact, so it supports the renderer's rule and doesn't replace it.
 
 ### 4.5d: Append under the marker (`notion-writer`, idempotent)
 
@@ -949,7 +959,7 @@ this one marked section is replaced (idempotent — a re-run replaces just the D
 
 ### 4.5e: Confirm (or warn)
 
-> **Deep Read appended:** [N sections rendered · M skipped (reason) · ~W words] — Event page + Content Draft updated.
+> **Deep Read appended:** [N sections rendered · M skipped (reason) · ~W words main read + ~A words in K Additional Notes] — Event page + Content Draft updated.
 > [Any `> Gap:` notes: e.g. "Primer endnote [5] missing URL — attach before public reuse."]
 
 If the render phase failed entirely, report it as a **warning** and leave the marker `pending`:

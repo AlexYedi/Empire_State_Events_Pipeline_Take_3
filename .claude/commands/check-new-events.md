@@ -153,13 +153,13 @@ Topics: [Topics parsed in Step 3]
 URL: [URL parsed in Step 3]
 ```
 
-The Google Calendar Event ID line is the deterministic join key for downstream `/post-event-content` runs against Granola. `/event-deep-research` writes it (inline, Step 4) to the Events DB `Google Calendar Event ID` text property.
+The Google Calendar Event ID line is the deterministic join key for downstream `/post-event-content` runs against Granola. `/event-deep-research` writes it (Step 4, via `notion-writer`) to the Events DB `Google Calendar Event ID` text property.
 
 If this batch was started with `--no-graph`, append `--no-graph` on its own line after the URL line.
 
 This is the format `/event-deep-research` already accepts (per its required-inputs spec: "natural-language description with cues like 'Speaker: Jane Smith, CTO at Acme; Topics: agentic systems, enterprise AI'").
 
-Follow **all** steps of `/event-deep-research` exactly — Steps 1 through 6 **and Step 4.5 (Render + append the Deep Read)**, which sits between Steps 4 and 5. Step 4.5 is easy to skip precisely because it is not an integer step, but it is **mandatory**: it renders the Deep Read body (the ~40-min field-guide commute read) beneath the Scan head. A run that commits the Scan head but leaves the Event page's `## Deep Read` marker at pending (`⟦deep-read: pending⟧`, or legacy `\<!-- deep\_read\_rendered: pending -->`) is **incomplete, not done** — the brief will look thin. Track any such event and surface it in the Step 7 summary (see the "Deep Read PENDING" block below). Include the three human-in-the-loop checkpoints (entity confirm, triage approval, brief approval); do NOT bypass any approval gate.
+Follow **all** steps of `/event-deep-research` exactly — Steps 1 through 6 **and Step 4.5 (Render + append the Deep Read)**, which sits between Steps 4 and 5. Step 4.5 is easy to skip precisely because it is not an integer step, but it is **mandatory**: it renders the Deep Read body (the ~20-min field-guide morning read) beneath the Scan head. A run that commits the Scan head but leaves the Event page's `## Deep Read` marker at pending (`⟦deep-read: pending⟧`, or legacy `\<!-- deep\_read\_rendered: pending -->`) is **incomplete, not done** — the brief will look thin. Track any such event and surface it in the Step 7 summary (see the "Deep Read PENDING" block below). Include the three human-in-the-loop checkpoints (entity confirm, triage approval, brief approval); do NOT bypass any approval gate.
 
 **Registry precondition (Step 4.5).** `field-guide-renderer` must be loaded — if it won't dispatch in this session, the render loop cannot run and *every* event will strand at `pending`. If you cannot dispatch `field-guide-renderer`, say so up front and either run the whole batch in a fresh conversation, or process the events and list every Deep Read as PENDING in the summary — never report an event as fully complete with an unrendered Deep Read.
 

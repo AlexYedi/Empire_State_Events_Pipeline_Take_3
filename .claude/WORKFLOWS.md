@@ -88,7 +88,7 @@ The full pre-event research pipeline. Replaces the monolithic `event-research` s
 | 2 | Main conversation (parallel fan-out) | Dispatch 4 specialists in parallel from the parent thread (CLAUDE.md invariant 6): `company-researcher`, `person-researcher`, `topic-landscape-analyst`, `competitive-signal-scanner` | 4 specialist returns |
 | 2.5 | `event-research-synthesizer` agent (sonnet) | Reconciles cross-references; surfaces verification flags; writes Quick Take, Success Signals, Documentarian Angle; formats brief in Step 3 schema | Assembled brief |
 | 3 | Main conversation | Present brief, iterate with Alex | Approved brief |
-| 4 | Main conversation (inline MCP writes; CLAUDE.md invariant 5) | Dependency-ordered writes: Companies → Topics → People → Event → Content Draft per Step 4 of event-research SKILL.md and `notion-schema.md` §Write order | Notion confirmation block + page URLs |
+| 4 | Main conversation decides and builds payloads; the `notion-writer` agent executes them (`notion_payload.py` VALID → `notion-writer` → `notion_readback.py` PASS); CLAUDE.md invariant 5 | Dependency-ordered writes, in four waves: (Companies + Topics) → People → Event → Content Draft per Step 4 of event-research SKILL.md and `notion-schema.md` §Write order | Notion confirmation block + page URLs |
 | 5 | Main conversation | HubSpot recurrence check + Companies + Contacts (with associations) + Notes (event name body) | HubSpot confirmation block |
 | 6 | Main conversation | Final summary | Summary report |
 
@@ -138,7 +138,7 @@ After A completes, the natural next moves:
 
 ## Workflow B — Post-Event
 
-- **B — `/post-event-content`** ✅ WIRED (Supercut-anchored since 2026-09-28, manual upload before that; `post_event_brief` first-class artifact added 2026-05-28). The day-to-day post-event flow. Supercut transcript (Step 2A; audio file or paste as fallbacks; `.claude/references/supercut.md`) → `transcript-conditioning` (Step 3.5) → **`post_event_brief` synthesis (Step 3.7 — the data store / short-term memory)** → `content-correspondent` drafts Tier 1 comment + Tier 2 primary post (pre→post bridge) + Tier 2 alternate + bucket-sorted outreach DMs → optional Claude-design carousel render → Notion rows written inline in the parent thread (subagents lack claude.ai connectors). The brief is the post-event mirror of the pre-event `research_brief`; every downstream draft references it in its body. Granola auto-fetch path retained but DISABLED (app nonoperational on Alex's device).
+- **B — `/post-event-content`** ✅ WIRED (Supercut-anchored since 2026-09-28, manual upload before that; `post_event_brief` first-class artifact added 2026-05-28). The day-to-day post-event flow. Supercut transcript (Step 2A; audio file or paste as fallbacks; `.claude/references/supercut.md`) → `transcript-conditioning` (Step 3.5) → **`post_event_brief` synthesis (Step 3.7 — the data store / short-term memory)** → `content-correspondent` drafts Tier 1 comment + Tier 2 primary post (pre→post bridge) + Tier 2 alternate + bucket-sorted outreach DMs → creative directions → drafts written to Notion; the creative is made later, once Alex directs it (`visual-briefs.md` → *Finishing a waiting draft*); writes run from the parent thread (subagents lack claude.ai connectors). The brief is the post-event mirror of the pre-event `research_brief`; every downstream draft references it in its body. Granola auto-fetch path retained but DISABLED (app nonoperational on Alex's device).
 
 ### Retired scaffolds
 `/post-event-synthesis` (Workflow B's chained version), `/weekly-recap` (Workflow C) and `/voice-pass` (Workflow D) were deleted 2026-09-27 — see the note under the status table. The individual pieces they would have chained (`transcript-analysis`, `objection-mining`, `pattern-synthesis`) remain callable on their own; `commercial-insight-generator` and `voice-editor` were pruned from this repo 2026-09-28 (source copies live in `alex-agents-skills`).
@@ -184,7 +184,10 @@ The command file is the orchestration shape. The skill is the methodology. The a
 **Content** (`.claude/agents/content/`):
 - `field-guide-renderer`
 
-**Pruned 2026-09-28** (0 dispatches in 30 days; byte-identical source copies live in `alex-agents-skills`): `insights-research-director`, `qualitative-field-lead`, `quant-insights-architect`, `market-insights-director`, `win-loss-analyst`, `battlecard-program-manager`, `voice-editor`, `copy-strategist`, `conversion-copywriter`, `cold-email-specialist`, `commercial-insight-generator`, `reframe-architect`, `mobilizer-mapper`, and the project copy of `systems-analyst` (use `alex:systems-analyst`). `notion-writer` was removed the same day (never dispatchable; its mapping lives in `notion-schema.md`).
+**Ops** (`.claude/agents/ops/`):
+- `notion-writer`: the one agent that writes to Notion (CLAUDE.md invariant 5)
+
+**Pruned 2026-09-28** (0 dispatches in 30 days; byte-identical source copies live in `alex-agents-skills`): `insights-research-director`, `qualitative-field-lead`, `quant-insights-architect`, `market-insights-director`, `win-loss-analyst`, `battlecard-program-manager`, `voice-editor`, `copy-strategist`, `conversion-copywriter`, `cold-email-specialist`, `commercial-insight-generator`, `reframe-architect`, `mobilizer-mapper`, and the project copy of `systems-analyst` (use `alex:systems-analyst`).
 
 ### Commands imported (in addition to the workflow commands)
 
