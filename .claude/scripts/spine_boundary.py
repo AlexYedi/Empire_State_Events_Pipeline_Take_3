@@ -77,7 +77,7 @@ def report(problems: dict[str, list[str]], n_listed: int) -> int:
     msgs = {"unlisted": "reaches Supabase but is not on the allowlist (route it through spine_client.py, or list it "
                         "with a reason and make it T2)",
             "stale": "is on the allowlist but no longer exists or no longer reaches Supabase (remove the entry)",
-            "not_t2": "is allowlisted but not T2 in .github/factory-tiers.json (add it to t2 and CODEOWNERS)",
+            "not_t2": "is allowlisted but not T2 in .github/factory-tiers.json (add it to t2)",
             "bad_entry": "has an allowlist entry missing mode, target or reason"}
     bad = 0
     for kind, paths in problems.items():
