@@ -101,7 +101,7 @@ Ballots and Borda arithmetic stay out of the page.
 
 ## 8. Logging
 
-Each run records Alex's chosen variant next to the three ballots (`.claude/.state/alt/<run>/choice.json`, filled in when he picks). This is information for YED-521 only. Nothing down-weights or drops a judge (standing rule: no removal path for any seat).
+Each run records Alex's chosen variant next to the three ballots (`~/.esep/runs/<run>/choice.json`, filled in when he picks). This is information for YED-521 only. Nothing down-weights or drops a judge (standing rule: no removal path for any seat).
 
 ## 9. Carried over from #445 (closed in favour of this branch)
 

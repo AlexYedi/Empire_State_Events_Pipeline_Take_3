@@ -45,7 +45,7 @@ restate a rule anywhere else; link to its ID.
 | X specifics | `x-content.md` | |
 | LLM tells (a phrase a model keeps producing) | `style/registry.yaml` → `llm_tells` | |
 
-When mining Alex's Notion comments, record each learning as a registry change with its date in `source`. The edit logs (`.claude/.state/alt/edit-*/edits.json`) show which rule IDs editors cite and which edits Alex kept; use the reasons to tell a bad rule from a misapplied one.
+When mining Alex's Notion comments, record each learning as a registry change with its date in `source`. The edit logs (`~/.esep/runs/edit-*/edits.json`) show which rule IDs editors cite and which edits Alex kept; use the reasons to tell a bad rule from a misapplied one.
 
 ---
 

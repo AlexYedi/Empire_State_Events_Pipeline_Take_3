@@ -2,11 +2,11 @@
 """council: Claude, Gemini and Codex answer the same brief, then answer each other, verbatim (YED-517).
 
 Nothing passes through the orchestrating session. Every turn is written word for word to
-`.claude/.state/alt/council-<id>/transcript.md` as it arrives, with the raw JSON beside it and a sha256 per turn in
+`~/.esep/runs/council-<id>/transcript.md` as it arrives, with the raw JSON beside it and a sha256 per turn in
 manifest.json, so Alex reads every voice directly (`tail -f` the transcript while it runs).
 
   python3 .claude/scripts/council.py start BRIEF.md [--rounds 2] [--seats gemini,claude,codex]
-                                     [--draft DRAFT.md] [--attach PATH ...] [--repo-context] [--repo PATH]
+                                     [--draft DRAFT.md] [--pr N] [--issue YED-n] [--attach PATH ...] [--repo-context] [--repo PATH]
                                      [--claude-model fable] [--gemini-model gemini-4-neon-high] [--codex-model M]
   python3 .claude/scripts/council.py say RUN_DIR "Alex's message"   (every seat answers Alex)
   python3 .claude/scripts/council.py round RUN_DIR                   (one more exchange: each answers the others' last turns)
@@ -45,6 +45,7 @@ import argparse, datetime as dt, hashlib, json, os, re, subprocess, sys, tempfil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import run_ledger  # noqa: E402
 import second_opinion as so  # noqa: E402
 import seat_context as sc  # noqa: E402
 
@@ -299,7 +300,8 @@ def resolve_repo(path: str | None) -> str:
 
 
 def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), repo_context=False,
-          attach_working=False, repo: str = so.ROOT, draft: str | None = None) -> str:
+          attach_working=False, repo: str = so.ROOT, draft: str | None = None, pr: int | None = None,
+          issue: str | None = None) -> str:
     text = open(brief, encoding="utf-8").read()
     so.gate(text)
     body = text.split("\n", 1)[1]
@@ -316,6 +318,7 @@ def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), re
     so.gate("visibility: public\n" + body)        # the assembled brief: two clean pieces can still match together
     run = os.path.join(so.ALT_DIR, "council-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S"))
     os.makedirs(os.path.join(run, "turns"), exist_ok=True)
+    run_ledger.stamp(run, pr, issue)
     open(os.path.join(run, "brief.md"), "w", encoding="utf-8").write(text)
     c = Council(run)
     c.state = {"brief": "brief.md", "seats": seats, "turns": [], "pin": pin, "attachments": att,
@@ -341,7 +344,7 @@ def start(brief: str, rounds: int, seats: list[str], models: dict, attach=(), re
             c.state["status"] = "stopped"
         c.state["finished_utc"] = utc()
         c.save()
-    write_manifest(c)
+        write_manifest(c)                          # also when it stopped early: the turns it has are evidence
     ok, missing = tally(c.state)
     print(f"council: {len(ok)} of {len(SEATS)} models" + (f" (missing: {', '.join(missing)})" if missing else ""))
     return run
@@ -363,7 +366,9 @@ def write_manifest(c: Council):
          "turns": [{k: t[k] for k in ("n", "speaker", "label", "at", "sha256", "raw")} for t in c.state["turns"]],
          "fetches": c.state.get("fetches", []),       # real denial reasons live here, never in the transcript
          "outbound": c.state.get("outbound", [])}
-    json.dump(m, open(os.path.join(c.run, "manifest.json"), "w"), indent=1)
+    with open(os.path.join(c.run, "manifest.json"), "w") as fh:
+        json.dump(m, fh, indent=1)
+    run_ledger.record(c.run)
 
 
 def verify(run: str, quiet: bool = False, gate_fn=None) -> bool:
@@ -494,6 +499,8 @@ def main(argv):
     s.add_argument("--claude-model", default="fable"); s.add_argument("--gemini-model", default=so.DEFAULT_MODEL)
     s.add_argument("--codex-model", default=None)
     s.add_argument("--draft", default=None, help="the draft under review: appended to the brief, its hash recorded")
+    s.add_argument("--pr", type=int, help="the PR this council backs (run_ledger.py runs --pr N finds it)")
+    s.add_argument("--issue", help="the issue it backs, such as YED-549; default: the one in the branch name")
     s.add_argument("--attach", action="append", default=[], help="a git-tracked repo file to inline (repeatable)")
     s.add_argument("--repo-context", action="store_true", help="add the origin/main file manifest to the brief")
     s.add_argument("--repo", default=None, help="serve REQUEST, --attach and --repo-context from this local "
@@ -513,7 +520,7 @@ def main(argv):
                 raise SystemExit(f"--seats needs 2+ of {SEATS}; got {seats}")
             models = {"claude": a.claude_model, "gemini": a.gemini_model, "codex": a.codex_model}
             run = start(a.brief, a.rounds, seats, {k: v for k, v in models.items() if k in seats}, a.attach,
-                        a.repo_context, a.attach_working, resolve_repo(a.repo), a.draft)
+                        a.repo_context, a.attach_working, resolve_repo(a.repo), a.draft, a.pr, a.issue)
             print(os.path.join(run, "transcript.md"))
         elif a.cmd == "say":
             say(a.run, a.message)

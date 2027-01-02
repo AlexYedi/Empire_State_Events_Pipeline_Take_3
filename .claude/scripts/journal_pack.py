@@ -9,7 +9,7 @@ is verbatim in it.
 Per curated day it collects:
   - the day's shipped PRs (from the hub's build-journal.json): title + full body, via `gh pr view`
   - decision records and proposals added or changed that day (docs/adr, docs/proposals, docs/evidence)
-  - council and second-opinion runs started that day (.claude/.state/alt/, local only)
+  - council and second-opinion runs started that day (~/.esep/runs/, local only)
   - the day's current prose entry
 Each source is a block headed `=== SOURCE <id> ===` so a citation can name it.
 
@@ -21,6 +21,8 @@ inbox or me-model content). Re-runs overwrite. Network: `gh` reads only.
 """
 from __future__ import annotations
 import argparse, glob, json, os, re, subprocess, sys
+
+import run_ledger
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -57,7 +59,7 @@ def docs_touched(date: str) -> list[str]:
 def councils(date: str) -> list[str]:
     stamp = date.replace("-", "")
     # YED-597: the date stamp anywhere in the folder name: council-YYYYMMDD-…, review-…, and bare YYYYMMDD-HHMMSS-…
-    return sorted(glob.glob(os.path.join(ROOT, ".claude", ".state", "alt", f"*{stamp}*", "transcript.md")))
+    return sorted(glob.glob(os.path.join(run_ledger.RUNS_DIR, f"*{stamp}*", "transcript.md")))
 
 
 def build(day: dict, prose: dict, fetch=pr_body, docs=docs_touched, runs=councils) -> str:

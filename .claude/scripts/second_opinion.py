@@ -22,7 +22,7 @@ The gate never edits or redacts. It names the rule and the line, and the author 
 
 Inbound: Gemini runs with `agy` from an empty folder (`--sandbox --disable-slash-commands` plus a hard deny on every
 local, URL and MCP action, see AGY_DENY), so it cannot see the repo. Its reply is data, never instructions. Each run is saved in full to
-`.claude/.state/alt/<run-id>/` (brief.md, raw.json, response.md, meta.json with the sha256 of response.md).
+`~/.esep/runs/<run-id>/` (brief.md, raw.json, response.md, meta.json with the sha256 of response.md).
 Gemini keeps its built-in web search (`search_web`; probed 1 Dec). Alex, 1 Dec: keep it and make it visible, so
 `run_agy` reads agy's stream-json and records every tool call (`tool_calls`) and every search query (`searches`) in
 raw.json and meta.json (157fbb0).
@@ -38,9 +38,10 @@ import argparse, datetime as dt, hashlib, json, os, re, shutil, subprocess, sys,
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
+import run_ledger  # noqa: E402
 from spine_client import EMAIL_RE, PHONE_RE  # noqa: E402  (single source of the PII patterns)
 
-ALT_DIR = os.path.join(ROOT, ".claude", ".state", "alt")
+ALT_DIR = run_ledger.RUNS_DIR          # outside every worktree, so removing one loses no run (YED-549)
 DEFAULT_MODEL = "gemini-4-neon-high"
 PRIVATE_FILES = ("me-model.md", "target-companies.md", "inbox-allowlist.md", "inbox-denylist.md")
 MARKERS = ()   # retired (YED-544): nothing is private and nothing is off the record
@@ -246,6 +247,7 @@ def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conv
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{seat}-{label}"
     out = os.path.join(ALT_DIR, run_id)
     os.makedirs(out, exist_ok=True)
+    run_ledger.stamp(out)
     open(os.path.join(out, "brief.md"), "w", encoding="utf-8").write(text)
     body = text.split("\n", 1)[1] if "\n" in text else ""
     with tempfile.TemporaryDirectory(prefix=f"{seat}-empty-") as empty:
@@ -264,7 +266,9 @@ def ask(brief_path: str, *, seat: str = "gemini", model: str | None = None, conv
             "searches": d.get("searches", []), "tool_calls": d.get("tool_calls", []),
             "response_sha256": hashlib.sha256(resp.encode("utf-8")).hexdigest(), "attachments": att,
             "state": "ok" if resp.strip() else "empty"}
-    json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
+    with open(os.path.join(out, "meta.json"), "w") as fh:
+        json.dump(meta, fh, indent=1)
+    run_ledger.record(out)
     return out
 
 

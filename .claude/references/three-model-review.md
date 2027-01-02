@@ -114,7 +114,7 @@ python3 .claude/scripts/content_ledger.py comment --text $S/comment.txt --schedu
   never applied. The receipt records the registry sha, format and channel, and the run folder keeps the pack.
   Nothing is filtered: an edit whose span is not an exact substring of its draft is kept in `edits.json` as a
   diagnostic and never applied, and each valid edit carries its own ledger pre-check. The run folder
-  `.claude/.state/alt/edit-<id>/` holds the inputs, every exact prompt (`outbound/`), each reply verbatim with its
+  `~/.esep/runs/edit-<id>/` holds the inputs, every exact prompt (`outbound/`), each reply verbatim with its
   raw output and sha256 (`replies/`, `receipt.json`), `edits.json` and `edits.md`. `review.py verify` works on it.
 - `content_ledger.py check` is the hard stop: every ledger hedge stays attached to its claim (a claim cut whole
   passes) and in the same clause as the claim's anchors (an ambiguous attachment is a blocking note), no number,
@@ -257,6 +257,7 @@ Real defects the seats caught that Claude and both earlier councils missed:
 - `.claude/scripts/seat_context.py`: pin, auto-context, attachments, the REQUEST broker (selftests run from
   `second_opinion.py --selftest`)
 - `.claude/references/review-routing.json`: checkpoints, lenses, swap rate, hold rule
-- Runs: `.claude/.state/alt/review-<id>/` (artifact, prelim, replies verbatim, receipt.json, digest.md),
+- Runs: `~/.esep/runs/review-<id>/` (artifact, prelim, replies verbatim, receipt.json, digest.md),
   `edit-<id>/` (edits.json, edits.md), `rank-<id>/` (rank.json, rank.md, choice.json); run log
-  `.claude/.state/alt/review-log.jsonl`
+  `~/.esep/runs/review-log.jsonl`. `run_ledger.py runs --pr N` lists the runs behind a PR; `run_ledger.py import` copies in
+  older runs left in a worktree's `.claude/.state/alt/` (YED-549)

@@ -76,6 +76,7 @@ import argparse, concurrent.futures as cf, datetime as dt, hashlib, json, os, ra
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
+import run_ledger  # noqa: E402
 import second_opinion as so  # noqa: E402
 import seat_context as sc  # noqa: E402
 import council  # noqa: E402  (run_claude: the Claude seat for rank)
@@ -330,6 +331,7 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
     rid = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + checkpoint + "-" + os.urandom(3).hex()
     rd = os.path.join(so.ALT_DIR, "review-" + rid)
     os.makedirs(rd); os.makedirs(os.path.join(rd, "replies"))
+    run_ledger.stamp(rd)
     open(os.path.join(rd, "artifact.md"), "w", encoding="utf-8").write(artifact)
     open(os.path.join(rd, "prelim.md"), "w", encoding="utf-8").write(prelim)
     swapped = (random.random() < cfg.get("lens_swap_rate", 0)) if swap is None else swap
@@ -492,6 +494,7 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                        "findings": sum(1 for f in receipt["findings"] if f["seat"] == s),
                        "blockers": sum(1 for f in receipt["findings"] if f["seat"] == s and f["severity"] == "BLOCKER")}
                    for s in seats}})
+    run_ledger.record(rd)
     return rd
 
 
@@ -609,6 +612,7 @@ def dispose(rd: str, fid: str, kind: str, note: str, evidence: str | None, remai
     json.dump(r, open(os.path.join(rd, "receipt.json"), "w"), ensure_ascii=False, indent=1)
     write_digest(rd)
     log({"run": r["run"], "dispose": fid, "disposition": kind})
+    run_ledger.record(rd)                         # the digest changed, so its hash did
 
 
 def readiness(r: dict, artifact_path: str | None = None) -> dict:
@@ -1179,6 +1183,7 @@ def _run_dir(kind: str, label: str) -> str:
            + "-" + os.urandom(3).hex())
     rd = os.path.join(so.ALT_DIR, f"{kind}-{rid}")
     os.makedirs(os.path.join(rd, "replies"))
+    run_ledger.stamp(rd)
     return rd
 
 
@@ -1324,6 +1329,7 @@ def edit(drafts_path: str, ledger_path: str, sources_path: str, label: str = "po
     log({"edit": receipt["run"], "seats": {s: {"state": e["state"], "seconds": e["seconds"], "tokens": e.get("tokens"),
                                                "edits": len(out["seats"].get(s, {}).get("edits", []))}
                                            for s, e in receipt["seats"].items()}})
+    run_ledger.record(rd)
     return rd
 
 
@@ -1634,6 +1640,7 @@ def rank(finals_path: str, label: str = "post", judges=JUDGES, timeout_s: int = 
     log({"rank": receipt["run"], "judges": out["judges"], "result": out["result"], "order": out["order"],
          "seats": {j: {"state": e["state"], "seconds": e["seconds"], "tokens": e.get("tokens")}
                    for j, e in receipt["seats"].items()}})
+    run_ledger.record(rd)
     return rd
 
 
@@ -2529,7 +2536,7 @@ def main(argv):
         elif a.cmd == "dispose":
             dispose(a.run, a.id, a.disposition, a.note, a.evidence, a.remainder, a.same_as)
         elif a.cmd == "digest":
-            write_digest(a.run); print(os.path.join(a.run, "digest.md"))
+            write_digest(a.run); run_ledger.record(a.run); print(os.path.join(a.run, "digest.md"))
         elif a.cmd == "status":
             st = readiness(load(a.run), a.artifact); print(json.dumps(st, indent=1))
             return 0 if st["complete"] and not st["needs_alex"] else 3
