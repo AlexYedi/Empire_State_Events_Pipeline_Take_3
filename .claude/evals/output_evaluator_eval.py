@@ -15,13 +15,17 @@ The test data is private (drafts, transcripts, labels) and gitignored. It lives 
 .claude/.state/evals/output-evaluator-v0/ (manifest.json + one folder of inputs per run). Results go to results/ there.
 
 Usage (from a normal terminal; it starts `claude -p`, which a sandboxed shell can't sign in to):
-  output_evaluator_eval.py run --model claude-opus-5-6 [--only RUN_ID] [--repeat N] [--jobs 4]
+  output_evaluator_eval.py run --model claude-opus-5-6 [--rules GIT_REF] [--only RUN_ID] [--repeat 2] [--jobs 8]
   output_evaluator_eval.py score RESULT.json [RESULT.json ...]
   output_evaluator_eval.py --selftest
+
+--rules origin/main tests the agent file as it stands there, to compare an edit with what is live. Keep test results
+out of the agent file: the checker reads it.
 """
 import argparse
 import concurrent.futures
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -33,6 +37,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 CHECKOUT = HERE.parents[2]
 AGENT = Path(".claude/agents/content/output-evaluator.md")
+PASS_CODES = {"VERBATIM", "SLIDE", "NOT-A-QUOTE", "CITED", "FROM-ROOM", "ALEX-VIEW"}
+TIMEOUT = 400
 SCHEMA = {
     "type": "object", "required": ["items", "other_fails"], "additionalProperties": False,
     "properties": {
@@ -57,18 +63,39 @@ def prompt(run):
             "or fail. Put any other failing item you notice in `other_fails`, one line each.\n\n" + "\n".join(lines))
 
 
-def run_one(data, run, model):
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def rules_text(ref=None):
+    if not ref:
+        return (CHECKOUT / AGENT).read_text()
+    return subprocess.run(["git", "show", f"{ref}:{AGENT}"], cwd=CHECKOUT, capture_output=True, text=True,
+                          check=True).stdout
+
+
+def load_manifest(data):
+    p = data / "manifest.json"
+    if not p.is_file():
+        sys.exit(f"no test data at {p}. It is private and exists only on Alex's laptop, in the main checkout.")
+    return p.read_text()
+
+
+def run_one(data, run, model, rules):
     with tempfile.TemporaryDirectory(prefix="oe-eval-") as tmp:
         box = Path(tmp).resolve()
         shutil.copytree(data / run["id"], box, dirs_exist_ok=True)
         for s in run["slides"]:
             shutil.copytree(data.parents[3] / s["path"], box / s["as"])
         (box / AGENT).parent.mkdir(parents=True)
-        shutil.copy(CHECKOUT / AGENT, box / AGENT)
-        p = subprocess.run(
-            ["claude", "-p", "--agent", "output-evaluator", "--model", model, "--setting-sources", "project",
-             "--strict-mcp-config", "--output-format", "json", "--json-schema", json.dumps(SCHEMA)],
-            input=prompt(run), cwd=box, capture_output=True, text=True, timeout=1500)
+        (box / AGENT).write_text(rules)
+        cmd = ["claude", "-p", "--agent", "output-evaluator", "--model", model, "--setting-sources", "project",
+               "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "dontAsk",
+               "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
+        try:
+            p = subprocess.run(cmd, input=prompt(run), cwd=box, capture_output=True, text=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return {"id": run["id"], "error": f"timed out after {TIMEOUT}s"}
     try:
         out = json.loads(p.stdout)
         if isinstance(out, list):
@@ -81,18 +108,21 @@ def run_one(data, run, model):
 
 
 def score(manifest, result):
-    """Missing or duplicate answers count as wrong and are listed, never dropped."""
+    """Every run that was asked for is scored. Missing or duplicate answers count as wrong and are listed."""
     got = {r["id"]: r for r in result["runs"]}
-    s = {"n": 0, "right": 0, "baseline": 0, "wrong_pass": [], "wrong_fail": [], "unanswered": [], "errors": []}
+    s = {"n": 0, "right": 0, "baseline": 0, "wrong_pass": [], "wrong_fail": [], "unanswered": [], "errors": [],
+         "code_mismatch": []}
     for run in manifest["runs"]:
-        if run["id"] not in got:
+        if run["id"] not in result["asked"]:
             continue
-        r = got[run["id"]]
+        r = got.get(run["id"], {"error": "no result saved"})
         if "error" in r:
             s["errors"].append(f"{run['id']}: {r['error']}")
         answers = {}
         for a in r.get("answer", {}).get("items", []):
             answers.setdefault(a["n"], []).append(a["verdict"])
+            if "code" in a and any(c in a["code"] for c in PASS_CODES) != (a["verdict"] == "pass"):
+                s["code_mismatch"].append(f"{run['id']}#{a['n']} {a['verdict']}/{a['code']}")
         for i in run["items"]:
             s["n"] += 1
             s["baseline"] += i["truth"] == "pass"
@@ -111,32 +141,31 @@ def report(name, s):
     print(f"{name}: {s['right']} of {s['n']} right · pass-everything baseline {s['baseline']} of {s['n']}")
     print(f"  wrong passes {len(s['wrong_pass'])} of {bad} bad items: {' '.join(s['wrong_pass']) or 'none'}")
     print(f"  wrong fails {len(s['wrong_fail'])} of {s['baseline']} good items: {' '.join(s['wrong_fail']) or 'none'}")
-    for k in ("unanswered", "errors"):
+    for k in ("unanswered", "errors", "code_mismatch"):
         if s[k]:
             print(f"  {k}: " + " · ".join(s[k]))
 
 
 def cmd_run(a):
     data = data_dir()
-    manifest = json.loads((data / "manifest.json").read_text())
+    text = load_manifest(data)
+    manifest, rules = json.loads(text), rules_text(a.rules)
     runs = [r for r in manifest["runs"] if not a.only or r["id"] == a.only]
     if not runs:
         sys.exit(f"no run called {a.only}; have: {', '.join(r['id'] for r in manifest['runs'])}")
     (data / "results").mkdir(exist_ok=True)
-    results = [{"model": a.model, "repeat": k + 1, "runs": []} for k in range(a.repeat)]
+    results = [{"model": a.model, "repeat": k + 1, "rules": a.rules or "this checkout", "rules_sha": digest(rules),
+                "labels_sha": digest(text), "asked": [r["id"] for r in runs], "runs": []} for k in range(a.repeat)]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        jobs = {pool.submit(run_one, data, r, a.model): k for k in range(a.repeat) for r in runs}
+        jobs = {pool.submit(run_one, data, r, a.model, rules): k for k in range(a.repeat) for r in runs}
         for f in concurrent.futures.as_completed(jobs):
-            try:
-                r = f.result()
-            except subprocess.TimeoutExpired as e:
-                sys.exit(f"timed out after {e.timeout}s; nothing saved for this repeat")
+            r = f.result()
             results[jobs[f]]["runs"].append(r)
             print(f"  done {r['id']} ({r.get('seconds', '?')}s, {', '.join(r.get('models', [])) or 'ERROR'})", flush=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     failed = False
     for res in results:
-        out = data / "results" / f"{stamp}-{a.model}-r{res['repeat']}{'-partial' if a.only else ''}.json"
+        out = data / "results" / f"{stamp}-{a.model}-{res['rules_sha'][:6]}-r{res['repeat']}{'-partial' if a.only else ''}.json"
         out.write_text(json.dumps(res, indent=1, ensure_ascii=False))
         s = score(manifest, res)
         report(out.name, s)
@@ -152,9 +181,15 @@ def selftest():
 
     def ans(*pairs):
         return {"items": [{"n": n, "verdict": v} for n, v in pairs]}
-    s = score(man, {"runs": [{"id": "x", "answer": ans((1, "pass"), (2, "pass"), (3, "fail"), (4, "fail"), (5, "pass"), (5, "fail"))},
+    s = score(man, {"asked": ["x", "y"], "runs": [{"id": "x", "answer": ans((1, "pass"), (2, "pass"), (3, "fail"), (4, "fail"), (5, "pass"), (5, "fail"))},
                              {"id": "y", "error": "boom"}]})
+    lost = score(man, {"asked": ["y", "z"], "runs": [{"id": "y", "answer": ans((1, "pass"))}]})
+    odd = score(man, {"asked": ["y"], "runs": [{"id": "y", "answer": {"items": [
+        {"n": 1, "verdict": "pass", "code": "UNSOURCED"}]}}]})
     checks = {
+        "a run asked for but not saved counts as wrong": (lost["n"], lost["right"], lost["unanswered"]) == (2, 1, ["A"]),
+        "a pass with a fail code is reported": len(odd["code_mismatch"]) == 1,
+        "the agent file holds no test results": not any(x in rules_text() for x in ("of 57", "L18", "pass-everything")),
         "counts only the runs that were asked for": s["n"] == 6,
         "right answers": s["right"] == 2,
         "baseline is pass-everything": s["baseline"] == 4,
@@ -178,17 +213,23 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--model", required=True, help="full model id, never an alias")
+    r.add_argument("--rules", help="git ref to take the agent file from; default: this checkout")
     r.add_argument("--only")
-    r.add_argument("--repeat", type=int, default=1)
-    r.add_argument("--jobs", type=int, default=4)
+    r.add_argument("--repeat", type=int, default=2)
+    r.add_argument("--jobs", type=int, default=8)
     sub.add_parser("score").add_argument("results", nargs="+")
     a = ap.parse_args()
     if a.cmd == "run":
         return cmd_run(a)
-    manifest = json.loads((data_dir() / "manifest.json").read_text())
+    text, bad = load_manifest(data_dir()), False
     for p in a.results:
-        report(os.path.basename(p), score(manifest, json.loads(Path(p).read_text())))
-    return 0
+        res = json.loads(Path(p).read_text())
+        if res.get("labels_sha") != digest(text):
+            print(f"note: the labels changed since {os.path.basename(p)} was made; this score uses today's")
+        s = score(json.loads(text), res)
+        report(os.path.basename(p), s)
+        bad |= bool(s["errors"] or s["unanswered"])
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

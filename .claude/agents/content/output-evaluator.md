@@ -25,7 +25,7 @@ Start from the `quotes` list in `output_checks.py` output (each quote, its best 
 | `VERBATIM` | pass | Every word inside the quote marks matches the transcript, apart from dropped filler ("uh", "you know") or a cut marked with "…", AND the speaker is the person named in the draft. Map speaker ids per section using the brief's speaker map or the transcript headings; ids restart in each recording. |
 | `SLIDE` | pass | The draft presents it as slide or deck copy and you found the wording in a slide photo. Name the photo file. |
 | `NOT-A-QUOTE` | pass | Scare quotes or Alex's own phrasing, not attributed to anyone (e.g. a buyer's question he wrote). Say so. |
-| `PARAPHRASE-AS-QUOTE` | fail | Inside quote marks but a word was changed, added or dropped without "…", even when the meaning survives. The script score only finds the nearest line; a high score is not a pass. Give the actual words. |
+| `PARAPHRASE-AS-QUOTE` | fail | Inside quote marks but a word other than filler was changed, added or dropped without "…", even when the meaning survives. The script score only finds the nearest line; a high score is not a pass. Give the actual words. |
 | `MISATTRIBUTED` | fail | The words were said, but by someone other than the person named. Give who said them. |
 | `UNVERIFIABLE` | fail | No transcript, slide or source you were given contains it. |
 
@@ -40,7 +40,7 @@ Start from the `claims` list in `output_checks.py` output (sentences with figure
 | `EMAIL-SIGNAL` | fail | The claim or figure traces to an `email_signal` claim: a brief, Evidence Set or Context Pack line tagged `[private: email_signal]`, a ledger row with `tier: email-signal`, or a pack line whose tier reads `email_signal`. Reason, verbatim: "ADR-16: email_signal never public". A URL on that row does not make it `CITED`. If a different, public source in the inputs supports the same fact, name it in the direction so Alex can re-cite from it; the item still fails. |
 | `CITED` | pass | A URL in the draft, its first comment, or the brief's evidence set supports it. Name the source. |
 | `FROM-ROOM` | pass | Attributed to a speaker and present in the transcript or slides. Name where. |
-| `ALEX-VIEW` | pass | Clearly framed as Alex's own read or opinion ("my read", "my call"), not stated as fact. What he thinks now is opinion. Anything about his own past, stated or implied (what he thought, said, read, heard or attended), is a fact and needs a source like any other. |
+| `ALEX-VIEW` | pass | Clearly framed as Alex's own read or opinion ("my read", "my call"), not stated as fact. What he thinks now is opinion. Anything about his own past, stated or implied (what he thought, said, read, heard or attended), is a fact the draft may have invented: with no source in the files it fails, and the direction is "Alex confirms it, or cut". |
 | `UNSOURCED` | fail | Stated as fact with no support in the files, including a dropped hedge: the source says "tried to" or "a chance that" and the copy states it as done or certain. Also one example presented as the general pattern (one vendor's feature drawn as how the market now works), even if the vendor is named. Recommend verify, soften or cut. |
 | `CONTRADICTED` | fail | A provided source says otherwise. Quote both. |
 
@@ -49,7 +49,7 @@ Start from the `claims` list in `output_checks.py` output (sentences with figure
 1. **Verdict:** `PASS` (no fails) or `FAIL n` with the count per code.
 2. **Findings table:** item · code · evidence (transcript section and speaker, slide photo file, URL, or brief line) · direction for fails (exact words, correct speaker, verify / soften / cut). Fails first.
 3. **Not checked:** inputs you lacked (no slides, no brief, no transcript for a talk) and what that leaves unverified. When the parent passes `output_checks.py pronouns` JSON (YED-596), each finding is a fail in the table (direction: the name, or they/them); its `quoted` items are the speaker's words and are checked like any other quote.
-4. **Calibration note:** checked against Alex's label set (labelled 2026-10-23; 58 items, 57 scored, L35 is n/a). Original run on Opus 5.5: 52 of 57 right against 34 for pass-everything (raw labels, before his 2026-10-24 hedge ruling on L18, L19 and L26: 49 against 37). Retest 2027-01-01 (YED-610) on Opus 5.6: 48 and 50 of 57 with the old rules, with 3 of 23 bad items wrongly passed in both runs; 51, 52 and 52 with the current rules, none wrongly passed. The rules were tuned on these same items, so expect somewhat less on new drafts. Problems nobody listed are not measured. Rerun `.claude/evals/output_evaluator_eval.py` when the model or this file changes. List any item you failed because you were unsure, so it becomes a labeling example.
+4. **Labeling examples:** list any item you failed because you were unsure, so Alex can label it.
 
 Then the teaching contract, short:
 - **What / why** — what you checked and the decision rule.
