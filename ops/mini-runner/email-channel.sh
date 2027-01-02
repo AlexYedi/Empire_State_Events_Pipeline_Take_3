@@ -40,7 +40,11 @@ if [[ $RC -eq 0 ]]; then
     OUTS+=("$RUN/reader-$N.json")
     "${LIMITED[@]}" claude -p --agent email-triager --model sonnet --tools "" --strict-mcp-config --setting-sources project \
       --permission-mode dontAsk --no-session-persistence --max-budget-usd "$BUDGET" --output-format json \
-      < "$P" > "$RUN/reader-$N.json" 2> "$RUN/reader-$N.stderr" || soft "reader $N" "reader $N exit $?"
+      < "$P" > "$RUN/reader-$N.json" 2> "$RUN/reader-$N.stderr" 
+    CRC=$?
+    if [[ $CRC -eq 124 ]]; then   # what stops one reader stops the next: leave the rest queued, so the job ends before the next run is due
+      soft "reader $N (time limit)" "reader $N stopped at its time limit; later batches wait for the next run. See $RUN/reader-$N.stderr"; break
+    elif [[ $CRC -ne 0 ]]; then soft "reader $N" "reader $N exit $CRC"; fi
   done
   "$PY" ops/mini-runner/run_meta.py email "${RUN:t}" "${OUTS[@]}"   # model and cost of each reader run (YED-700)
   if "$PY" "$EC" check --run "$RUN"; then :; CK=0; else CK=$?; fi
