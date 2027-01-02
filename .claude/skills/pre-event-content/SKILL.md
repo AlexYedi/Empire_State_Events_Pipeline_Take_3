@@ -156,10 +156,13 @@ CTA:
 **Day shape (2026-11-09):**
 - **The Going event is the main post.** Everything in the structure below is about it.
 - **That day's Pending events** go at the end, under the exact line `Additional notable events today:`, one or two lines each.
-- **A day with no Going event** (nothing confirmed): every event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all.
-- Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending event, and never a list of which events Alex will attend.
+- **That day's Alternative events** (Alex, 2027-01-02) follow the Pending ones in the same block, one or two lines each: what the event is and who it is for. These are events he does not plan to attend but wants to share with the community.
+- **A day with no Going event** (nothing confirmed): every Pending event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all. Alternative events stay in the closing block. A day with only Alternative events gets no day post unless Alex asks for one.
+- Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending or Alternative event, and never a list of which events Alex will attend. Never say he is skipping one.
 
-**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap.
+**Find the Alternative events, then light-check them.** List that day's events on the "Alternative Events" Google Calendar: `5e7cd74325ed096693e7282dbf43ca56a0e00e4735d247213903817b5e04992b@group.calendar.google.com`. If the calendar can't be read, say so in the hand-off; never report it as "none". For each event, confirm the host, the speaker and the topic from the event page or the host's own site: one `alex:research-analyst` dispatch covering all of the day's Alternative events, returning a source URL per fact. Keep the URLs in the draft's audit. A fact it can't confirm is left out of the line. An event whose page can't be confirmed at all is left out of the post and named in the hand-off. Alternative events get no `/event-deep-research` run, Notion Event page, connection notes or prepared questions.
+
+**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap. Alternative events never hold this gate: they need only the light check above.
 
 > **This post is the FIRST HALF of a deliberate two-part arc (rule added 2026-09-11 — canonical: `content-style-guide.md` → "The pre→post arc").** Structure it **macro → micro → implications**:
 > 1. **Table-set the topic** — its current state, the trends, the recent developments.
@@ -209,7 +212,7 @@ Every variant carries the same `Additional notable events today:` tail. Present 
 
 ### Quality Checks
 - **Sequencing gate passed:** research was complete for every Going and Pending event that day before drafting
-- **Day shape:** the Going event is the main post, and the Pending events sit under `Additional notable events today:`
+- **Day shape:** the Going event is the main post, and the Pending events, then the light-checked Alternative events, sit under `Additional notable events today:`
 - **3 variants by reader:** A hiring managers and buyers, B sales and technical leaders, C the general reader; same evidence
 - One thesis with enough support to deliver the research; every metric carries its do-nothing baseline; sources stay in the Notion draft
 - **First comment (≤1,250 chars): 3–5 verified Learn-More resources, each with a few words on why to click, plus the Hub long-read link once the page exists and a verified callback to a prior post when one fits** (PLAT-03; Alex, 2026-12-02, amended 2026-12-04). No second Sources comment. Scheduled posts ship with no comment
@@ -231,7 +234,8 @@ perspectives.
 
 **Day-post carousels (2026-11-09):** every slide is about the Going event,
 except the **last slide**, which highlights the day's other notable events
-(the Pending ones). On a day with no Going event, give each event equal space.
+(Pending, then Alternative). On a day with no Going event, give each Pending
+event equal space and keep Alternative events on the last slide.
 
 This step is **not optional**. Every LinkedIn post deliverable ships with its
 carousel brief embedded in the same Notion page body. DMs and prepared questions
@@ -734,7 +738,7 @@ Page body: the compiled question list from Step 5
 
 ### Generated
 - The Upcoming Week: [Yes/No] ([X] events covered) + carousel brief ([N] slides, Arc [name])
-- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + carousel brief ([N] slides, Arc [name]); Pending events listed: [count]
+- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + carousel brief ([N] slides, Arc [name]); Pending events listed: [count]; Alternative events listed: [count, plus any left out and why, or "calendar not read"]
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled
