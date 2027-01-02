@@ -76,6 +76,7 @@ import argparse, concurrent.futures as cf, datetime as dt, hashlib, json, os, ra
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
+import run_ledger  # noqa: E402
 import second_opinion as so  # noqa: E402
 import seat_context as sc  # noqa: E402
 import council  # noqa: E402  (run_claude: the Claude seat for rank)
@@ -330,6 +331,7 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
     rid = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + checkpoint + "-" + os.urandom(3).hex()
     rd = os.path.join(so.ALT_DIR, "review-" + rid)
     os.makedirs(rd); os.makedirs(os.path.join(rd, "replies"))
+    run_ledger.stamp(rd)
     open(os.path.join(rd, "artifact.md"), "w", encoding="utf-8").write(artifact)
     open(os.path.join(rd, "prelim.md"), "w", encoding="utf-8").write(prelim)
     swapped = (random.random() < cfg.get("lens_swap_rate", 0)) if swap is None else swap
@@ -363,9 +365,10 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
         bare = len(PROMPT.format(context=att_text, **fmt).encode())    # the prompt with no repo context
         if cap and repo_context and len(PROMPT.format(context=context, **fmt).encode()) > cap:
             room = cap - bare - 2
-            for _ in range(4):                     # fences and notes add bytes: refit until the whole prompt fits
+            for k in range(6):                     # fences and notes add bytes: refit until the whole prompt fits
+                room = max(room, 0) if k < 5 else 0    # still over after five tries: the least the context can be
                 if room not in fitted:
-                    fitted[room] = sc.repo_context(pin, diff=True, budget=max(room, 0))
+                    fitted[room] = sc.repo_context(pin, diff=True, budget=room)
                 ctext, crec = fitted[room]
                 text = "\n\n".join(x for x in (ctext, att_text) if x)
                 over = len(PROMPT.format(context=text, **fmt).encode()) - cap
@@ -373,12 +376,13 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                     break
                 room -= over + 64
             if stage == "blind":
-                receipt.setdefault("seat_context", {})[seat] = {
+                receipt.setdefault("seat_context", {}).setdefault(seat, {}).update({
                     "cap": cap, "budget": crec["budget"], "not_inlined": crec["not_inlined"],
-                    "coverage": diff_coverage(pin, crec, text)}
+                    "coverage": diff_coverage(pin, crec, text)})
         prompt = PROMPT.format(context=text, **fmt)
-        if cap and bare > cap:                              # too long even with no repo context: say so
-            receipt.setdefault("seat_context", {}).setdefault(seat, {"cap": cap})[f"over_cap_{stage}"] = bare - cap
+        if cap and len(prompt.encode()) > cap:              # the seat would silently lose the end of it: say so
+            receipt.setdefault("seat_context", {}).setdefault(seat, {"cap": cap})[f"over_cap_{stage}"] = len(
+                prompt.encode()) - cap
         return prompt
 
     def round_(stage: str, prompts: dict) -> dict:
@@ -425,7 +429,10 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                 bare = len(PROMPT.format(peer=PEERS[s], role=roles[s], lens=lenses[s], checkpoint=checkpoint,
                                          stage=STAGES["fetch"], artifact=body, context=att_text,
                                          extra=known + FETCH.format(served="", previous=prev0)).encode())
-                tb = SEAT_PROMPT_MAX[s] - bare - 2048     # fence overhead per served file
+                # Keep room for the least the repo context can be: it names every file it leaves out, so it grows
+                # with the PR (YED-691: a fixed allowance let a served file push the prompt past the cap).
+                least = len(sc.repo_context(pin, diff=True, budget=0)[0].encode()) if repo_context else 0
+                tb = SEAT_PROMPT_MAX[s] - bare - least - 2048     # 2048: fences and refit notes
             served, recs = sc.serve(reqs, so.ROOT, pin, turn_budget=tb)
             spath = os.path.join(rd, "replies", f"{s}-fetch{k}-served.md")
             open(spath, "w", encoding="utf-8").write(served)
@@ -492,6 +499,7 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                        "findings": sum(1 for f in receipt["findings"] if f["seat"] == s),
                        "blockers": sum(1 for f in receipt["findings"] if f["seat"] == s and f["severity"] == "BLOCKER")}
                    for s in seats}})
+    run_ledger.record(rd)
     return rd
 
 
@@ -609,6 +617,7 @@ def dispose(rd: str, fid: str, kind: str, note: str, evidence: str | None, remai
     json.dump(r, open(os.path.join(rd, "receipt.json"), "w"), ensure_ascii=False, indent=1)
     write_digest(rd)
     log({"run": r["run"], "dispose": fid, "disposition": kind})
+    run_ledger.record(rd)                         # the digest changed, so its hash did
 
 
 def readiness(r: dict, artifact_path: str | None = None) -> dict:
@@ -1179,6 +1188,7 @@ def _run_dir(kind: str, label: str) -> str:
            + "-" + os.urandom(3).hex())
     rd = os.path.join(so.ALT_DIR, f"{kind}-{rid}")
     os.makedirs(os.path.join(rd, "replies"))
+    run_ledger.stamp(rd)
     return rd
 
 
@@ -1324,6 +1334,7 @@ def edit(drafts_path: str, ledger_path: str, sources_path: str, label: str = "po
     log({"edit": receipt["run"], "seats": {s: {"state": e["state"], "seconds": e["seconds"], "tokens": e.get("tokens"),
                                                "edits": len(out["seats"].get(s, {}).get("edits", []))}
                                            for s, e in receipt["seats"].items()}})
+    run_ledger.record(rd)
     return rd
 
 
@@ -1634,6 +1645,7 @@ def rank(finals_path: str, label: str = "post", judges=JUDGES, timeout_s: int = 
     log({"rank": receipt["run"], "judges": out["judges"], "result": out["result"], "order": out["order"],
          "seats": {j: {"state": e["state"], "seconds": e["seconds"], "tokens": e.get("tokens")}
                    for j, e in receipt["seats"].items()}})
+    run_ledger.record(rd)
     return rd
 
 
@@ -2374,7 +2386,10 @@ def pr_selftest(check) -> None:
           fc["withheld"] == [files[0]] and set(fc["missing"]) == set(files[1:]) and not fc["complete"]
           and "INCOMPLETE" in coverage_line(fc))
     saved_cap = dict(SEAT_PROMPT_MAX)                   # F7: a capped seat gets a fitted context, recorded
-    tiny = len(open(art, encoding="utf-8").read().encode()) + 9000
+    # Measured, not guessed (YED-691): the prompt with no repo context, plus the least that context can be, plus 5000
+    # for a follow-up round. Never enough for the whole context, which holds the repo's file list.
+    full, least = (len(sc.repo_context(pin, diff=True, **kw)[0].encode()) for kw in ({}, {"budget": 0}))
+    tiny = len(blind_p.encode()) - full + least + 5000
     call_seat, so.ALT_DIR, LOG = stub, tmp, os.path.join(tmp, "log.jsonl")
     SEAT_PROMPT_MAX["gemini"] = tiny
     try:
@@ -2394,6 +2409,8 @@ def pr_selftest(check) -> None:
           and all(f in gd for f in sc_g.get("not_inlined", [])) and len(sc_g["coverage"]["covered"]) < len(want) + 1)
     check("F7 pr: a prompt that fits once refitted is never reported as over the limit",
           not any(k.startswith("over_cap_") for k in sc_g) and "over its prompt limit" not in gd)
+    check("F7 pr: a capped seat can still be served a small file",
+          any(q["status"] == "served" for f in g["fetches"] for q in f["requests"]))
     recs = [q for f in r["fetches"] for q in f["requests"]]
     check("pr: a request for a changed file is denied, never served stale from origin/main",
           any(q["path"] == changed and q["status"] == "denied" and "stale" in q["reason"] for q in recs)
@@ -2529,7 +2546,7 @@ def main(argv):
         elif a.cmd == "dispose":
             dispose(a.run, a.id, a.disposition, a.note, a.evidence, a.remainder, a.same_as)
         elif a.cmd == "digest":
-            write_digest(a.run); print(os.path.join(a.run, "digest.md"))
+            write_digest(a.run); run_ledger.record(a.run); print(os.path.join(a.run, "digest.md"))
         elif a.cmd == "status":
             st = readiness(load(a.run), a.artifact); print(json.dumps(st, indent=1))
             return 0 if st["complete"] and not st["needs_alex"] else 3
