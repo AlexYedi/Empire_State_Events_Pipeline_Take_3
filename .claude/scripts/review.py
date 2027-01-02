@@ -365,9 +365,10 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
         bare = len(PROMPT.format(context=att_text, **fmt).encode())    # the prompt with no repo context
         if cap and repo_context and len(PROMPT.format(context=context, **fmt).encode()) > cap:
             room = cap - bare - 2
-            for _ in range(4):                     # fences and notes add bytes: refit until the whole prompt fits
+            for k in range(6):                     # fences and notes add bytes: refit until the whole prompt fits
+                room = max(room, 0) if k < 5 else 0    # still over after five tries: the least the context can be
                 if room not in fitted:
-                    fitted[room] = sc.repo_context(pin, diff=True, budget=max(room, 0))
+                    fitted[room] = sc.repo_context(pin, diff=True, budget=room)
                 ctext, crec = fitted[room]
                 text = "\n\n".join(x for x in (ctext, att_text) if x)
                 over = len(PROMPT.format(context=text, **fmt).encode()) - cap
@@ -379,8 +380,9 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                     "cap": cap, "budget": crec["budget"], "not_inlined": crec["not_inlined"],
                     "coverage": diff_coverage(pin, crec, text)}
         prompt = PROMPT.format(context=text, **fmt)
-        if cap and bare > cap:                              # too long even with no repo context: say so
-            receipt.setdefault("seat_context", {}).setdefault(seat, {"cap": cap})[f"over_cap_{stage}"] = bare - cap
+        if cap and len(prompt.encode()) > cap:              # the seat would silently lose the end of it: say so
+            receipt.setdefault("seat_context", {}).setdefault(seat, {"cap": cap})[f"over_cap_{stage}"] = len(
+                prompt.encode()) - cap
         return prompt
 
     def round_(stage: str, prompts: dict) -> dict:
@@ -2384,10 +2386,10 @@ def pr_selftest(check) -> None:
           fc["withheld"] == [files[0]] and set(fc["missing"]) == set(files[1:]) and not fc["complete"]
           and "INCOMPLETE" in coverage_line(fc))
     saved_cap = dict(SEAT_PROMPT_MAX)                   # F7: a capped seat gets a fitted context, recorded
-    # Measured, not guessed (YED-691): the prompt with no repo context, plus the least that context can be, plus 3000
+    # Measured, not guessed (YED-691): the prompt with no repo context, plus the least that context can be, plus 5000
     # for a follow-up round. Never enough for the whole context, which holds the repo's file list.
     full, least = (len(sc.repo_context(pin, diff=True, **kw)[0].encode()) for kw in ({}, {"budget": 0}))
-    tiny = len(blind_p.encode()) - full + least + 3000
+    tiny = len(blind_p.encode()) - full + least + 5000
     call_seat, so.ALT_DIR, LOG = stub, tmp, os.path.join(tmp, "log.jsonl")
     SEAT_PROMPT_MAX["gemini"] = tiny
     try:
@@ -2407,6 +2409,8 @@ def pr_selftest(check) -> None:
           and all(f in gd for f in sc_g.get("not_inlined", [])) and len(sc_g["coverage"]["covered"]) < len(want) + 1)
     check("F7 pr: a prompt that fits once refitted is never reported as over the limit",
           not any(k.startswith("over_cap_") for k in sc_g) and "over its prompt limit" not in gd)
+    check("F7 pr: a capped seat can still be served a small file",
+          any(q["status"] == "served" for f in g["fetches"] for q in f["requests"]))
     recs = [q for f in r["fetches"] for q in f["requests"]]
     check("pr: a request for a changed file is denied, never served stale from origin/main",
           any(q["path"] == changed and q["status"] == "denied" and "stale" in q["reason"] for q in recs)
