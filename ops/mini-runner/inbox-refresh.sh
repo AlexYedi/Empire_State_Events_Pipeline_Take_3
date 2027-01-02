@@ -116,12 +116,12 @@ if [[ $# -ge 1 ]]; then
   run_one "$1" "${2:-manual}"
   exit $?
 fi
-FAILS=0 RUNS=0
+FAILS=0 RUNS=0 CODE=0
 DUE="$("$PY" "$IR" due)" || { echo "INBOX: the due check itself failed"; exit 9; }
 for LINE in ${(f)DUE}; do
   RUNS=$((RUNS+1))
-  run_one "${LINE%%$'\t'*}" "${LINE#*$'\t'}" || FAILS=$((FAILS+1))
+  run_one "${LINE%%$'\t'*}" "${LINE#*$'\t'}" || { C=$?; FAILS=$((FAILS+1)); [[ $C -ne 14 || $CODE -eq 0 ]] && CODE=$C; }   # a harder code wins over 14
 done
 echo "INBOX: done, $RUNS due, $FAILS failed"
 [[ $RUNS -eq 0 ]] && exit 20   # nothing was due: run-job.sh reports no result instead of a success (YED-680)
-[[ $FAILS -eq 0 ]]
+exit $CODE
