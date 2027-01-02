@@ -51,11 +51,12 @@ fi
 
 # Hiring -> HubSpot tasks on every run (a failed write stays queued and retries here next run).
 "$PY" "$EC" tasks; TRC=$?
+if [[ $TRC -eq 13 ]]; then soft hiring-dm "a hiring DM is waiting for Slack; the HubSpot tasks are written"; TRC=0; fi
 [[ $TRC -ne 0 && $TRC -ne 10 ]] && { echo "   tasks failed (exit $TRC); hiring stays queued"; STEPS+=(tasks); TFAIL=9; }
 
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
 if [[ "$M" == (catchup|midday|closeout) ]]; then
-  # Digest runs read Alex's reactions on the last 3 days of digest messages first (✅ act / 👀 knew it / 🔇 noise).
+  # Digest runs read Alex's reactions on the last 3 days of digest messages first (item numbers, ✅ act / 👀 knew it / 🔇 noise).
   "$PY" "$EC" reactions; XRC=$?; [[ $XRC -ne 0 && $XRC -ne 10 ]] && soft reactions "reactions failed (exit $XRC)"
   # Mondays' catch-up prunes first, so the hygiene list is in that morning's digest.
   if [[ "$M" == "catchup" && "$(date +%u)" == "1" ]]; then

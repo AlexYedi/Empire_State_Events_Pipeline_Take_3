@@ -23,10 +23,11 @@ Steps (state in .claude/.state/email/, private, gitignored; one run directory pe
              (time_sensitive bulk mail also -> current-events queue), evergreen -> graph only. Graph = private
              `email_signal` claims through spine_client (ADR-16). Sender ledger updated.
   tasks      hiring -> one HubSpot task per Gmail thread (owner Alex); a later email in the thread updates it.
+             Mail the reader marks time_sensitive also sends one Slack DM with the task's link (YED-593).
              Linked only to contacts / companies that already exist (search); never creates a contact or company
-  reactions  read Alex's reactions on stored digest messages (reactions.get): ✅ act, 👀 knew it, 🔇 noise ->
-             engagement.jsonl. Thread replies: only the count is recorded, never the text (ADR-19)
-  digest     Slack DM digest at 06:30 / 12:00 / 17:00, one message per item: big news, then the coming week, then
+  reactions  read Alex's reactions on stored digest messages (reactions.get) -> engagement.jsonl: a number
+             (1️⃣ to 🔟) marks that item useful; ✅ act, 👀 knew it, 🔇 noise rate the whole digest. Thread replies: only the count is recorded, never the text (ADR-19)
+  digest     Slack DM digest at 06:30 / 12:00 / 17:00, one message with numbered items (YED-590): big news, then the coming week, then
              active job processes (Roles DB applied / interviewing / offer). Every email-derived string is escaped
              for Slack. Mondays' catch-up adds the sender-hygiene list
   prune      weekly automatic sender pruning: active -> graph_only -> skip, each reversible (`sender --restore`)
@@ -52,6 +53,7 @@ import contextlib
 import datetime as dt
 import email.utils
 import hashlib
+import http.client
 import html.parser
 import io
 import json
@@ -93,9 +95,12 @@ CONTEXT_VERSION = "v3"       # bump when fetch_context's shape changes: an older
 ACTIVE = (dt.time(7, 0), dt.time(19, 30))
 HEARTBEAT_GAP = dt.timedelta(hours=2)
 EXIT_SILENT = 10
+EXIT_DM = 13                          # tasks: every task is written, but a Slack DM is still waiting
 SLACK_TOKEN_PATH = os.path.join(PRIVATE, "slack-bot-token")
 SLACK_CONF_PATH = os.path.join(PRIVATE, "slack.json")
 REACTION_TAGS = {"white_check_mark": "act", "heavy_check_mark": "act", "eyes": "knew it", "mute": "noise"}
+NUMBERS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "keycap_ten")   # 1️⃣ to 🔟 in Slack
+PART_ITEMS, PART_BLOCKS, PART_CHARS, BLOCK_CHARS = len(NUMBERS), 48, 36_000, 2_900   # Slack: 50, 40,000, 3,000
 REACTION_WINDOW = dt.timedelta(days=3)
 HUBSPOT = "https://api.hubapi.com"
 HUBSPOT_OWNER = "90413044"   # Alex (notion-schema.md); HUBSPOT_OWNER_ID in .env overrides
@@ -103,6 +108,7 @@ FREEMAIL = ("gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.
             "aol.com", "proton.me", "protonmail.com", "linkedin.com")
 TEXT_CAP = {"headline": 120, "summary": 420, "act": 180, "publisher": 80, "claim": 300, "name": 80}
 LANES, TIMINGS = ("hiring", "information", "noise"), ("calendar_linked", "time_sensitive", "evergreen")
+URGENT = ("time_sensitive", "calendar_linked")   # hiring mail that also sends a DM; calendar_linked = a company Alex is in process with
 EVENTS_DB = "96ac4598-85bb-4029-8aef-42e878df17ae"
 ROLES_DB = "eab1d61e-7f7b-4d34-bbab-de23ae7ecabc"
 LIVE_ROLE = ("applied", "interviewing", "offer")
@@ -199,6 +205,37 @@ def scrub(s: str) -> str:
 
 def has_pii(s: str) -> bool:
     return bool(EMAIL_RE.search(s or "") or PHONE_RE.search(s or "") or URL_RE.search(s or ""))
+
+
+class NotSent(OSError):
+    """The connection could not be opened, so the server got nothing: always safe to send again."""
+
+
+_CONNS: dict[str, http.client.HTTPSConnection] = {}
+
+
+def https(method: str, url: str, data: bytes | None, headers: dict, fresh: bool = False):
+    """(status, headers, body) over one kept-open connection per host (YED-590): about 1 in 10 new connections from
+    the mini stalls (platform-constraints.md). Raises OSError / http.client.HTTPException and drops the connection
+    when it breaks; callers decide whether to send again. fresh=True never reuses an idle connection, which the
+    server may have closed: for a create or a post that must not be sent twice. NotSent = safe to send again."""
+    u = urllib.parse.urlsplit(url)
+    if fresh and u.netloc in _CONNS:
+        _CONNS.pop(u.netloc).close()
+    conn = _CONNS.get(u.netloc) or _CONNS.setdefault(u.netloc, http.client.HTTPSConnection(u.netloc, timeout=30))
+    try:
+        if not conn.sock:
+            try:
+                conn.connect()
+            except OSError as e:
+                raise NotSent(f"no connection ({type(e).__name__})") from e
+        conn.request(method, u.path + (f"?{u.query}" if u.query else ""), body=data, headers=headers)
+        r = conn.getresponse()
+        return r.status, r.headers, r.read()
+    except BaseException:
+        _CONNS.pop(u.netloc, None)
+        conn.close()
+        raise
 
 
 def sha(s: str) -> str:
@@ -1066,21 +1103,24 @@ class Slack:
         self.calls = 0
 
     def call(self, method: str, **params) -> dict:
+        """A lost reply to a post may mean Slack has it, so a post is sent again only when nothing was sent (NotSent)
+        or Slack said no (429). The caller tries again on the next run: at most one copy per run, not four."""
+        post = method == "chat.postMessage"
         data = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}).encode()
         for n in range(4):
             self.calls += 1
-            req = urllib.request.Request(f"https://slack.com/api/{method}", data=data,
-                                         headers={"Authorization": f"Bearer {self._tok}"})
             try:
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    body = json.load(r)
-            except urllib.error.HTTPError as e:
-                if e.code == 429 and n < 3:
-                    time.sleep(min(30, int(e.headers.get("Retry-After") or 5)))
+                status, headers, raw = https("POST", f"https://slack.com/api/{method}", data,
+                                             {"Authorization": f"Bearer {self._tok}",
+                                              "Content-Type": "application/x-www-form-urlencoded"}, fresh=post)
+                if status == 429 and n < 3:
+                    time.sleep(min(30, int(headers.get("Retry-After") or 5)))
                     continue
-                raise SlackError(f"{method}: HTTP {e.code}")
-            except (urllib.error.URLError, TimeoutError) as e:
-                if n < 3:
+                if status != 200:
+                    raise SlackError(f"{method}: HTTP {status}")
+                body = json.loads(raw)
+            except (OSError, http.client.HTTPException) as e:
+                if n < 3 and (not post or isinstance(e, NotSent)):
                     time.sleep(2 * (n + 1))
                     continue
                 raise SlackError(f"{method}: {type(e).__name__}")
@@ -1089,10 +1129,20 @@ class Slack:
             return body
         raise SlackError(f"{method}: rate limited")
 
-    def post(self, text: str) -> str:
-        """Post already-escaped text to the DM; returns the message ts."""
+    def post(self, text: str, blocks: list | None = None) -> str:
+        """Post already-escaped text to the DM; returns the message ts. With blocks, text is the notification."""
         return self.call("chat.postMessage", channel=self.dm, text=text, parse="none", link_names="false",
-                         unfurl_links="false", unfurl_media="false")["ts"]
+                         blocks=json.dumps(blocks) if blocks else None, unfurl_links="false", unfurl_media="false")["ts"]
+
+    def post_part(self, texts: list[str]) -> str:
+        """One digest message. If Slack rejects its layout, the same words go out as plain text, so one odd item
+        can't hold back every later digest."""
+        try:
+            return self.post(texts[0].split("\n")[0], part_blocks({"texts": texts}))
+        except SlackError as e:
+            if not any(x in str(e) for x in ("invalid_blocks", "msg_too_long", "msg_blocks_too_long")):
+                raise
+            return self.post(clip_lines("\n\n".join(texts), 3900))
 
     def reactions(self, ts: str) -> tuple[list[str], int]:
         """(emoji names Alex put on this message, reply count). Never reads reply text."""
@@ -1102,13 +1152,18 @@ class Slack:
         return names, int(m.get("reply_count") or 0)
 
 
-def ping(kind: str, key: str, title: str, body: str, slack=None) -> str:
+def clip_lines(s: str, n: int) -> str:
+    return s if len(s) <= n else s[:n].rsplit("\n", 1)[0] + "\n…"
+
+
+def ping(kind: str, key: str, title: str, body: str, slack=None, link: tuple[str, str] | None = None) -> str:
     """One Slack DM per key (alerts from this lane: unclassified hiring mail, audit misses, revisits). Only a
-    delivered message is recorded, so a failed one retries next run. EMAIL_DRY_RUN=1 / EMAIL_WRITE=0 skip sending."""
+    delivered message is recorded, so a failed one retries next run. EMAIL_DRY_RUN=1 / EMAIL_WRITE=0 skip sending.
+    link = (url, label) built by code, never from an email: links in the body are removed."""
     pings = load(path("pings.json"), {}) or {}
     if key in pings:
         return "already pinged"
-    text = f"*{slack_escape(title)}*\n{slack_escape(scrub(body))}"
+    text = f"*{slack_escape(title)}*\n{slack_escape(scrub(body))}" + (f"\n<{link[0]}|{link[1]}>" if link else "")
     if dry_run():
         where = "dry run"
         append_jsonl(path("previews", "pings.jsonl"), [{"key": key, "at": iso(now_utc()), "text": text}])
@@ -1216,20 +1271,18 @@ class HubSpot:
         data = json.dumps(body).encode() if body is not None else None
         for n in range(4):
             self.calls += 1
-            req = urllib.request.Request(HUBSPOT + p, data=data, method=method,
-                                         headers={"Authorization": f"Bearer {self._tok}",
-                                                  "Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    raw = r.read()
-                    return json.loads(raw) if raw else {}
-            except urllib.error.HTTPError as e:
-                if (e.code == 429 or (e.code in (502, 503, 504) and retry_ambiguous)) and n < 3:
+                status, _, raw = https(method, HUBSPOT + p, data, {"Authorization": f"Bearer {self._tok}",
+                                                                  "Content-Type": "application/json"},
+                                       fresh=not retry_ambiguous)
+                if (status == 429 or (status in (502, 503, 504) and retry_ambiguous)) and n < 3:
                     time.sleep(2 * (n + 1))
                     continue
-                raise HubSpotError(f"{method} {p.split('?')[0]}: HTTP {e.code}")
-            except (urllib.error.URLError, TimeoutError) as e:
-                if retry_ambiguous and n < 3:
+                if not 200 <= status < 300:
+                    raise HubSpotError(f"{method} {p.split('?')[0]}: HTTP {status}")
+                return json.loads(raw) if raw else {}
+            except (OSError, http.client.HTTPException) as e:
+                if n < 3 and (retry_ambiguous or isinstance(e, NotSent)):
                     time.sleep(2 * (n + 1))
                     continue
                 raise HubSpotError(f"{method} {p}: {type(e).__name__}")
@@ -1240,12 +1293,30 @@ class HubSpot:
                       {"filterGroups": [{"filters": filters}], "properties": props, "limit": limit})
         return r.get("results") or []
 
-    def task_status(self, ids: list[str]) -> dict:
-        if not ids:
-            return {}
-        r = self.call("POST", "/crm/v3/objects/tasks/batch/read",
-                      {"inputs": [{"id": i} for i in ids], "properties": ["hs_task_status"]})
-        return {x["id"]: (x.get("properties") or {}).get("hs_task_status") for x in r.get("results") or []}
+    def completions(self, ids: list[str]) -> dict[str, list[str]]:
+        """{task id: [times it was marked completed]}, from HubSpot's status history, so a task reopened by a later
+        email still counts (its completion date is cleared). Deleted tasks are left out. Raises on any other gap."""
+        out = {}
+        for k in range(0, len(ids), 50):              # HubSpot's cap for a batch read with history
+            part = ids[k:k + 50]
+            r = self.call("POST", "/crm/v3/objects/tasks/batch/read",
+                          {"inputs": [{"id": x} for x in part], "properties": ["hs_task_status"],
+                           "propertiesWithHistory": ["hs_task_status"]})
+            gone = {g for e in r.get("errors") or [] if e.get("category") == "OBJECT_NOT_FOUND"
+                    for g in (e.get("context") or {}).get("ids") or []}
+            for x in r.get("results") or []:
+                out[x["id"]] = [h["timestamp"] for h in x["propertiesWithHistory"]["hs_task_status"]
+                                if h.get("value") == "COMPLETED"]
+            if set(part) - set(out) - gone:
+                raise HubSpotError("batch read of tasks came back incomplete")
+        return out
+
+    def task_url(self, task_id: str) -> str:
+        """The task's page in HubSpot."""
+        if not hasattr(self, "_portal"):
+            d = self.call("GET", "/account-info/v3/details")
+            self._portal = f"https://{d['uiDomain']}/contacts/{int(d['portalId'])}/record/0-27/"
+        return self._portal + str(task_id)
 
 
 class _ReadOnly:
@@ -1359,13 +1430,47 @@ def task_props(entries: list[dict], role: dict | None, named: list[str], now: dt
             "hs_timestamp": iso(due), "hubspot_owner_id": env_value("HUBSPOT_OWNER_ID") or HUBSPOT_OWNER}
 
 
+def hiring_dms(new: list[dict], link=None, now=None) -> bool:
+    """One DM per urgent hiring email (YED-593), keyed on thread + message. link(task_id) -> its HubSpot page.
+    One that Slack refuses waits in hiring-dms.json, is tried again on every run for a day, then is dropped (the task
+    stays in HubSpot). True = none is waiting."""
+    now = now or now_utc()
+    waiting = load(path("hiring-dms.json"), {}) or {}
+    for h in new:
+        role, task = h.get("role") or {}, h.get("task_id")
+        who = role.get("company") or h.get("from_name") or h.get("from_domain") or "unknown sender"
+        try:
+            url = link(task) if link and task else None
+        except (HubSpotError, KeyError, ValueError):
+            url = None
+        waiting[f"hiring-{task_key(h)}-{h['id']}"] = {
+            "title": f"Hiring, time-sensitive: {who}", "since": iso(now),
+            "body": h["headline"] + ("" if url else "\nThe task is in HubSpot." if task else "\nIts HubSpot task is not created yet."),
+            "link": [url, "Open the task in HubSpot"] if url else None}
+    left = {}
+    for k, v in waiting.items():
+        if delivered(ping("hiring", k, v["title"], v["body"], link=v["link"])):
+            continue
+        if now - parse_iso(v.get("since") or iso(now)) < dt.timedelta(days=1):
+            left[k] = v
+        else:
+            print("  a hiring DM was refused for a day and is dropped; its HubSpot task is not affected", file=sys.stderr)
+    if dry_run():
+        return True
+    if waiting:
+        dump(left, path("hiring-dms.json"))
+    if left:
+        print(f"  {len(left)} hiring DM(s) not delivered; next run tries again", file=sys.stderr)
+    return not left
+
+
 def cmd_tasks(a, hs=None, now=None) -> int:
     """Upsert one HubSpot task per Gmail thread from the hiring queue. A failure keeps the item queued (retried next
     run); a dry run writes previews/tasks-<ts>.json and keeps the queue."""
     now = now or now_utc()
     hq = load(path("hiring-queue.json"), []) or []
     if not hq:
-        return EXIT_SILENT
+        return EXIT_SILENT if hiring_dms([], now=now) else EXIT_DM
     ctx = context_for(local(now).date())
     roles = ctx.get("interviews") or []
     tasks = load(path("hubspot-tasks.json"), {}) or {}
@@ -1378,10 +1483,12 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     except HubSpotError as e:
         if not dry_run():
             print(f"EMAIL tasks: {e}; {len(hq)} item(s) stay queued", file=sys.stderr)
+            hiring_dms([h for h in hq if h.get("timing") in URGENT], now=now)   # urgent mail reaches Alex anyway
             return 9
         hs = None                    # dry run without a token: preview with no searches
     if dry_run() and hs is not None:
         hs = _ReadOnly(hs)           # a dry run may search (reads) but can never write, whatever the code path
+    urgent = []
     for tid, new in by_thread.items():
         rec = tasks.get(tid) or {"entries": []}
         known = {x["id"] for x in rec["entries"]}
@@ -1390,6 +1497,8 @@ def cmd_tasks(a, hs=None, now=None) -> int:
                                     for x in new if x["id"] not in known]
         role = next((r for r in (role_for(x, roles) for x in sorted(entries, key=lambda y: y["date"] or "",
                                                                    reverse=True)) if r), None)
+        now_urgent = [{**x, "role": role} for x in new if x.get("timing") in URGENT]
+        urgent += now_urgent
         try:
             if dry_run():
                 links, named = (find_links(hs, new[-1], role) if hs else ([], ["(dry run: no HubSpot search)"]))
@@ -1448,10 +1557,13 @@ def cmd_tasks(a, hs=None, now=None) -> int:
             tasks[tid] = rec
             dump(tasks, path("hubspot-tasks.json"))   # persisted per task: a crash later can't lose this id
             done |= {x["id"] for x in new}
+            for x in now_urgent:
+                x["task_id"] = rec["task_id"]
             print(f"  task {action}: {rec['task_id']} ({len(links)} link(s), {len(entries)} email(s) in thread)",
                   file=sys.stderr)
         except (HubSpotError, KeyError) as e:
             failed.append(f"{tid[:12]}: {e}")
+    told = hiring_dms(urgent, getattr(hs, "task_url", None), now)
     if dry_run():
         f = path("previews", f"tasks-{now.strftime('%Y%m%dT%H%M%SZ')}.json")
         dump(previews, f)
@@ -1466,7 +1578,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     for x in failed:
         print("  task failed:", x, file=sys.stderr)
     print(f"EMAIL tasks: {len(done)} email(s) -> HubSpot, {len(failed)} thread(s) failed (stay queued)", file=sys.stderr)
-    return 0 if not failed else 9
+    return 9 if failed else 0 if told else EXIT_DM
 
 
 # ---------------------------------------------------------------- Slack digest + reactions
@@ -1546,7 +1658,7 @@ def build_digest(now: dt.datetime, slot: str, ctx: dict) -> dict:
         ev = next((events[x] for x in refs if x in events), None)
         (jobs if r else week if ev else news).append((c, r, ev))
     news, over = news[:NEWS_CAP], news[NEWS_CAP:]
-    over += week[LINKED_CAP:] + jobs[LINKED_CAP:]
+    over = [c for c, _, _ in over + week[LINKED_CAP:] + jobs[LINKED_CAP:]]
     week, jobs = week[:LINKED_CAP], jobs[:LINKED_CAP]
     d = local(now).date()
     morning = slot == "catchup"
@@ -1565,7 +1677,9 @@ def build_digest(now: dt.datetime, slot: str, ctx: dict) -> dict:
     head = (f"*ESEP {label} digest · {d.strftime('%a %d %b')}*: {len(news)} news · {len(week)} for this week · "
             f"{len(jobs)} on job processes" + (f" · {n_tasks} hiring task(s) in HubSpot" if n_tasks else "")
             + (f" · {len(over)} more went to the graph only" if over else "")
-            + "\nReact on any item: ✅ act · 👀 knew it · 🔇 noise")
+            + "\nReact: "
+            + ("the number of each useful item (1️⃣, 2️⃣ …). Whole digest: " if n_items else "")
+            + "✅ act · 👀 knew it · 🔇 noise")
     msgs = [{"text": head, "item": None}]
     if news:
         msgs.append({"text": "*Big news*", "item": None})
@@ -1586,10 +1700,51 @@ def build_digest(now: dt.datetime, slot: str, ctx: dict) -> dict:
     return {"messages": msgs, "items": [m["item"] for m in msgs if m["item"]], "overflow": over}
 
 
+def split_block(text: str) -> list[str]:
+    """A long section (a busy week) cut at line ends to fit Slack's 3,000-character block."""
+    out = [""]
+    for line in text.split("\n"):
+        if out[-1] and len(out[-1]) + 1 + len(line) > BLOCK_CHARS:
+            out.append("")
+        out[-1] += ("\n" if out[-1] else "") + line[:BLOCK_CHARS]
+    return out
+
+
+def digest_parts(messages: list[dict]) -> list[dict]:
+    """The digest as one Slack message (YED-590), or numbered parts when it has more than 10 items (one reaction
+    number each) or passes Slack's size limits. Each part: {texts, items: [{n, id, ...}]}."""
+    parts = [{"texts": [], "items": []}]
+    for m in messages:
+        it, p = m["item"], parts[-1]
+        blocks = split_block(m["text"])
+        if p["texts"] and ((it and len(p["items"]) == PART_ITEMS) or len(p["texts"]) + len(blocks) > PART_BLOCKS
+                           or sum(map(len, p["texts"] + blocks)) > PART_CHARS):
+            parts.append(p := {"texts": [], "items": []})
+        if it:
+            n = len(p["items"]) + 1
+            p["items"].append({"n": n, "id": it["id"], "lane": it["lane"], "timing": it["timing"], "section": m["section"],
+                               "sender_key": it.get("sender_key"), "headline": it["headline"], "day": it.get("day")})
+            blocks = split_block(f":{NUMBERS[n - 1]}: {m['text']}")
+        p["texts"] += blocks
+    if len(parts) > 1:
+        for k, p in enumerate(parts, 1):
+            p["texts"][0] = f"*Part {k} of {len(parts)}*\n" + p["texts"][0]
+    return parts
+
+
+def part_blocks(part: dict) -> list[dict]:
+    return [{"type": "section", "text": {"type": "mrkdwn", "text": x, "verbatim": True}} for x in part["texts"]]
+
+
+def drop_queued(ids) -> None:
+    ids = set(ids)
+    dump([c for c in load(path("digest-queue.json"), []) or [] if c["id"] not in ids], path("digest-queue.json"))
+
+
 def cmd_digest(a, slack=None, now=None) -> int:
     """Send the current slot's digest if it has not gone out. Called on every run, so a failed send retries on
-    the next wake. A failed post stops the digest; the queue and the slot stay open (nothing is lost, a retry
-    may repeat the messages already posted)."""
+    the next wake. Once one part is out, what was built is kept (digest-progress.json): a retry sends only the other
+    parts, with the same numbers, and mail that arrived meanwhile waits for the next slot."""
     now = now or (parse_iso(a.now) if getattr(a, "now", None) else now_utc())
     slot = a.slot or digest_slot(now)
     if not slot:
@@ -1603,61 +1758,61 @@ def cmd_digest(a, slack=None, now=None) -> int:
         dump((load(path("digest-queue.json"), []) or []) + [c for c in legacy if c.get("lane") == "information"],
              path("digest-queue.json"))
         os.remove(path("card-queue.json"))
-    ctx = context_for(local(now).date())
-    dg = build_digest(now, slot, ctx)
     stamp = local(now).strftime("%Y-%m-%d") + f"-{slot}"
-    if not dg["messages"]:
-        if not dry_run():
-            cur.update({"digest_sent": key})
-            save_cursor(cur)
-        print(f"EMAIL digest {stamp}: nothing new, nothing sent", file=sys.stderr)
-        return EXIT_SILENT
+    todo = load(path("digest-progress.json"))
+    if todo and todo["key"] != key and not dry_run():     # an earlier slot never finished: what it sent is not sent again
+        sent = {x["id"] for p in todo["parts"][:todo["sent"]] for x in p["items"]}
+        was = [c for c in load(path("digest-queue.json"), []) or [] if c["id"] in todo["queue_ids"]]
+        threads = {c.get("thread_id") for c in was if c["id"] in sent} - {None}   # one item stood for its whole thread
+        drop_queued(sent | {c["id"] for c in was if c.get("thread_id") in threads})
+        os.remove(path("digest-progress.json"))
+    if not todo or todo["key"] != key or not todo["sent"] or dry_run():
+        dg = build_digest(now, slot, context_for(local(now).date()))
+        todo = {"key": key, "sent": 0, "parts": digest_parts(dg["messages"]), "items": dg["items"],
+                "overflow": [[c["id"], c["day"]] for c in dg["overflow"]],
+                "queue_ids": [c["id"] for c in load(path("digest-queue.json"), []) or []]}
+    parts, n_items = todo["parts"], len(todo["items"])
     if dry_run():
         f = path("previews", f"digest-{stamp}.txt")
         os.makedirs(os.path.dirname(f), exist_ok=True)
-        open(f, "w", encoding="utf-8").write("\n\n-----\n\n".join(m["text"] for m in dg["messages"]))
+        open(f, "w", encoding="utf-8").write("\n\n=====\n\n".join("\n\n".join(p["texts"]) for p in parts))
+        dump([part_blocks(p) for p in parts], path("previews", f"digest-{stamp}.blocks.json"))
         print(f)
-        print(f"EMAIL digest {stamp} (dry run): {len(dg['messages'])} message(s), {len(dg['items'])} item(s) "
+        print(f"EMAIL digest {stamp} (dry run): {len(parts)} message(s), {n_items} item(s) "
               "previewed, nothing posted; queue kept", file=sys.stderr)
         return 0
     try:
         slack = slack or Slack()
+        for p in parts[todo["sent"]:]:
+            ts = slack.post_part(p["texts"])
+            todo["sent"] += 1
+            dump(todo, path("digest-progress.json"))
+            if p["items"] or slot == "catchup":           # a "nothing new" line asks for no reaction
+                posted = load(path("slack-messages.json"), {}) or {}
+                posted[ts] = {"digest": stamp, "items": p["items"], "posted": iso(now), "tags": [], "replies": 0}
+                dump(posted, path("slack-messages.json"))
     except SlackError as e:
-        print(f"EMAIL digest {stamp}: {e}; queue kept", file=sys.stderr)
+        print(f"EMAIL digest {stamp}: Slack failed after {todo['sent']} of {len(parts)} message(s) ({e}); queue kept, "
+              "next run sends the rest", file=sys.stderr)
         return 8
-    posted = load(path("slack-messages.json"), {}) or {}
-    sent = 0
-    try:
-        for m in dg["messages"]:
-            ts = slack.post(m["text"])
-            sent += 1
-            it = m["item"]
-            if it:
-                posted[ts] = {"id": it["id"], "lane": it["lane"], "timing": it["timing"], "section": m["section"],
-                              "sender_key": it.get("sender_key"), "headline": it["headline"], "day": it.get("day"),
-                              "digest": stamp, "posted": iso(now), "tags": [], "replies": 0}
-    except SlackError as e:
-        dump(posted, path("slack-messages.json"))
-        print(f"EMAIL digest {stamp}: Slack failed after {sent} message(s) ({e}); queue kept, next run retries",
-              file=sys.stderr)
-        return 8
-    dump(posted, path("slack-messages.json"))
-    dump({"slot": slot, "items": dg["items"], "overflow": [c["id"] for c in dg["overflow"]]},
+    dump({"slot": slot, "items": todo["items"], "overflow": [i for i, _ in todo["overflow"]]},
          path("digests", f"{stamp}.json"))
-    if dg["overflow"]:
+    if todo["overflow"]:
         append_jsonl(path("log", f"{local(now).date().isoformat()}.jsonl"),
-                     [{"stage": "digest_overflow", "id": c["id"], "date": c["day"]} for c in dg["overflow"]])
-    dump([], path("digest-queue.json"))
+                     [{"stage": "digest_overflow", "id": i, "date": d} for i, d in todo["overflow"]])
+    drop_queued(todo["queue_ids"])
     cur = cursor()
     cur.update({"digest_sent": key, "digest_last_at": iso(now)})
     save_cursor(cur)
-    print(f"EMAIL digest {stamp}: {sent} message(s), {len(dg['items'])} item(s) -> Slack DM", file=sys.stderr)
+    if os.path.exists(path("digest-progress.json")):
+        os.remove(path("digest-progress.json"))
+    print(f"EMAIL digest {stamp}: {len(parts)} message(s), {n_items} item(s) -> Slack DM", file=sys.stderr)
     return 0
 
 
 def cmd_reactions(a, slack=None, now=None) -> int:
-    """Read Alex's reactions on digest messages from the last 3 days. New tags -> engagement.jsonl (one row per
-    message and tag). Reply count only; reply text is never fetched (ADR-19)."""
+    """Read Alex's reactions on digest messages from the last 3 days. New tags -> engagement.jsonl, one row each: a
+    number marks that item "useful"; ✅ 👀 🔇 rate the whole digest. Reply count only, never the text (ADR-19)."""
     now = now or now_utc()
     posted = load(path("slack-messages.json"), {}) or {}
     live = {ts: m for ts, m in posted.items() if now - parse_iso(m["posted"]) <= REACTION_WINDOW}
@@ -1679,11 +1834,15 @@ def cmd_reactions(a, slack=None, now=None) -> int:
             print(f"  reactions {ts}: {e}", file=sys.stderr)
             continue
         m["replies"] = replies
-        for tag in dict.fromkeys(REACTION_TAGS[x] for x in names if x in REACTION_TAGS):
-            if tag not in m["tags"]:
-                m["tags"].append(tag)
-                rows.append({"date": local(now).date().isoformat(), "ts": ts, "tag": tag, "lane": m["lane"],
-                             "timing": m["timing"], "section": m.get("section"), "sender_key": m.get("sender_key")})
+        by_n = {NUMBERS[x["n"] - 1]: x for x in m.get("items") or []}
+        found = [(REACTION_TAGS[x], REACTION_TAGS[x], m) for x in names if x in REACTION_TAGS] \
+            + [(f"useful:{by_n[x]['id']}", "useful", by_n[x]) for x in names if x in by_n]
+        for mark, tag, about in found:      # about = the item, or the message (one item in messages before YED-590)
+            if mark not in m["tags"]:
+                m["tags"].append(mark)
+                rows.append({"date": local(now).date().isoformat(), "ts": ts, "tag": tag, "digest": m.get("digest"),
+                             "id": about.get("id"), "lane": about.get("lane"), "timing": about.get("timing"),
+                             "section": about.get("section"), "sender_key": about.get("sender_key")})
     append_jsonl(path("engagement.jsonl"), rows)
     dump(posted, path("slack-messages.json"))
     print(f"EMAIL reactions: {len(live)} message(s) checked, {len(rows)} new tag(s)", file=sys.stderr)
@@ -1694,11 +1853,11 @@ def cmd_reactions(a, slack=None, now=None) -> int:
 
 def prune(ledger: dict, today: dt.date, cites: dict | None = None) -> list[str]:
     """Automatic, reversible. Information senders only (hiring is never pruned).
-    active -> graph_only: >= 8 read, none carded and tagged act/knew it, 0 cited, >= 75% noise.
+    active -> graph_only: >= 8 read, none of its items marked useful (or act / knew it), 0 cited, >= 75% noise.
     graph_only -> skip:   >= 8 read since demotion, 0 cited, >= 90% noise."""
     cites = cites or {}
     acted = collections.Counter(r.get("sender_key") for r in read_jsonl(path("engagement.jsonl"))
-                                if r.get("tag") in ("act", "knew it"))
+                                if r.get("tag") in ("act", "knew it", "useful"))
     moves = []
     for k, v in ledger.items():
         if v.get("lane") == "hiring" or v.get("pinned"):
@@ -2037,18 +2196,19 @@ def diagnostic_card(trigs: list[dict], today: dt.date, cites=None) -> dict:
                              "extraction": "Sources look right and nothing reads it yet; check what the reader misses first."}[rec]}
 
 
-def hiring_tasks_done(today: dt.date) -> int | None:
-    """HubSpot hiring tasks created in the last 28 days that Alex completed. None when unknown (never fires)."""
+def hiring_tasks_done(today: dt.date, hs=None) -> int | None:
+    """HubSpot hiring tasks Alex completed in the last 28 days, whenever they were created (YED-591). None when
+    unknown (never fires)."""
     tasks = load(path("hubspot-tasks.json"), {}) or {}
-    since = iso(dt.datetime.combine(today - dt.timedelta(days=28), dt.time(), TZ))
-    ids = [v["task_id"] for v in tasks.values() if v.get("task_id") and (v.get("created") or "") >= since]
+    ids = list(dict.fromkeys(v["task_id"] for v in tasks.values() if v.get("task_id")))
     if not ids:
         return 0
+    since = dt.datetime.combine(today - dt.timedelta(days=28), dt.time(), TZ)
     try:
-        st = HubSpot().task_status(ids[:100])
+        done = (hs or HubSpot()).completions(ids)
+        return sum(1 for times in done.values() if any(parse_iso(x) >= since for x in times))
     except Exception:
         return None
-    return sum(1 for v in st.values() if v == "COMPLETED")
 
 
 def cmd_revisit(a) -> int:
@@ -2306,7 +2466,7 @@ def selftest() -> bool:
         dump(q, path("digest-queue.json"))
         dg = build_digest(ny(6, 31), "catchup", ctxd)
         secs = [m.get("section") for m in dg["messages"] if m["item"]]
-        t("digest: news (capped at 7) then the coming week then job processes; one message per item",
+        t("digest: news (capped at 7) then the coming week then job processes",
           secs == ["news"] * 7 + ["week", "jobs"] and len(dg["overflow"]) == 2)
         t("digest: one message per thread", "dup" not in {i["id"] for i in dg["items"]})
         texts = "\n".join(m["text"] for m in dg["messages"])
@@ -2314,12 +2474,25 @@ def selftest() -> bool:
           "<!channel>" not in texts and "&lt;!channel&gt;" in texts and "<https://evil" not in texts and "s &amp; " in texts)
         t("digest: morning carries the week (companies, people, topics, categories) and the roles roster",
           "AI Night" in texts and "categories: AI/ML" in texts and "Modal · AM (interviewing)" in texts)
-        t("digest: header asks for ✅ act · 👀 knew it · 🔇 noise", "✅ act · 👀 knew it · 🔇 noise" in dg["messages"][0]["text"])
+        t("digest: header asks for ✅ act · 👀 knew it · 🔇 noise", "✅ act · 👀 knew it · 🔇 noise" in dg["messages"][0]["text"]
+          and "number of each useful item" in dg["messages"][0]["text"])
+        parts = digest_parts(dg["messages"])
+        t("digest: one Slack message with every item numbered (YED-590)", len(parts) == 1
+          and [x["n"] for x in parts[0]["items"]] == list(range(1, 10)) and any(x.startswith(":one: *") for x in parts[0]["texts"])
+          and len(part_blocks(parts[0])) <= 50 and all(b["text"]["verbatim"] for b in part_blocks(parts[0])))
+        many = [{"text": f"*h{i}*", "item": {**q[0], "id": f"m{i}"}, "section": "news"} for i in range(17)]
+        two = digest_parts([{"text": "head", "item": None}] + many)
+        t("digest: more than 10 items go out as numbered parts, each numbered from 1", [len(x["items"]) for x in two] == [10, 7]
+          and two[1]["items"][0]["n"] == 1 and two[1]["texts"][0].startswith("*Part 2 of 2*"))
+        wide = digest_parts([{"text": "\n".join("x" * 100 for _ in range(600)), "item": None}])
+        t("digest: a very long section is cut at line ends to fit a Slack block and message",
+          all(len(b["text"]["text"]) <= 3000 for p_ in wide for b in part_blocks(p_))
+          and all(len(p_["texts"]) <= 50 for p_ in digest_parts([{"text": "y" * 2000, "item": None}] * 60)))
         dump([], path("digest-queue.json"))
         qd = build_digest(ny(12, 1), "midday", ctxd)
         t("digest: a midday slot with nothing new sends one 'nothing new' line, no items",
           len(qd["messages"]) == 1 and "nothing new since" in qd["messages"][0]["text"] and qd["items"] == []
-          and "React on" not in qd["messages"][0]["text"])
+          and "React" not in qd["messages"][0]["text"])
         t("escape: & < > only", slack_escape("a&b<c>d") == "a&amp;b&lt;c&gt;d")
         ledger = {"noisy.example": {"status": "active", "lane": "information", "seen": 10, "noise": 9, "cited": 0},
                   "good.example": {"status": "active", "lane": "information", "seen": 10, "noise": 9, "cited": 2},
@@ -2451,13 +2624,18 @@ def selftest() -> bool:
         os.environ.pop("EMAIL_DRY_RUN", None)
         class FakeSlack:
             def __init__(self, fail_after=None, reacts=None):
-                self.sent, self.fail_after, self.reacts = [], fail_after, reacts or {}
+                self.sent, self.fail_after, self.reacts, self.blocks = [], fail_after, reacts or {}, []
 
-            def post(self, text):
+            def post(self, text, blocks=None):
                 if self.fail_after is not None and len(self.sent) >= self.fail_after:
                     raise SlackError("chat.postMessage: boom")
                 self.sent.append(text)
-                return f"17000.{len(self.sent):04d}"
+                self.blocks.append(json.dumps(blocks or [], ensure_ascii=False))
+                FakeSlack.ts = getattr(FakeSlack, "ts", 0) + 1
+                return f"17000.{FakeSlack.ts:04d}"
+
+            def post_part(self, texts):
+                return self.post(texts[0], part_blocks({"texts": texts}))
 
             def reactions(self, ts):
                 return self.reacts.get(ts, ([], 0))
@@ -2465,26 +2643,145 @@ def selftest() -> bool:
         t("ping: failed Slack delivery not recorded, retried later", w.startswith("Slack error") and "y1" not in (load(path("pings.json")) or {}))
         w = ping("urgent", "y2", "Alert <!here>", "see https://x.example/a", slack=FakeSlack())
         t("ping: delivered once to Slack, recorded", w.startswith("Slack 17000") and "y2" in load(path("pings.json")))
-        dump(q[:3], path("digest-queue.json"))
         dump(ctxd, path("context", f"2026-12-08.{CONTEXT_VERSION}.json"))
-        rc = cmd_digest(argparse.Namespace(now=None, slot=None, force=False), slack=FakeSlack(fail_after=2), now=ny(6, 35).replace(day=8))
-        t("digest: failed post exits 8, keeps the queue and leaves the slot open",
-          rc == 8 and len(load(path("digest-queue.json"))) == 3 and cursor().get("digest_sent") != "2026-12-08:catchup")
-        fs = FakeSlack()
-        rc = cmd_digest(argparse.Namespace(now=None, slot=None, force=False), slack=fs, now=ny(6, 40).replace(day=8))
-        rc2 = cmd_digest(argparse.Namespace(now=None, slot=None, force=False), slack=FakeSlack(), now=ny(7, 0).replace(day=8))
+        da = argparse.Namespace(now=None, slot=None, force=False)
+
+        def item(i, **k):
+            return {**q[0], "id": f"p{i}", "thread_id": f"P{i}", "headline": f"H{i}", **k}
+        refs = [["event:ev1"]] * 4 + [[]] * 7
+        dump([item(i, calendar_refs=r) for i, r in enumerate(refs)], path("digest-queue.json"))
+        rc = cmd_digest(da, slack=FakeSlack(fail_after=0), now=ny(6, 32).replace(day=8))
+        t("digest: a failed post exits 8, keeps the queue and leaves the slot open",
+          rc == 8 and len(load(path("digest-queue.json"))) == 11 and cursor().get("digest_sent") != "2026-12-08:catchup")
+        s1, s2 = FakeSlack(fail_after=1), FakeSlack()
+        rc1 = cmd_digest(da, slack=s1, now=ny(6, 35).replace(day=8))
+        dump(load(path("digest-queue.json")) + [item(99)], path("digest-queue.json"))      # mail that arrives in between
+        rc2 = cmd_digest(da, slack=s2, now=ny(7, 5).replace(day=8))
+        rc3 = cmd_digest(da, slack=FakeSlack(), now=ny(7, 35).replace(day=8))
+        both = s1.blocks[0] + s2.blocks[0]
+        t("digest: a retry sends only the part that did not go out, nothing twice",
+          (rc1, rc2, rc3) == (8, 0, EXIT_SILENT) and len(s1.sent) == len(s2.sent) == 1
+          and all(both.count(f"*H{i}*") == 1 for i in range(11)))
+        t("digest: mail that arrived during the retry waits for the next slot",
+          [c["id"] for c in load(path("digest-queue.json"))] == ["p99"] and "H99" not in both)
         posted = load(path("slack-messages.json"))
-        t("digest: sent once per slot, queue cleared, each item's ts stored",
-          rc == 0 and rc2 == EXIT_SILENT and load(path("digest-queue.json")) == [] and
-          sum(1 for m in posted.values() if m["digest"] == "2026-12-08-catchup") == 3)
-        ts0 = next(ts for ts, m in posted.items() if m["digest"] == "2026-12-08-catchup")
-        rc = cmd_reactions(argparse.Namespace(), slack=FakeSlack(reacts={ts0: (["white_check_mark", "mute", "tada"], 2)}),
-                           now=ny(9, 0).replace(day=8))
-        cmd_reactions(argparse.Namespace(), slack=FakeSlack(reacts={ts0: (["white_check_mark"], 2)}), now=ny(12, 0).replace(day=8))
-        eng_rows = [r for r in read_jsonl(path("engagement.jsonl")) if r.get("ts") == ts0]
-        t("reactions: ✅ -> act, 🔇 -> noise, others ignored, each tag recorded once, reply count only",
-          sorted(r["tag"] for r in eng_rows) == ["act", "noise"] and load(path("slack-messages.json"))[ts0]["replies"] == 2
-          and "text" not in json.dumps(eng_rows))
+        t("digest: each message is stored with its numbered items",
+          sorted(len(m["items"]) for m in posted.values() if m["digest"] == "2026-12-08-catchup") == [1, 10])
+        # a slot that stopped halfway and ran out of time: what it sent is not repeated by the next slot
+        dump([item(i, calendar_refs=r) for i, r in enumerate(refs)], path("digest-queue.json"))
+        cmd_digest(da, slack=FakeSlack(fail_after=1), now=ny(12, 1).replace(day=8))
+        s5 = FakeSlack()
+        rc5 = cmd_digest(da, slack=s5, now=ny(17, 1).replace(day=8))
+        t("digest: the next slot sends only what a broken slot did not", rc5 == 0 and len(s5.sent) == 1
+          and sum(f"*H{i}*" in s5.blocks[0] for i in range(11)) == 1 and load(path("digest-queue.json")) == []
+          and not os.path.exists(path("digest-progress.json")))
+        dump([item(i, calendar_refs=r) for i, r in enumerate(refs)], path("digest-queue.json"))
+        dump(load(path("digest-queue.json")) + [{**item(0, calendar_refs=refs[0]), "id": "p0b", "strength": 1}], path("digest-queue.json"))
+        save_cursor({**cursor(), "digest_sent": ""})
+        cmd_digest(da, slack=FakeSlack(fail_after=1), now=ny(12, 1).replace(day=8))
+        s6 = FakeSlack()
+        cmd_digest(da, slack=s6, now=ny(17, 1).replace(day=8))
+        t("digest: a broken slot doesn't repeat a thread through its other email", len(s6.sent) == 1 and "*H0*" not in s6.blocks[0])
+        dump([item(i, calendar_refs=[]) for i in range(NEWS_CAP + 2)], path("digest-queue.json"))
+        s7 = FakeSlack()
+        rc7 = cmd_digest(argparse.Namespace(now=None, slot=None, force=True), slack=s7, now=ny(17, 5).replace(day=8))
+        t("digest: more news than fits is sent, logged as overflow and not repeated", rc7 == 0 and len(s7.sent) == 1
+          and load(path("digest-queue.json")) == [] and sum(r.get("stage") == "digest_overflow" for r in read_jsonl(path("log", "2026-12-08.jsonl"))) == 2)
+        # reactions: numbers mark items, the three emoji rate the whole digest; messages from before YED-590 still count
+        dump({"ts1": {"digest": "d", "items": [{"n": 1, "id": "a", "lane": "information", "timing": "evergreen", "section": "news",
+                                                 "sender_key": "one.example", "headline": "x"},
+                                                {"n": 2, "id": "b", "lane": "information", "timing": "evergreen", "section": "news",
+                                                 "sender_key": "two.example", "headline": "y"}],
+                      "posted": iso(ny(8, 0)), "tags": [], "replies": 0},
+              "ts0": {"id": "old", "lane": "information", "timing": "evergreen", "section": "news", "sender_key": "old.example",
+                      "headline": "z", "digest": "d0", "posted": iso(ny(8, 0)), "tags": [], "replies": 0}}, path("slack-messages.json"))
+        rx = {"ts1": (["two", "mute", "five", "tada"], 2), "ts0": (["white_check_mark"], 0)}
+        for hh in (9, 12):
+            cmd_reactions(argparse.Namespace(), slack=FakeSlack(reacts=rx), now=ny(hh, 0))
+        eng_rows = [r for r in read_jsonl(path("engagement.jsonl")) if r.get("ts") in ("ts0", "ts1")]
+        t("reactions: 2️⃣ marks item 2 useful, 🔇 rates the digest, unknown numbers ignored, each recorded once",
+          sorted((r["tag"], r["id"], r["sender_key"]) for r in eng_rows if r["ts"] == "ts1" and r["id"]) == [("useful", "b", "two.example")]
+          and [r["tag"] for r in eng_rows if r["ts"] == "ts1" and not r["id"]] == ["noise"] and len(eng_rows) == 3)
+        t("reactions: a one-item message from before still credits its sender", any(r["sender_key"] == "old.example" and r["tag"] == "act" for r in eng_rows))
+        t("reactions: reply count only", load(path("slack-messages.json"))["ts1"]["replies"] == 2 and "text" not in json.dumps(eng_rows))
+        led = {k: {"status": "active", "lane": "information", "seen": 10, "noise": 9} for k in ("one.example", "two.example")}
+        prune(led, dt.date(2026, 12, 8))
+        t("prune: a sender whose item was marked useful stays", led["two.example"]["status"] == "active" and led["one.example"]["status"] == "graph_only")
+        # one kept-open connection per host (YED-590)
+        made = []
+        class FakeConn:
+            def __init__(self, host, timeout):
+                made.append(self)
+                self.host, self.n, self.broken, self.closed = host, 0, False, False
+
+            sock = "open"
+
+            def request(self, method, p_, body=None, headers=None):
+                self.n += 1
+                if self.broken:
+                    raise http.client.RemoteDisconnected("idle too long")
+
+            def getresponse(self):
+                return argparse.Namespace(status=200, headers={}, read=lambda: b'{"ok": true, "id": "T"}')
+
+            def close(self):
+                self.closed = True
+        real_conn, real_sleep = http.client.HTTPSConnection, time.sleep
+        http.client.HTTPSConnection, time.sleep = FakeConn, lambda _s: None
+        _CONNS.clear()
+        sl = Slack.__new__(Slack)
+        sl._tok, sl.dm, sl.alex, sl.calls = "x", "D", None, 0
+        for _ in range(3):
+            sl.call("reactions.get")
+        hs_ = HubSpot(token="x")
+        hs_.call("GET", "/a")
+        hs_.call("GET", "/b")
+        t("https: one connection per host, kept open", [(c.host, c.n) for c in made] == [("slack.com", 3), ("api.hubapi.com", 2)])
+        made[0].broken = made[1].broken = True
+        sl.call("reactions.get")
+        t("https: a connection the server closed is replaced and the call sent again", len(made) == 3 and made[0].closed)
+        hs_.call("POST", "/crm/v3/objects/tasks", {}, retry_ambiguous=False)
+        t("https: a task create never goes out on an idle connection", len(made) == 4 and made[1].n == 2 and made[3].n == 1)
+        made[3].broken = True
+        made_before = len(made)
+        class DeadConn(FakeConn):
+            def request(self, *a_, **k_):
+                self.n += 1
+                raise TimeoutError
+        http.client.HTTPSConnection = DeadConn
+        try:
+            hs_.call("POST", "/crm/v3/objects/tasks", {}, retry_ambiguous=False)
+            t("https: a create that fails is not sent again", False)
+        except HubSpotError:
+            t("https: a create that fails is not sent again", len(made) == made_before + 1)
+        made_before = len(made)
+        try:
+            sl.post("x")
+            t("slack: a post whose reply is lost is not sent again in the same run", False)
+        except SlackError:
+            t("slack: a post whose reply is lost is not sent again in the same run", len(made) == made_before + 1)
+        class StallConn(FakeConn):        # two stalls while connecting, then a good connection
+            sock, left = None, 2
+
+            def connect(self):
+                if StallConn.left:
+                    StallConn.left -= 1
+                    raise TimeoutError
+        http.client.HTTPSConnection = StallConn
+        made_before = len(made)
+        t("https: a create that never connected is tried again, and sent once",
+          hs_.call("POST", "/crm/v3/objects/tasks", {}, retry_ambiguous=False)["id"] == "T"
+          and [c.n for c in made[made_before:]] == [0, 0, 1])
+        said = []
+        def picky(text, blocks=None):
+            if blocks:
+                raise SlackError("chat.postMessage: invalid_blocks")
+            said.append(text)
+            return "1.1"
+        sl.post = picky
+        t("slack: a layout it rejects goes out as plain text", sl.post_part(["head", "one"]) == "1.1" and said == ["head\n\none"])
+        http.client.HTTPSConnection, time.sleep = real_conn, real_sleep
+        _CONNS.clear()
         # HubSpot: write guard + task upsert with a fake API
         try:
             HubSpot(token="x").call("POST", "/crm/v3/objects/contacts", {"properties": {}})
@@ -2513,6 +2810,9 @@ def selftest() -> bool:
             def call(self, method, p, body=None, **_):
                 self.writes.append((method, p, body))
                 return {"id": "T1"} if method == "POST" else {}
+        dm = FakeSlack()
+        real_slack = Slack
+        globals()["Slack"] = lambda: dm        # cmd_tasks DMs urgent mail: on the mini the real client would post
         # A live role with no Company URL comes first: before this fix, roles and role_domains were paired by
         # index, so Acme took modal.com and the task named the wrong process (and could link the wrong company).
         dump(ctxd | {"role_domains": ["modal.com"],
@@ -2529,6 +2829,16 @@ def selftest() -> bool:
         fh = FakeHS()
         rc = cmd_tasks(argparse.Namespace(), hs=fh, now=ny(9, 0).replace(day=8))
         m, p_, body = fh.writes[0]
+        t("hiring DM: one for a time-sensitive email, with company, headline and no raw markup", len(dm.sent) == 1
+          and "Modal" in dm.sent[0] and "&lt;b&gt;" in dm.sent[0])
+        dump([h1, {**h1, "id": "h1e", "thread_id": "TE1", "timing": "evergreen"}], path("hiring-queue.json"))
+        cmd_tasks(argparse.Namespace(), hs=FakeHS(), now=ny(9, 30).replace(day=8))
+        t("hiring DM: none for evergreen mail, none again for the same email", len(dm.sent) == 1)
+        n_dm = len(dm.sent)
+        dump([{**h1, "id": "h1c", "thread_id": "TC1", "timing": "calendar_linked", "headline": "Interview moved to 2pm"}], path("hiring-queue.json"))
+        cmd_tasks(argparse.Namespace(), hs=FakeHS(), now=ny(9, 40).replace(day=8))
+        t("hiring DM: mail from a company in process (calendar_linked) gets one too", len(dm.sent) == n_dm + 1 and "moved to 2pm" in dm.sent[-1])
+        del dm.sent[n_dm:]
         t("tasks: one task, owner Alex, linked to the one matching company and the contact whose email domain matches",
           rc == 0 and m == "POST" and p_ == "/crm/v3/objects/tasks" and body["properties"]["hubspot_owner_id"] == HUBSPOT_OWNER
           and sorted(x["to"]["id"] for x in body["associations"]) == ["C1", "P1"])
@@ -2544,6 +2854,7 @@ def selftest() -> bool:
           [w[0] for w in fh2.writes] == ["PATCH"] and fh2.writes[0][1] == "/crm/v3/objects/tasks/T1"
           and fh2.writes[0][2]["properties"]["hs_task_body"].index("Interview booked") <
           fh2.writes[0][2]["properties"]["hs_task_body"].index("Modal recruiter"))
+        t("hiring DM: a later urgent email in the thread sends its own", len(dm.sent) == 2 and "Interview booked" in dm.sent[1])
         t("tasks: queue emptied after success", load(path("hiring-queue.json")) == [])
         h3 = {**h1, "id": "h3", "thread_id": "T3", "from_name": "Sam Roe", "from_domain": "greenhouse.io", "subject": "Hello",
               "headline": "A recruiter wants to talk"}
@@ -2557,8 +2868,10 @@ def selftest() -> bool:
           and "not identified (sent through greenhouse.io)" in fh3.writes[0][2]["properties"]["hs_task_body"])
         os.environ["EMAIL_DRY_RUN"] = "1"
         dump([{**h1, "id": "h4", "thread_id": "T4"}], path("hiring-queue.json"))
-        fh4 = FakeHS()
+        fh4, n_dm = FakeHS(), len(dm.sent)
         cmd_tasks(argparse.Namespace(), hs=fh4, now=ny(11, 0).replace(day=9))
+        t("hiring DM: a dry run sends nothing and writes a preview", len(dm.sent) == n_dm
+          and any("h4" in r["key"] for r in read_jsonl(path("previews", "pings.jsonl"))) and not load(path("hiring-dms.json")))
         t("tasks: LinkedIn messages from one sender share a task even across email threads",
           task_key({"from_domain": "linkedin.com", "from_name": "Adam  O.", "thread_id": "a"})
           == task_key({"from_domain": "linkedin.com", "from_name": "adam o.", "thread_id": "b"})
@@ -2660,6 +2973,53 @@ def selftest() -> bool:
         links, _ = find_links(FullPageHS(), {"from_name": "Jane Doe", "from_domain": "modal.com"}, None)
         t("tasks: a full page of name matches never links a contact (a second match may be past the page)",
           not [x for x in links if x[0] == "contacts"])
+        # a DM Slack refuses is tried again, though its task is done and its queue entry gone
+        class LinkHS(FakeHS):
+            def task_url(self, task_id):
+                return f"https://app.example/record/0-27/{task_id}"
+        dump([{**h1, "id": "h12", "thread_id": "T12"}], path("hiring-queue.json"))
+        dm = FakeSlack(fail_after=0)
+        rc = cmd_tasks(argparse.Namespace(), hs=LinkHS(), now=ny(18, 0).replace(day=9))
+        dm = FakeSlack()
+        rc2 = cmd_tasks(argparse.Namespace(), hs=LinkHS(), now=ny(18, 30).replace(day=9))
+        cmd_tasks(argparse.Namespace(), hs=LinkHS(), now=ny(19, 0).replace(day=9))
+        t("hiring DM: one Slack refused goes out on the next run, once, with its task link", (rc, rc2) == (EXIT_DM, EXIT_SILENT)
+          and len(dm.sent) == 1 and "<https://app.example/record/0-27/T1|Open the task in HubSpot>" in dm.sent[0])
+        dump([{**h1, "id": "h13", "thread_id": "T13"}], path("hiring-queue.json"))
+        dm = FakeSlack(fail_after=0)
+        codes = [cmd_tasks(argparse.Namespace(), hs=LinkHS(), now=ny(hh, mm).replace(day=d)) for d, hh, mm in ((8, 18, 0), (9, 17, 30), (9, 18, 0), (9, 18, 30))]
+        t("hiring DM: one Slack keeps refusing is dropped after a day", codes == [EXIT_DM, EXIT_DM, EXIT_SILENT, EXIT_SILENT]
+          and load(path("hiring-dms.json")) == {})
+        class DownHS(FakeHS):
+            def search(self, *a_, **k_):
+                raise HubSpotError("HTTP 503")
+        dump([{**h1, "id": "h13", "thread_id": "T13"}], path("hiring-queue.json"))
+        dm = FakeSlack()
+        rc = cmd_tasks(argparse.Namespace(), hs=DownHS(), now=ny(19, 0).replace(day=9))
+        t("hiring DM: urgent mail still reaches Alex when HubSpot is down", rc == 9 and len(dm.sent) == 1 and "not created yet" in dm.sent[0])
+        globals()["Slack"] = real_slack
+        # completions (YED-591)
+        day = dt.date(2027, 1, 6)
+        class HistHS(HubSpot):
+            def __init__(self, hist, gone=(), lost=()):
+                self.hist, self.gone, self.lost, self.sizes = hist, gone, lost, []
+
+            def call(self, method, p, body=None, **_):
+                ids = [x["id"] for x in body["inputs"]]
+                self.sizes.append(len(ids))
+                return {"results": [{"id": i, "propertiesWithHistory": {"hs_task_status": [
+                            {"value": v, "timestamp": at} for v, at in self.hist.get(i, [("NOT_STARTED", "2026-12-06T12:00:00Z")])]}}
+                                    for i in ids if i not in self.gone and i not in self.lost],
+                        "errors": [{"category": "OBJECT_NOT_FOUND", "context": {"ids": [i for i in ids if i in self.gone]}}]}
+        def done_of(n, hist, **k):
+            dump({f"t{i}": {"task_id": str(i), "created": "2026-11-30T12:00:00Z"} for i in range(n)}, path("hubspot-tasks.json"))
+            h_ = HistHS(hist, **k)
+            return hiring_tasks_done(day, h_), h_.sizes
+        t("revisit: a task created 5 weeks ago and completed yesterday counts", done_of(1, {"0": [("COMPLETED", "2027-01-05T12:00:00Z")]})[0] == 1)
+        t("revisit: a task completed and then reopened counts", done_of(1, {"0": [("NOT_STARTED", "2027-01-05T12:00:00Z"), ("COMPLETED", "2027-01-04T12:00:00Z")]})[0] == 1)
+        t("revisit: a completion before the window does not", done_of(1, {"0": [("COMPLETED", "2026-12-01T12:00:00Z")]})[0] == 0)
+        t("revisit: more than 100 tasks are all read, 50 at a time", done_of(120, {"119": [("COMPLETED", "2027-01-05T12:00:00Z")]}) == (1, [50, 50, 20]))
+        t("revisit: a partial read is unknown, a deleted task is not", done_of(3, {}, lost=("1",))[0] is None and done_of(3, {}, gone=("1",))[0] == 0)
         # a failed reader batch on a digest wake reopens the slot, so the next wake reruns it
         rd = os.path.join(tmp, "reopen-run")
         os.makedirs(rd, exist_ok=True)
