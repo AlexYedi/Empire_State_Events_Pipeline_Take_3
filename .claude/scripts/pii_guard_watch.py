@@ -124,7 +124,9 @@ def _row(*uuid_cols: str) -> str:
 
 
 def _ids(*cols: str) -> str:
-    return "concat_ws(' ', " + ", ".join(f"x.{c}" for c in cols) + ")"
+    """Several columns as one text. The bar matters: a space would let the next column's first digits extend a phone
+    number, and the pattern's tail guard would then reject it."""
+    return "concat_ws(' | ', " + ", ".join(f"x.{c}" for c in cols) + ")"
 
 
 CORPUS = [
@@ -136,15 +138,17 @@ CORPUS = [
     ("claim.evidence", "public.claim", "x.evidence::text", "full"),
     ("claim.freshness_reason", "public.claim", "x.freshness_reason", "prose"),
     ("claim.source_quote", "public.claim", "x.source_quote", "prose"),
-    ("claim.ids", "public.claim", _ids("claim_key", "claim_type", "embedding_model", "extractor", "extractor_model",
-     "freshness_class", "judge_model", "judge_prompt_hash", "judge_verdict", "lane", "provenance_tier", "rank",
-     "review_flag", "source_key", "status", "visibility"), "strict"),
+    ("claim.labels", "public.claim", _ids("claim_type", "embedding_model", "extractor", "extractor_model",
+     "freshness_class", "judge_model", "judge_verdict", "lane", "provenance_tier", "rank", "review_flag", "status",
+     "visibility"), "full"),
+    ("claim.keys", "public.claim", _ids("claim_key", "judge_prompt_hash", "source_key"), "strict"),
     ("documents.title", "public.documents", "x.title", "prose"),
     ("documents.author", "public.documents", "x.author", "full"),
     ("documents.external_ref", "public.documents", "x.external_ref", "full"),
     ("documents.metadata", "public.documents", "x.metadata::text", "full"),
-    ("documents.ids", "public.documents", _ids("blob_key", "embedding_model", "notion_page_id", "produced_by",
-     "sha256", "source_type", "visibility"), "strict"),
+    ("documents.labels", "public.documents", _ids("blob_key", "embedding_model", "produced_by", "source_type",
+     "visibility"), "full"),
+    ("documents.keys", "public.documents", _ids("notion_page_id", "sha256"), "strict"),
     ("doc_chunks.content", "public.doc_chunks", "x.content", "full"),
     ("doc_chunks.locator", "public.doc_chunks", "x.locator::text", "full"),
     # Whole rows, so a column added later is scanned without an edit here (YED-434).
@@ -171,7 +175,8 @@ NOT_TEXT = {"claim": {"asserted_at", "confidence", "created_at", "document_id", 
                       "id", "judged_at", "next_check_at", "reviewed_at", "source_quote_fetched_at", "valid_from", "valid_to"},
             "documents": {"doc_date", "event_id", "id", "ingested_at", "is_current", "supersedes_id", "version", "word_count"},
             "doc_chunks": {"chunk_index", "created_at", "document_id", "embedding", "id", "token_count"}}
-# Link tables hold uuids and CHECKed vocabularies only. doc_claims is empty, has no writer, and 0037 drops it.
+# Link tables hold uuids and CHECKed vocabularies only. doc_claims is empty and has no writer; 0037 will drop it
+# (and refuses to if it holds a row).
 TABLES_NOT_SCANNED = {"claim_entity", "document_entity", "event_entity", "claim_relation", "doc_claims"}
 COUNT_FIELDS = ["n_rows", "live", "alt1", "alt2", "alt3", "variant_b", "variant_c", "loose", "loose_not_live",
                 "bare_digits_10_11", "email", "numeric_prose"]
@@ -212,14 +217,22 @@ def column_conditions(pats: dict, kind: str = "full") -> dict:
     return c
 
 
+def _flat(expr: str) -> str:
+    """JSON text writes a line break as the two characters \\n, so a phone after one would follow the letter n and the
+    pattern's lookbehind would reject it. Turn those escapes back into spaces before matching (YED-434 review)."""
+    for esc in "nrtfb":
+        expr = f"replace({expr}, '\\{esc}', ' ')"
+    return expr
+
+
 def column_sql(table: str, expr: str, pats: dict, kind: str = "full") -> str:
     """One read-only query per corpus column. The final SELECT is count(*) aggregates and nothing else."""
     L = {k: _lit(pats[k]) for k in ("alt3", "email", "email_allow")}
     items = ["count(*)" if c is None else f"count(*) filter (where {c})"
              for c in column_conditions(pats, kind).values()]
-    return (f"with src as (select {expr} as t from {table} x),\n"
+    return (f"with src as (select {_flat(expr)} as t from {table} x),\n"
             f"h as (select t, substring(t from {L['alt3']}) as a3m, regexp_instr(t, {L['alt3']}) as p,\n"
-            f"  (select m from (select substring(t from {L['email']}) as m) e where not m ~* {L['email_allow']}) as em\n"
+            f"  (select min(m[1]) from regexp_matches(t, {L['email']}, 'g') m where not m[1] ~* {L['email_allow']}) as em\n"
             f"  from src where t is not null)\n"
             f"select {', '.join(items)}\n"
             f"from h z;")
@@ -277,7 +290,7 @@ def shapes_sql(table: str, expr: str, pats: dict) -> str:
         return (f"left(regexp_replace(regexp_replace(regexp_replace({m}, '[[:digit:]]', '9', 'g'), "
                 f"'[[:alpha:]]', 'a', 'g'), '[[:space:]]', ' ', 'g'), 40)")
 
-    return (f"with src as (select {expr} as t from {table} x where {expr} is not null)\n"
+    return (f"with src as (select {_flat(expr)} as t from {table} x where {expr} is not null)\n"
             f"select 'alt3', {mask('alt3')}, count(*) from src where t ~ {L['alt3']} group by 2\n"
             f"union all select 'loose_not_live', {mask('loose')}, count(*) from src "
             f"where t ~ {L['loose']} and not t ~ {L['live']} group by 2\n"
@@ -656,9 +669,39 @@ def selftest() -> bool:
     ck(f"every writable text column is scanned or listed as not text {unscanned(sc.ALLOW)}", not unscanned(sc.ALLOW))
     ck("that check catches a new column and a new table",
        unscanned({"claim": sc.ALLOW["claim"] | {"new_note"}, "new_table": {"note"}}) == ["claim.new_note", "new_table.note"])
-    left_out = {c for _, _, e, _ in CORPUS if " - array[" in e for c in re.findall(r"'(\w+)'", e.split(" - array[")[1])}
-    ck("whole-row scans leave out only uuid columns and the feed URLs, which feed_items.urls scans",
-       all(c == "id" or c.endswith("_id") or c in ("url", "feed_url") for c in left_out))
+    left_out = {(t.split(".")[1], c) for _, t, e, _ in CORPUS if " - array[" in e
+                for c in re.findall(r"'(\w+)'", e.split(" - array[")[1])}
+    uuids = {("claim_verification", "id"), ("claim_verification", "claim_id"), ("claim_verification", "source_document_id"),
+             ("claim_label", "id"), ("claim_label", "claim_id"), ("judge_audit", "id"), ("judge_audit", "confirms_audit_id"),
+             ("claim_usage", "id"), ("claim_usage", "claim_id"), ("claim_usage", "document_id"), ("feed_items", "item_id"),
+             ("entity_alias", "id"), ("entity_alias", "entity_id"), ("sweep_query", "query_id"), ("sweep_query", "theme_id"),
+             ("sweep_query", "seed_event_id"), ("sweep_query", "seed_claim_id"), ("sweep_query", "lane_run_id"),
+             ("lane_run", "run_id"), ("artifact_outcome", "document_id"), ("company_segment_history", "segment_id"),
+             ("company_segment_history", "company_id")}        # uuid on prod, checked 2027-01-02
+    ck("whole-row scans leave out only these uuid columns and the two feed URLs",
+       left_out == uuids | {("feed_items", "url"), ("feed_items", "feed_url")})
+    ck("the two feed URLs are scanned on their own", ("feed_items.urls", "public.feed_items", _ids("url", "feed_url"), "strict")
+       in CORPUS)
+    kinds = {k: {c[0] for c in CORPUS if c[3] == k} for k in ("strict", "bare", "prose")}
+    ck("kinds are pinned: only keys and URLs skip the loose count, only person.bio is bare",
+       kinds["strict"] == {"claim.keys", "documents.keys", "feed_items.urls"} and kinds["bare"] == {"person.bio"}
+       and kinds["prose"] == {"claim.claim_text", "claim.quote", "claim.freshness_reason", "claim.source_quote", "documents.title"})
+    ck("tables spine_client does not write are scanned too",
+       {"claim_verification", "claim_label", "judge_audit"} <= set(texts))
+
+    def flat(v: str) -> str:                                     # what _flat does in SQL, on JSON text
+        t = json.dumps({"note": v})
+        for esc in "nrtfb":
+            t = t.replace("\\" + esc, " ")
+        return t
+    planted = ["call\n555-123-4567", "call\t(555) 123-4567", "ring\r\n+15551234567", "UK\n+44 20 7946 0958"]
+    ck("a phone after a line break or tab inside JSON is LIVE once flattened, and was not before",
+       all(re.search(sc.PHONE_RE, flat(v)) for v in planted) and not re.search(sc.PHONE_RE, json.dumps(planted[0])))
+    ck("every shadow query flattens JSON escapes", all(s.count("replace(") == 5 and "'\\n', ' '" in s for s in sqls))
+    ck("joined columns cannot hide a phone: a bar before the next value keeps it LIVE, a space did not",
+       bool(re.search(sc.PHONE_RE, "+44 20 7946 0958 | 5f3ac0")) and not re.search(sc.PHONE_RE, "+44 20 7946 0958 5f3ac0")
+       and all("concat_ws(' | '" in e for _, _, e, _ in CORPUS if "concat_ws" in e))
+    ck("every email in a text is checked, not only the first", all("regexp_matches(t, " in s and "'g')" in s for s in sqls))
     strict = column_conditions(p2, "strict")
     ck("a strict column counts real phones and emails, never LOOSE or bare digits",
        strict["live"] == cond["live"] and strict["email"] == cond["email"]
