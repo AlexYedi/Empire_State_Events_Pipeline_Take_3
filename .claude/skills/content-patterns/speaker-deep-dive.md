@@ -46,9 +46,9 @@ Each agent returns four deliverables:
 1. **Evergreen post** (≤3,000 chars) in **3 reader variants** (A, B, C; each a complete post for
    its reader, same evidence; FMT-01 to FMT-04, CLAUDE.md §6). Lead with the framework, teach it so a reader can use it Monday, credit the speaker
    and company throughout. No "last week I attended" urgency: the event is the source, not the occasion.
-2. **Visual brief** (3–5 slides) that renders the speaker's own framework cleanly (diagram, matrix,
-   sequence), not a quote echo, per `.claude/skills/content-patterns/visual-briefs.md`. Note which
-   source slide each draws from.
+2. **Creative directions** (two or three) for showing the speaker's own framework cleanly, not a quote
+   echo, per `.claude/skills/content-patterns/visual-briefs.md` → *Default output*. Note which source
+   slide each draws from.
 3. **Radar note (PRIVATE).** How this keeps Alex visible to the speaker and company, and the soft
    positioning angle. Job-search material: it lives only in the Notion page body or `.claude/.state/`,
    never in a tracked file or commit (CLAUDE.md invariant 4).
@@ -74,12 +74,12 @@ One Content Draft per speaker, search-before-create on the title (CLAUDE.md inva
 - Title `Deep-Dive — <Speaker> (<framework>)`; `Content Type: linkedin_post_post`;
   `Event Phase: post_event`; `Content Status: needs_review`; `Event` relation; `People` relation to
   the speaker; Goal/Target per `.claude/skills/content-patterns/goal-tagging.md`.
-- Body: the 3 reader variants (A, B, C; FMT-01 to FMT-04), each a complete post, `## Visual Brief — N-slide carousel`, the connection
-  note(s), then `## Radar note (private)`. All as **plain paragraphs, never code blocks**
+- Body: the #1 variant, `## Creative directions`, the line `⟦carousel-link⟧`, #2 and #3 in rank order (FMT-01 to
+  FMT-04, each a complete post), the connection note(s), then `## Radar note (private)`. All as **plain paragraphs, never code blocks**
   (`.claude/references/notion-write-gotchas.md`). Ship every variant; never pre-select.
-- **Carousel: render on publish.** Keep the brief now; render with headless Chrome per
-  `visual-briefs.md` → `## Execution` only when Alex picks that post to publish (evergreen posts sit
-  for weeks). Render now only if he says he is posting soon.
+- **Creative: made on publish.** Keep the directions now. When Alex picks the post to publish, Alex also
+  directs the creative, and only then is it made (`visual-briefs.md` → *Finishing a waiting draft*). Evergreen posts
+  sit for weeks.
 - After Notion confirms, the `.state` working files may be deleted; Notion is the record.
 
 **Drip plan (guidance, one line):** ~2/week, alternating broad-appeal ↔ technical, widest-appeal

@@ -172,7 +172,7 @@ mechanic), apply **`../content-patterns/founder-showcase.md`**. It governs: esta
 the **showcase focus** (hiring / product-launch / funding / mixed — Alex can clarify it),
 the per-company **6-dimension breakdown** (who they are · problem · what's unique · culture
 · recent/funding · hiring), the recap post shape (**every company referenced — none dropped**),
-the **one-slide-per-company carousel** (Arc-4 company-spotlight grid), the **focus-driven
+**creative directions** (the one-slide-per-company grid is one option), the **focus-driven
 first comment** (one verified reference link per company — careers pages if hiring, launch/blog
 pages if product, etc.), the **contact-extraction → CRM + Apollo** flow (founders + explicitly
 called-out teammates in the crowd), and the sensitivities (**funding disclosed on stage is on the record; nothing is
@@ -261,22 +261,15 @@ When Alex gives you event input, produce:
    - **Pre→post bridge (primary version):** when a pre-event post exists, open the primary by bridging "what I expected" → "what actually happened." Content straying from the pre-event hypothesis is normal and expected; the bridge is what ties the pre/post pair together.
    - **Roundtable / panel format — ALWAYS used in at least one variant for these events:** for **multi-speaker events where all speakers are part of ONE shared conversation** (NOT separate talks/demos), always create a version structured as the **3–5 most valuable topics, each with the named speakers' perspectives** (verbatim, attributed). Minimal editorializing — get out of the way and let the operators' perspectives carry it. Rationale (Alex): "summarization and analysis can be done by anyone; the perspectives can only be found by attending — that's the unique value to share afterward."
    - **Event-type gate:** topics×perspectives is for **shared-conversation panels / roundtables only.** For **multi-presenter events** (each speaker their own talk or demo, e.g. a demo night), do NOT use it — use per-presenter / per-demo angles (what each actually built or showed).
-5. **Visual carousel brief for the Tier 2 post** — one 3-5 slide carousel
-   following the canonical pattern in `../content-patterns/visual-briefs.md`.
-   Read that file in full before drafting; pick the arc that matches the post's
-   argument structure (single-thesis field dispatch → Arc 1; change-over-time
-   observation → Arc 3; multi-perspective room dispatch → Arc 4). Append the
-   brief under the post draft with a `## Visual Brief — N-slide carousel` H2.
-   The carousel and the post ship together — they are one Content Draft, not
-   two. Run the quality gates from `visual-briefs.md` before handing the brief
-   to Alex.
+5. **Creative directions for the Tier 2 post**: two or three, in at least two forms, under a
+   `## Creative directions` H2 below the #1 variant. The idea picks the form; no form is the default.
+   Read `../content-patterns/visual-briefs.md` → *Default output* and *Option framework* first. The
+   line `⟦carousel-link⟧` follows them, where the creative is added later. No brief and no render
+   until Alex directs; carry on with the rest of the run.
 
-6. **Render the visual with Claude design** (default; rewritten 2026-09-19, YED-200). After the
-   brief is finalized AND the Content Draft is written to Notion (parent thread), render per
-   `../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) + Gemini
-   (pictorial)`: a self-contained 4:5 HTML/SVG design exported to PDF for structured visuals; Gemini
-   for pictorial imagery. Do not restate the mechanics here. The brief still ships in the Notion
-   page body as the human reference.
+6. **Make the creative after Alex's direction.** Follow `visual-briefs.md` → *Finishing a waiting draft*. For a carousel, pick the arc that matches the
+   argument (single-thesis field dispatch → Arc 1; change over time → Arc 3; several perspectives → Arc 4)
+   and run the quality gates. Render mechanics: `visual-briefs.md` → `## Execution`.
 
 **On request (or when Day 7 / Day 21 timing comes up in the conversation):**
 

@@ -14,7 +14,7 @@ Takes the transcript of Alex's own recording of an attended event (pulled from *
 **Output (v2 — YED-96):**
 - **`post_event_brief`** (the data store) — the full enhanced brief (18 sections incl. the **learnings tier**: pro-tips · best-practices · pitfalls · hot-takes · anecdotes · enriched concept glossary, + whole-quote Quote Bank + content-derived Speaker Map). Written **both** as the canonical Content Draft **and** appended to the **Event page** (`## Post-Event Brief`, pre + post side-by-side). Synthesized Step 3.7 from the conditioned transcript + roster + pre-event brief + Step 3.6 enrichment; every downstream draft references it.
 - **Knowledge-graph write-back** (Step 3.8) — 3.8a: Notion People / Companies / Topics rows created/enriched (dedup-mandatory) and relinked to the Event · 3.8b: the event + roster + topics written to the MI graph (`substrate.py ensure-event`) · 3.8c: the brief's learnings staged as first-hand claims (`substrate.py stage-claims`) · 3.8d: every unassigned topic on the event gets a theme, assigned in-session (`assign_clusters.py`). 3.8b/c/d are mandatory but **not enforced**: a skipped graph write will not fail the run. The Step 6.5 close-check counts it, so report 3.8b/c/d status explicitly in the Step 6 summary.
-- **LinkedIn post(s) + visual carousel brief → Claude-design render** (Step 4; per `visual-briefs.md` `## Execution`). **Outreach is opt-in** — only for people Alex names; otherwise skipped.
+- **LinkedIn post(s) + creative directions**, then the creative Alex picks (Step 4; per `visual-briefs.md` → *Default output*). **Outreach is opt-in** — only for people Alex names; otherwise skipped.
 - **HubSpot CRM write (Step 5.5 — GATED, opt-in).** Pre-event research already wrote the named speakers, hosts and sponsors (YED-282); this step enhances those records with a post-event Note and adds people Alex met. Selective (only people Alex actually engaged or is deliberately pursuing — not the whole roster), dedup-first, **create-once** (Notes for existing contacts, never field-merge), behind a confirmation gate. Default: skip. See `docs/archive/proposals/post-event-hubspot-step.md`.
 - All drafts in `needs_review`, Event Phase = `post_event`, linked to the Notion Event row.
 
@@ -188,8 +188,8 @@ Before conditioning, classify the event format from the transcript + event name:
   **establish the showcase FOCUS first** (hiring / product-launch / funding / mixed —
   ask Alex to clarify the purpose if ambiguous; it drives everything downstream);
   Step 3.7's brief becomes the **per-company 6-dimension breakdown**; Step 4's content-correspondent
-  produces the **showcase recap** (**every company referenced — none dropped**) **+ one-slide-per-company
-  carousel** (not a single-thesis room report) **+ a focus-driven first comment** (one verified
+  produces the **showcase recap** (**every company referenced — none dropped**) **+ creative
+  directions** (the one-slide-per-company grid is one option; not a single-thesis room report) **+ a focus-driven first comment** (one verified
   reference link per company — careers pages if hiring, launch/blog/feature pages if product, etc.);
   the contact-extraction pass captures **founders + explicitly called-out teammates in the crowd**
   → CRM + an **Apollo enrichment CSV**. Enforce the showcase sensitivities: **funding a founder discloses
@@ -433,10 +433,10 @@ other people. Recording/consent rules: visual-briefs.md. If absent, the draft fl
 [PERSONALITY LINE NEEDED: …] instead of inventing one.]
 ```
 
-content-correspondent then runs its standard logic per `.claude/skills/content-correspondent/SKILL.md`: bucket-sorts contacts, drafts Tier 1 comment + Tier 2 post + visual carousel brief + bucket A/B outreach DMs. Its "structured notes if the session was recorded; use for direct quotes from speakers" input is this block: the conditioned quote bank is the only verbatim quote source.
+content-correspondent then runs its standard logic per `.claude/skills/content-correspondent/SKILL.md`: bucket-sorts contacts, drafts Tier 1 comment + Tier 2 post + creative directions + bucket A/B outreach DMs. Its "structured notes if the session was recorded; use for direct quotes from speakers" input is this block: the conditioned quote bank is the only verbatim quote source.
 
 **v2 output set + gates (YED-96):**
-- **Canonical outputs = the brief (Steps 3.7–3.8) + LinkedIn post(s) + the visual carousel brief → Claude-design render.** These always run.
+- **Canonical outputs = the brief (Steps 3.7–3.8) + LinkedIn post(s) + two or three creative directions.** These always run. The creative itself is made after Alex picks and steers a direction; the idea picks its form (`visual-briefs.md` → *Default output*).
 - **Outreach is OPT-IN, not default.** Do NOT auto-draft bucket A/B DMs. Generate outreach **only for people Alex explicitly names** for this event (captured via the `steering-interview` "person you want to land well with" answer). Free-LinkedIn connection-message limits make blanket outreach low-yield. Default: skip and note "outreach skipped — none flagged."
 - **Attribution → public-content HARD GATE (the one irreversible failure — YED-96 R3):** a quote may be used **verbatim in a draft that @-tags a person ONLY if it is HIGH-confidence** in the conditioned quote bank. MED / low-confidence quotes → paraphrase, drop the tag, or exclude. A clean-looking transcript must not let a misattributed line reach a post that tags the wrong person.
 - **Quote-safety framing:** the brief is *permissive capture*; the post is *gated publish* — stance-license earned (post-event = high), Rule-12 source-check on thesis claims, confidence tags enforced (`content-style-guide.md` / `content-anti-patterns.md`).
@@ -459,7 +459,7 @@ Connection notes and DMs skip this loop. Every other public post runs the full l
 
 ## Step 4.5 — Output check (quote + source), before anything reaches Notion — YED-259
 
-Public copy only (posts, first comment, carousel copy); DMs skip this. The check is evidence for Alex's review, not a gate: every draft still lands as `needs_review`, with the verdict on top.
+Public copy only (posts, first comment, creative directions, and later the text of the creative Alex picks, before its final); DMs skip this. The check is evidence for Alex's review, not a gate: every draft still lands as `needs_review`, with the verdict on top.
 
 1. **Write the inputs to local files** in `$WD` (Step 1): each public draft *with its first comment and sources*, and the Step 3.7 `post_event_brief` (speaker map, quote bank, evidence). A check that can't see the sources reports false "unsourced" fails (validated 2026-10-15).
 2. **Run the deterministic pass** for each draft file:
@@ -475,7 +475,7 @@ Once content-correspondent returns drafts and Step 4.5 has checked them, the par
    - `run`: the event name · `manifest`: `.claude/.state/notion-manifests/<event-slug>.json` (gitignored; reused across reruns of this event)
    - one `create` operation per draft into Content Drafts (`parent: {"data_source_id": "6c24c9f5-66c9-4eed-a61d-3f9b87c3f775"}`), `key` = `draft:<event-slug>:<content-type>:<n>`, `dedup` = the draft title, `frozen_statuses: ["scheduled", "published"]`
    - `properties`: `Content Type` per draft (linkedin_post_post, linkedin_dm_speaker, linkedin_dm_host, …) · `Event Phase` = `post_event` · `Content Status` = `needs_review` · `Platform` = `linkedin` · `Event` relation = Notion Event URL · `People` relation = matched People rows · `Goal` + `Target` per `content-patterns/goal-tagging.md`
-   - `content`: the draft as plain paragraphs (never code blocks; `notion-write-gotchas.md`), starting with the Step 4.5 `Checks:` callout
+   - `content`: the draft as plain paragraphs (never code blocks; `notion-write-gotchas.md`), starting with the Step 4.5 `Checks:` callout. Every post draft also carries `## Creative directions` below the #1 variant, then the line `⟦carousel-link⟧`, where the chosen creative is added later
    - **Updates to existing pages** (e.g. a People enrich from Step 3.6 / 3.8a, the Event row): `update` with the bare-UUID `page_id` (gotcha o), `key` = `person:<slug>:enrich-<YYYY-MM-DD>` (or `<type>:<slug>:<purpose>-<date>`), properties only by default. **List every pre-existing page the payload updates in top-level `allowed_page_ids`**; the validator and the writer refuse an update to any page that is in neither the manifest nor that list. Never Email / Phone / Phone Number from a transcript or roster (ADR-9 tier 1); the validator refuses them on People unless the op carries `"alex_provided": true`.
    - **Body edits** (rare here): the writer edits only at parent-chosen `⟦markers⟧` (it does not use `insert_content`). Use `content_updates` on a marker, as in `/event-deep-research` Step 4: insert a dated section before `⟦/research-log⟧`; on a legacy page without the marker, `old_str` = the exact stored last block (≥20 chars) and `new_str` = that block + the section + `⟦/research-log⟧`.
 2. **Validate:** `python3 .claude/scripts/notion_payload.py <payload>` must print `VALID`. Fix the payload, never the validator.
@@ -560,10 +560,11 @@ Evergreen, one-per-presenter teardown posts built from the `post_event_brief` + 
 Finals reach the laptop and phone through Google Drive, not git: no live sync between machines, and no content PR
 (the YED-461 branch-and-PR path existed only to move finals off the mini; ADR-20 retires it).
 
-1. **Carousels publish themselves.** Step 4's `render_carousel.py` copies every passing render into
+1. **Carousels publish themselves**, once Alex has directed one and the final is rendered. Until then mark
+   `carousel-pr` `skipped --reason "waiting for Alex's direction"`. `render_carousel.py` copies every passing render into
    `My Drive/ESEP Finals/<event folder>/<UTC stamp>-<host>/` and prints it as `publish.dest`. A render whose
    `publish` block says `"ok": false` failed: report the error, never work around it.
-2. **Publish any other final by name** (a debrief page, a Stack Card; never a transcript, recording or folder):
+2. **Publish any other final by name** (a graph or diagram, a debrief page, a Stack Card; never a transcript, recording or folder):
    `python3 .claude/scripts/publish_finals.py <file>... [--event "<MM DD YY Event>"]`. Files outside
    `Event Content/<event>/` need `--event`.
 3. Carry each `dest` into the Step 6 summary. A lite run or a run with no render says "nothing published".
@@ -599,7 +600,7 @@ Routing (3.8e): [N Linear issues (C created · M matched) · P Project Ideas row
 Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE or MISATTRIBUTED finding]
 Drafts created: N  (notion-writer: created C · skipped S · failed F · manifest <path>)
   - Tier 1 comment: [Notion URL]
-  - Tier 2 post + visual brief: [Notion URL]
+  - Tier 2 post + creative directions ([forms]; waiting for Alex / chosen: [form]): [Notion URL]
   - Bucket A outreach: N drafts
   - Bucket B outreach: N drafts
 

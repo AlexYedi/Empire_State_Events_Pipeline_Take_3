@@ -40,8 +40,8 @@ shape, voice rules, and gating conditions come from there.
 
 Also read `../content-patterns/visual-briefs.md` in full. The carousel-as-narrative
 spec, the four arcs, the universal slide requirements, and the quality gates
-come from there. The required arc for pattern-synthesis output is **Arc 2 —
-Thesis A → Thesis B → Tension → Take → Invitation**.
+come from there. When Alex picks a carousel, the arc for pattern-synthesis is
+**Arc 2 — Thesis A → Thesis B → Tension → Take → Invitation**.
 
 Everything below assumes both files have been loaded.
 
@@ -135,10 +135,12 @@ differ in a meaningful way, not just wording:
 All three variants must pass the voice rules: name names, no throat-clearing, first
 person singular, specific over clever, no consultant-ese.
 
-### Step 6b — Draft the visual carousel brief
+### Step 6b — Offer creative directions, then draft the brief
 
-Every synthesis post ships with a visual carousel brief. This step is **not
-optional**. Read `../content-patterns/visual-briefs.md` in full before drafting.
+Every synthesis post ships with supporting creative, and the idea picks its form. Read
+`../content-patterns/visual-briefs.md` → *Default output* and *Option framework*, put two or three
+directions on the draft under `## Creative directions`, and continue to Step 7. No brief or render until Alex
+directs. **The rest of this step applies when Alex picks a carousel.**
 
 The default arc for pattern-synthesis output is **Arc 2 — Thesis A → Thesis B →
 Tension → Take → Invitation** because the post structure already maps onto this
@@ -177,20 +179,15 @@ Produce the carousel brief in the output schema defined at the bottom of
 
 If any gate fails, redraft before moving to Step 6c.
 
-### Step 6c — Render the carousel with Claude design (default; rewritten 2026-09-19, YED-200)
+### Step 6c — Make the creative (after Alex's direction)
 
-After the brief passes Step 6b's quality gates AND Step 8 writes the Content Draft to Notion, render
-the carousel per `../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) +
-Gemini (pictorial)`: Claude authors a self-contained 4:5 HTML/SVG design and exports it to PDF. **Do
-not restate the mechanics here**; that section is the one source of truth.
+Follow `../content-patterns/visual-briefs.md` → *Finishing a waiting draft*, including the rough, the stop for
+Alex's notes and the check on the creative's text. If the form is a carousel, this also applies:
 
 **Critical for pattern-synthesis: frame parallelism is load-bearing.** Slides 1 and 2 (Thesis A and
 Thesis B) MUST share a visual frame exactly: same quote placement, same attribution layout, same type
 hierarchy (one shared CSS class for both slides). Frame parallelism is the editorial choice. Without
 it, the reader concludes one thesis is more important than the other.
-
-The brief still lives in the Notion page body as a human-readable reference; the render runs
-alongside it, not instead of it.
 
 ### Step 7 — Draft speaker/host DMs (sub-outputs)
 For each speaker or host whose thesis anchors the post (typically 2-4 people total
@@ -219,10 +216,9 @@ Create a Content Draft via `notion-create-pages` targeting data source
   from both events.
 - **Topics relation:** JSON-array-string of the union of related topics from both
   briefs.
-- **Body:** All three variants, clearly labeled "Variant 1", "Variant 2" and "Variant 3," followed
-  by the **Step 6b carousel brief under a `## Visual Brief — N-slide carousel`
-  H2** (Arc 2 — required for synthesis posts; see `../content-patterns/visual-briefs.md`
-  for the canonical output schema), followed by the per-person DM drafts under
+- **Body:** the #1 variant, its **Step 6b directions under `## Creative directions`**, the line
+  `⟦carousel-link⟧` (the finished creative goes there: `visual-briefs.md` → *Finishing a waiting draft*), then
+  the other two variants in rank order, clearly labeled, followed by the per-person DM drafts under
   a "Speaker/Host DMs" header.
 
 Follow `.claude/references/notion-write-gotchas.md` exactly:
@@ -271,6 +267,5 @@ Return to Alex:
 - `../content-patterns/two-thesis-synthesis.md` — text pattern definition
   (required reading every invocation).
 - `../content-patterns/visual-briefs.md` — carousel-as-narrative visual pattern
-  (required reading every invocation; Arc 2 is the required arc for synthesis
-  posts).
+  (required reading every invocation; Arc 2 when Alex picks a carousel).
 - `.claude/references/notion-schema.md` (schema, write order) + `notion-write-gotchas.md` (property formats).

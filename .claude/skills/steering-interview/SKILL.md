@@ -62,7 +62,7 @@ picking between options). Alex may answer any subset, or skip entirely.
 
 > **Quick steer before I research [DELIVERABLE] — anything to aim me? (answer any, or "skip")**
 > 1. **Content** — anything you want it to say, include, or avoid? A take you're forming, a stat, an angle, a point to make (or NOT make)?
-> 2. **Structure / format** — any format preference for this one? (carousel vs single, short vs long, a specific hook, lead with X.)
+> 2. **Structure / format** — any format preference for this one? (the creative: graph, diagram, carousel, photo, video; short vs long, a specific hook, lead with X.)
 > 3. **Additional research** — anything to dig deeper on? A person, company, source, claim, or angle to research harder than the default. *(This one steers the fan-out — it must land before research.)*
 > 4. **Anything else** — context from something you read / built / attended, a relationship or goal tied to this, a person you want to land well with, where your thinking has moved. *(The one that makes your voice more informed over time.)*
 > 5. **Audience** — who is this primarily for? Which segment(s) — remote/excluded builder, time-constrained practitioner, aspirant/outsider, GTM peer, hiring manager, speakers/hosts — and any specific reader or outcome you're aiming at?
