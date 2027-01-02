@@ -44,6 +44,7 @@ Database reads go through `spine_client.py` only (invariant 1). REST paths need 
 | Job | LaunchAgent | Schedule | State |
 |---|---|---|---|
 | `smoke` | `com.esep.runner-smoke` | none (fire with `launchctl kickstart gui/$(id -u)/com.esep.runner-smoke`) | ALL PASS under launchd 2026-11-11 19:26Z (runner checkout, `a0d47ed`) |
+| `upkeep` | `com.esep.upkeep` | daily 04:15 local | YED-673. `upkeep.py backup --upload`: the files that exist only on the mini (email history, sweeps, market briefs, telemetry, the factory's `runs.sqlite`; no secrets) to the private R2 bucket under `mini-backup/`, 7 weekday files and 12 month files, each read back after sending; see "Backup of mini-only files". Then `upkeep.py rotate --apply`: run logs older than 30 days (180 for jobs that run once a day) and the remote-control log above 50 MB. Without the flags both only report. Not installed until Alex approves |
 | `reconcile` | `com.esep.nightly-reconcile` | 05:00 local (ET) daily | installed 2026-11-11 on Alex's yes; first run 2026-11-12 05:00 ET (check: YED-399) |
 | `sync` | `com.esep.sync-inputs` | hourly, and once at load | YED-395; see "Laptop input sync" below |
 | `sweep` | `com.esep.daily-sweep` | 05:30 local (ET) daily | first scheduled job that runs a model (YED-384). `theme-sweep.sh`: `sweep_seed.py` → top 3 themes → `claude -p --agent theme-sweeper` (WebSearch + WebFetch only, `dontAsk`, no MCP) → `sweep_manifest.py`. Writes only `.claude/.state/sweeps/<date>/` (gitignored). Each theme has a 9-minute wall-clock limit (`run_limited.py`, YED-673; override `SWEEP_TIMEOUT_S`): a stuck theme is stopped, the others still run, and the job exits 1, which alerts. Start `run_limited.py` with `/usr/bin/python3`: under any other Python, macOS asks for `claude`'s folder access in that Python's name, and the prompt blocks every later job (2 Jan, YED-713). The email and inbox jobs also call `claude` and have no limit yet. Dry run on the laptop 2026-11-12: 1 theme, 43 turns, 13/13 items valid. Installed and running daily |
@@ -179,6 +180,17 @@ deliberately rather than synced both ways. So:
   `restrict,command="$HOME/.local/bin/rrsync-esep -ro $HOME/.claude/projects/-Users-sameoldexpressions-Documents-GitHub-Empire-State-Events-Pipeline-Take-3/memory" <contents of esep_memory.pub>`
   to `~/.ssh/authorized_keys`. That key can read that one folder and nothing else. Revoke: delete the line. With no key,
   the step logs `SKIP`.
+
+## Backup of mini-only files (YED-673)
+
+- **In it:** email subjects, senders' names and domains, short extracts, the log of refused writes (`pii-refusals.jsonl`), sweeps, market briefs,
+  telemetry, the factory's run database. **Not in it:** message bodies (`email/runs/`), `.env`, Gmail and Slack tokens.
+- **Where:** the R2 bucket of the document library, so anyone with that key can read it. Cloudflare encrypts it at rest; we add no key.
+  Weekday files last a week, month files a year. A night with something missing goes to `partial.tar.gz` and alerts.
+- **Restore:** download `mini-backup/daily/<n>-<day>.tar.gz` from the Cloudflare dashboard, unpack it into an empty folder, and run
+  `sqlite3 private/factory/runs.sqlite "pragma integrity_check"`. Then copy `.claude/` into the runner checkout and `private/` into
+  `~/Developer/esep-private/`. Make new tokens.
+- `gate-watch` also alerts when Remote Control has no connection (two looks, 20 s apart), with the restart command.
 
 ## Daily parity check (YED-411 step 6)
 

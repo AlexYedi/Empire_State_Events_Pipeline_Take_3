@@ -7,11 +7,12 @@
 Nothing else says so: alert.py only speaks when a job ends badly, and the cloud heartbeat only when the whole mini is
 silent. On 25-29 Dec five daily jobs did not run, and on 11-18 Dec one sweep sat for 7.2 days; neither raised an alert.
 
-Two checks from files that already exist (the schedules in ~/Library/LaunchAgents and the run-job.sh logs), and one of
-the screen:
+Two checks from files that already exist (the schedules in ~/Library/LaunchAgents and the run-job.sh logs), and two of
+the mini as it is now:
   missed   a job with one fixed time (daily or weekly) has no log that starts at or after its latest due time, GRACE_MIN
            later. Only the latest due time counts, and any later run clears it, by hand or not.
   stuck    a job's newest log has no end line STUCK_H after it started. Covers every run-job.sh job.
+  remote   Remote Control is installed but holds no connection to port 443 (two looks, 20 s apart).
   dialog   a macOS dialog has been open for DIALOG_MIN. On 2 Jan a folder-permission prompt nobody saw stopped the sweep
            and then the email channel (YED-713). Alerts once a day per dialog, naming what it asks when the log says.
 Jobs that run many times a day are not checked for "missed": email has its own heartbeat, and build-dispatch feeds the
@@ -172,6 +173,26 @@ def check_dialog(now, run=ask):
             "Privacy & Security.")
 
 
+def check_remote(now, run=ask, pause=time.sleep, agents=AGENTS):
+    """(key, sentence) when Remote Control is installed but no process of it holds a connection to port 443. launchd
+    restarts one that died, not one that is alive and cut off, as on 3 Dec (YED-550)."""
+    if not (agents / "com.esep.remote-control.plist").exists():
+        return None
+    for attempt in range(2):   # a reconnect takes seconds: look twice before saying anything
+        if attempt:
+            pause(20)
+        try:
+            pids = run("/usr/bin/pgrep", "-f", "claude remote-control").split()
+            if pids and run("/usr/sbin/lsof", "-a", "-nP", "-p", ",".join(pids), "-iTCP:443", "-sTCP:ESTABLISHED", "-t").strip():
+                return None
+        except subprocess.CalledProcessError as err:
+            if err.returncode != 1:   # 1 = found nothing; anything else = the check itself failed
+                raise
+    return (f"remote-control:{now.astimezone():%Y%m%d}",
+            "Remote Control on the mini has no connection, so sessions from the phone can't reach it. To restart it, over "
+            "ssh esep-mini: launchctl kickstart -k gui/$(id -u)/com.esep.remote-control")
+
+
 def say(moment):
     return f"{moment.astimezone():%a %d %b %H:%M}"
 
@@ -233,14 +254,15 @@ def load_state(path):
         return []
 
 
-def check(args, send=alert.slack_dm, agents=AGENTS, logs=LOGS, dialog=check_dialog):
+def check(args, send=alert.slack_dm, agents=AGENTS, logs=LOGS, dialog=check_dialog, remote=check_remote):
     now = datetime.fromisoformat(args.at.replace("Z", "+00:00")) if args.at else datetime.now(timezone.utc)
     jobs, found, problems = survey(agents, logs, now)
     if not args.at:   # the screen can only be read as it is now
-        try:
-            found = [f for f in [dialog(now)] if f] + found
-        except Exception as err:   # never at the cost of the job checks
-            problems.append(f"screen not readable ({type(err).__name__})")
+        for look, name in ((remote, "Remote Control"), (dialog, "screen")):
+            try:
+                found = [f for f in [look(now)] if f] + found
+            except Exception as err:   # never at the cost of the job checks
+                problems.append(f"{name} not readable ({type(err).__name__})")
     sent = load_state(args.state) if args.state else []
     new = [f for f in found if f[0] not in sent]
     print(f"missed-runs: {len(jobs)} jobs, {len(found)} late, stuck or waiting, {len(new)} new")
@@ -253,6 +275,29 @@ def check(args, send=alert.slack_dm, agents=AGENTS, logs=LOGS, dialog=check_dial
         if accepted and args.state:
             Path(args.state).write_text(json.dumps((sent + accepted)[-500:]))
     return 14 if problems else 0
+
+
+def remote_cases(expect, agents, now):
+    def remote(pids, *connected):
+        looks, waits = list(connected), []
+        def run(program, *_args):
+            if pids == "broken":
+                raise subprocess.CalledProcessError(2, program)
+            out = pids if program.endswith("pgrep") else looks.pop(0)
+            if not out:
+                raise subprocess.CalledProcessError(1, program)
+            return out
+        return check_remote(now, run, waits.append, agents), waits
+    expect("Remote Control not installed: nothing to check", remote("", "")[0] is None)
+    (agents / "com.esep.remote-control.plist").write_bytes(plistlib.dumps({"Label": "com.esep.remote-control"}))
+    expect("Remote Control connected, or back within 20 s: fine", remote("36\n", "36")[0] is None and remote("36\n", "", "36") == (None, [20]))
+    expect("Remote Control alive but cut off, or not running: reported", "kickstart -k" in remote("36\n", "", "")[0][1] and remote("")[0] is not None)
+    try:
+        remote("broken")
+        expect("a check that fails is not taken for a lost connection", False)
+    except subprocess.CalledProcessError:
+        expect("a check that fails is not taken for a lost connection", True)
+    (agents / "com.esep.remote-control.plist").unlink()
 
 
 def selftest():
@@ -319,7 +364,7 @@ def selftest():
                 if answer == "raise":
                     raise OSError
                 return answer
-            return check(args, send, agents, logs, lambda _now: None)
+            return check(args, send, agents, logs, lambda _now: None, lambda _now: None)
 
         expect("Slack down: exit 14, nothing marked as sent", run("raise") == 14 and not state.exists())
         expect("sent once, then quiet", run("Slack DM") == 0 and run("Slack DM") == 0 and len(calls) == 2)
@@ -340,7 +385,7 @@ def selftest():
         (logs / "email-20261224T130000Z.log").rmdir()
         (agents / "com.esep.bad.plist").write_text("not a plist")
         expect("an unreadable schedule is exit 14", run("Slack DM") == 14)
-        expect("no schedules at all is exit 14", check(args, None, Path(tmp) / "none", logs, lambda _now: None) == 14)
+        expect("no schedules at all is exit 14", check(args, None, Path(tmp) / "none", logs, lambda _now: None, lambda _now: None) == 14)
 
         # The 2 Jan prompt, as the mini's own log recorded it.
         logged = ("2027-01-02 05:30:10.840 Df tccd[3445:27ec2a] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=172.5455, "
@@ -373,13 +418,15 @@ def selftest():
         expect("a program path with spaces is kept whole", "Other App.app wants" in prompt_text(later.split("\n")[1]))
         expect("ps times", [seconds_open(t) for t in (" 00:05", "02:20:09", "04-00:47:54")] == [5, 8409, 348474])
 
+        remote_cases(expect, agents, utc("2027-01-02T11:15"))
+
         def broken(_now):
             raise OSError
         os.remove(agents / "com.esep.bad.plist")
         calls.clear()
         state.unlink()
         args.state = str(state)
-        code = check(args, lambda t, b: calls.append(b) or "Slack DM", agents, logs, broken)
+        code = check(args, lambda t, b: calls.append(b) or "Slack DM", agents, logs, broken, lambda _now: None)
         expect("an unreadable screen is exit 14, and the job findings still go out", code == 14 and len(calls) == 1)
     print(f"selftest: {sum(results)}/{len(results)} passed")
     return 0 if all(results) else 1

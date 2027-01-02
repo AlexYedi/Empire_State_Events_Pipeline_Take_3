@@ -159,6 +159,11 @@ case "$JOB" in
                     || { [[ $RC -eq 255 ]] && echo "sync SKIP: laptop unreachable (asleep / off Tailscale); next hour retries" \
                                            || echo "sync FAIL rc=$RC: a real error, read this log"; }; }
     ;;
+  upkeep)
+    # YED-673: backup first; logs are trimmed even when it fails, and either failure alerts.
+    "$PY" ops/mini-runner/upkeep.py backup --upload; RC=$?
+    "$PY" ops/mini-runner/upkeep.py rotate --apply || { TRC=$?; [[ $RC -eq 0 ]] && RC=$TRC; }
+    ;;
   reconcile)
     # Read-only (reconcile.py writes nothing to any database). Only output: the gitignored queue file + this log.
     # Inventories come from the laptop mirror when one exists (best-effort fresh pull first), else this checkout.
