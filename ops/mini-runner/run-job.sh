@@ -184,8 +184,10 @@ case "$JOB" in
 (d) hostname   -> PASS only if exactly esep-mini.
 End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS or SMOKE: FAIL (<which>)."
     RC=$?
-    # claude exits 0 whatever the checks said (YED-680): only a verdict line of its own makes this a pass.
-    [[ $RC -eq 0 ]] && ! grep -qE '^[*` ]*SMOKE: ALL PASS[*`. ]*$' "$LOG" && { echo "no line says the smoke test passed"; RC=15; }
+    # claude exits 0 whatever the checks said (YED-680): only a verdict line of its own makes this a pass, and only the
+    # last one counts, so an early ALL PASS can't hide a later FAIL (YED-712).
+    [[ $RC -eq 0 ]] && ! grep -E '^[*` ]*SMOKE:' "$LOG" | tail -1 | grep -qE '^[*` ]*SMOKE: ALL PASS[*`. ]*$' && \
+      { echo "the last SMOKE: line does not say the smoke test passed"; RC=15; }
     ;;
   sweep)
     # YED-384: daily theme sweep, the first scheduled job that runs a model. Read-only: the theme-sweeper agent holds
