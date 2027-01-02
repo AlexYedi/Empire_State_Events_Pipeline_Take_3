@@ -28,7 +28,7 @@ record() { "$PY" "$EC" lane-run --run "$RUN" --started "$STARTED" --exit "$1" --
 OUT="$("$PY" "$EC" fetch --mode "$MODE")"; RC=$?
 RUN="${OUT##*$'\n'}"
 if [[ $RC -ne 0 && $RC -ne 10 ]]; then
-  RUN=""; STEPS+=(fetch); record $RC
+  RUN=""; STEPS+=(fetch); record $RC || echo "   the run was not recorded in lane_run either"
   echo "EMAIL: fetch failed (exit $RC)"; exit $RC
 fi
 echo "-- run $RUN"

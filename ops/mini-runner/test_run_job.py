@@ -108,6 +108,8 @@ CASES = [
     ("smoke that only mentions the pass phrase: 15",
      dict(job="smoke", env={"CLAUDE_SAYS": "I can't report SMOKE: ALL PASS because (b) failed"}), 15, ["smoke 15"]),
     ("email that read mail: 0", dict(job="email"), 0, ["email-steps 0", "email 0"]),
+    ("email whose fetch fails, and its run record too: the fetch code", dict(job="email", env={"FETCH_RC": "3", "LANE_RC": "1"}), 3,
+     ["email 3"]),
     ("email with nothing to read: skip", dict(job="email", env={"FETCH_RC": "10"}), 0, ["email skip"]),
     ("email whose routing fails: 7", dict(job="email", env={"ROUTE_RC": "1"}), 7, ["email 7"]),
     ("exit 14 from any other job is an ordinary failure", dict(job="parity", env={"PARITY_RC": "14"}), 14, ["parity 14"]),
