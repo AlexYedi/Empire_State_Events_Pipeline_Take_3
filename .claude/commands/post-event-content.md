@@ -638,11 +638,11 @@ still `SKIPPED`, not an error.
 
 Transcript source: [Supercut <public_id> — title / ElevenLabs file / manual paste]
 Close-check (6.5): [PASS / FAIL n — items]
+Attendance (Step 1): [in_room / live / later / no / not answered: graph steps held]
 Graph write-back (3.8b/3.8c): [ensure-event ok / claims staged N / skipped: reason]  (counted by the close-check)
 Theme assignment (3.8d): [N assigned · M none-fits / skipped: reason], followed by one line per topic: "topic → theme (confidence)" or "topic → none fits (reason)"
 Routing (3.8e): [N Linear issues (C created · M matched) · P Project Ideas rows · S stories (local) / skipped: reason]
 Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE or MISATTRIBUTED finding]
-Attendance (Step 1): [in_room / live / later / no / not answered: graph steps held]
 Drafts created: N  (notion-writer: created C · skipped S · failed F · manifest <path>)
   - Tier 1 comment: [Notion URL]
   - Tier 2 post + creative directions ([forms]; waiting for Alex / chosen: [form]): [Notion URL]
