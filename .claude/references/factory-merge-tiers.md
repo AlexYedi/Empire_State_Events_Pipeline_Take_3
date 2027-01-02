@@ -3,11 +3,11 @@
 How a pull request to `main` gets merged. The policy is `.github/factory-tiers.json`; the gate
 is the `factory-gate` workflow, which runs the shared core from `AlexYedi/alex-factory`.
 
-| Tier | What it covers | Who approves |
+| Tier | What it covers | Gate review (Alex approves every tier) |
 |---|---|---|
-| T0 | Text in `docs/adr/*.md`, `docs/specs/*.md`, `docs/proposals/*.md`, `docs/bakeoff/**/*.md`, `docs/history.md` | Alex approves and merges. No model review |
-| T1 | `.claude/scripts/**`, `.claude/skills/**`, `.claude/commands/**`, `.claude/references/*.md` | Alex approves and merges, with a model review as advice |
-| T2 | Everything else, and any guard, gate, PII, writer, spine, SQL or `.github` change; the policy docs (`agent-routing.md`, `factory-merge-tiers.md`, `platform-constraints.md`); and every `.claude/scripts` file a Mac mini job runs | Alex approves and merges |
+| T0 | Text in `docs/adr/*.md`, `docs/specs/*.md`, `docs/proposals/*.md`, `docs/bakeoff/**/*.md`, `docs/history.md` | None beyond the required checks |
+| T1 | `.claude/scripts/**`, `.claude/skills/**`, `.claude/commands/**`, `.claude/references/*.md` | A model review, as advice. The factory App may also approve, which doesn't replace Alex |
+| T2 | Everything else, and any guard, gate, PII, writer, spine, SQL or `.github` change; the policy docs (`agent-routing.md`, `factory-merge-tiers.md`, `platform-constraints.md`); and every `.claude/scripts` file a Mac mini job runs | The same model review, and the verdict stays BLOCK until Alex has approved that commit |
 
 No tier auto-merges (YED-560, decision 3): every merge to `main` is Alex's click. What GitHub
 enforces, on every path since YED-664, is his approval. Before, T0 and T1 paths had no owner, and the agent account merged
@@ -58,6 +58,8 @@ Rules for agents opening PRs:
   `test_factory_tiers.py` fails otherwise. It also fails when Alex isn't a path's only owner.
 
 - Keep a PR to one tier when you can. A mixed PR takes the highest tier it touches.
+- A PR from Alex's own account can't get his approval, so it needs the admin bypass, now on every path. The bypass also
+  skips the required checks: wait for `scan` and `factory-tests` to be green first.
 - A new script, skill, reference or command is T2 even inside a T1 folder. Land it first, then iterate at T1.
 - A model BLOCK on a commit is sticky and is advice to Alex, not a lock. Fix the code and push; don't ask for an override.
 - If the gate says `blocklist_unconfigured`, `policy_invalid` or a token error, stop and report.

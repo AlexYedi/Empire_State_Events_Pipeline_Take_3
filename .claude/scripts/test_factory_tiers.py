@@ -7,8 +7,8 @@ Three checks over every tracked file:
      .github/factory-tiers.json only set how deeply the gate reviews a path, so they may differ.
      Exactly one owner: with two, GitHub accepts either one's approval.
   2. Every .claude/scripts file a Mac mini job runs (named in ops/mini-runner/) is T2. Those
-     scripts run beside .env, so a change to one needs Alex's approval.
-  3. The guard, PII, writer, check and SQL paths in MUST_BE_T2 are T2, so an edit to the policy file can't
+     scripts run beside .env, so a change to one gets the full gate review.
+  3. The guard, PII, writer, SQL, grading and policy paths in MUST_BE_T2 are T2, so an edit to the policy file can't
      quietly drop them to the lighter review.
 
 The glob translation is copied from alex-factory's factory/risk_tier.py (pinned a86f07d) so the
@@ -32,7 +32,13 @@ HARD_T2 = [
 MUST_BE_T2 = [
     ".claude/scripts/*pii*", ".claude/references/pii-*", ".claude/scripts/*gate*", ".claude/scripts/lint_*",
     ".claude/scripts/check_*", ".claude/scripts/spine_*", ".claude/scripts/*_write*.py", ".claude/scripts/notion_*",
-    ".claude/scripts/test_*.py", ".claude/evals/**", "supabase/**", "**/*.sql",
+    ".claude/scripts/inbox_boundary.py", ".claude/scripts/output_checks.py", ".claude/scripts/vault.py",
+    ".claude/references/spine-boundary-allowlist.json", "supabase/**", "**/*.sql",
+    # What grades an agent's work, and the policy docs agents follow.
+    ".claude/scripts/test_*.py", ".claude/evals/**", ".claude/scripts/fixtures/**", ".claude/skills/*/fixtures/**",
+    ".claude/references/*judge*.md", ".claude/commands/judge-build.md", ".claude/references/style/registry.yaml",
+    ".claude/references/style/rank-rubric.md", ".claude/references/agent-routing.md",
+    ".claude/references/factory-merge-tiers.md", ".claude/references/platform-constraints.md",
 ]
 SCRIPT_REF = re.compile(r"\.claude/scripts/([A-Za-z0-9_]+\.py)")
 
@@ -155,7 +161,9 @@ def main():
     failed = False
 
     paths = tracked_files(ROOT)
-    bad = unowned(paths, rules, owner)
+    # The made-up paths catch a rule for files that don't exist yet.
+    bad = unowned(paths + ["new.txt", "new/a/b.py"], rules, owner) + [
+        f"(rule {n})" for n, (_, owners) in enumerate(rules, 1) if owners != ["@" + owner]]
     if bad:
         failed = True
         print(f"FAIL: {len(bad)} of {len(paths)} paths don't have @{owner} as their only owner in CODEOWNERS:")
@@ -168,7 +176,7 @@ def main():
         failed = True
         print(f"FAIL: guard paths that are not T2: {', '.join(low)}")
     else:
-        print("pass: every guard, PII, writer, check and SQL path is T2")
+        print("pass: every path in MUST_BE_T2 is T2")
 
     scripts = mini_scripts(ROOT)
     loose = [s for s in scripts if gate_tier(f".claude/scripts/{s}", policy) != 2]
