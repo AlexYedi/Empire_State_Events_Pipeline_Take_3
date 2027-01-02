@@ -131,6 +131,9 @@ sync_memory() {
     --extra "$HOME/.claude/projects/-Users-sameoldexpressions/memory"
 }
 
+# YED-680: set NORESULT=1 when a run exits 0 without having done its work. alert.py is then told `skip`, so the run
+# can't close the issue of an earlier, real failure.
+NORESULT=""
 case "$JOB" in
   sync)
     # One sync at a time: /freshen and the hourly launchd run can overlap. Wait up to 90 s; a lock older than
@@ -145,11 +148,11 @@ case "$JOB" in
       RC=$?
     else
       echo "sync: another sync still holds $LOCK after 90 s; skipping this run (exit 0, no alert)"
-      RC=0
+      RC=0; NORESULT=1
     fi
     if (( GOT )) && [[ $RC -ne 255 ]]; then   # no lock: skip the private and memory syncs too
-      sync_private; PRC=$?; [[ $PRC -eq 255 ]] && PRC=0; [[ $RC -eq 0 && $PRC -ne 0 ]] && RC=$PRC
-      sync_memory;  MRC=$?; [[ $MRC -eq 255 ]] && MRC=0; [[ $RC -eq 0 && $MRC -ne 0 ]] && RC=10
+      sync_private; PRC=$?; [[ $PRC -eq 255 ]] && { PRC=0; NORESULT=1; }; [[ $RC -eq 0 && $PRC -ne 0 ]] && RC=$PRC
+      sync_memory;  MRC=$?; [[ $MRC -eq 255 ]] && { MRC=0; NORESULT=1; }; [[ $RC -eq 0 && $MRC -ne 0 ]] && RC=10
     fi
     (( GOT )) && { [[ $RC -eq 0 ]] && echo "sync OK: $(find "$INPUTS" -type f | wc -l | tr -d ' ') files in $INPUTS" \
                     || { [[ $RC -eq 255 ]] && echo "sync SKIP: laptop unreachable (asleep / off Tailscale); next hour retries" \
@@ -197,6 +200,7 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     INBOX_WATCH_DIR="$INPUTS/.claude/.state/inbox" INBOX_MANIFEST_DIR="$INPUTS/.claude/.state/notion-manifests" \
       PY="$PY" zsh ops/mini-runner/inbox-refresh.sh
     RC=$?
+    [[ $RC -eq 20 ]] && { RC=0; NORESULT=1; }   # 20 = no checkpoint was due, so nothing ran
     ;;
   email)
     # YED-571 / ADR-18, delivery v2 YED-584 / ADR-19: email channel (hiring + information). launchd wakes it every 30
@@ -224,7 +228,7 @@ End with one line per check (check | PASS/FAIL | evidence), then SMOKE: ALL PASS
     # still works when GitHub doesn't. It alerts under its own name, so a gate failure earlier in the day can't use up
     # its one alert, and the job's exit code stays the gate's.
     "$PY" ops/mini-runner/missed_runs.py check --state "$HOME/Library/Logs/esep-runner/.missed-runs.json"
-    MRC=$?; [[ $MRC -ne 0 ]] && "$PY" ops/mini-runner/alert.py job missed-runs "$MRC" "$LOG"
+    "$PY" ops/mini-runner/alert.py job missed-runs $? "$LOG"
     ;;
   factory-digest)
     # YED-564: the factory's 05:30 Slack DM (alex-factory factory_report.py digest): the session status block's
@@ -335,7 +339,7 @@ PYEOF
         STREAK="$PRIVATE/factory/.retry-streak"
         if [[ $RC -eq 12 ]]; then
           N=$(( $(cat "$STREAK" 2>/dev/null || echo 0) + 1 )); echo $N > "$STREAK"
-          (( N < 3 )) && { echo "build-dispatch: retry $N in a row; alerting at 3"; RC=0; }
+          (( N < 3 )) && { echo "build-dispatch: retry $N in a row; alerting at 3"; RC=0; NORESULT=1; }
         else
           rm -f "$STREAK"
         fi
@@ -346,9 +350,10 @@ PYEOF
     echo "FAIL: unknown job '$JOB' (known: sync, reconcile, smoke, sweep, inbox, email, email-heartbeat, gate-watch, build-dispatch, factory-digest, export, brief, parity)"; RC=64 ;;
 esac
 echo "== $JOB end $(date -u +%FT%TZ) exit=$RC"
-# Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus a notification and ALERTS.txt; once per job per day),
-# and a login check after every model job. alert.py never changes the exit code.
-"$PY" ops/mini-runner/alert.py job "$JOB" "$RC" "$LOG"
+# Failure alert (Linear issue when LINEAR_API_KEY is in .env, plus Slack, a notification and ALERTS.txt; once per job
+# per day); a success closes the issue again. Then a login check after every model job. alert.py never changes the exit code.
+RESULT=$RC; [[ $RC -eq 0 && -n "$NORESULT" ]] && RESULT=skip
+"$PY" ops/mini-runner/alert.py job "$JOB" "$RESULT" "$LOG"
 # brief runs no model, but it is the one job sure to run every Monday: a weekly early warning before sweeps start failing.
 [[ "$JOB" == (sweep|smoke|brief|inbox|email) ]] && "$PY" ops/mini-runner/alert.py login
 exit $RC

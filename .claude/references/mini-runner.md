@@ -241,11 +241,13 @@ until it is unlocked.
   once on the new version (same log). Without this, zsh runs the copy it already read: on 2026-11-13 the first `sweep` run
   failed `unknown job` right after pulling the commit that added it.
 - **Alerts.** At the end of every job, `ops/mini-runner/alert.py` opens a Linear issue in EMPIRE-STATE when the job exits
-  non-zero (once per job per day; `sync` exit 255 = laptop asleep, never alerts), posts a macOS notification and appends to
-  `~/Library/Logs/esep-runner/ALERTS.txt`. After `sweep`, `smoke` and `brief` it also checks `claude auth status` and alerts when the
+  non-zero (once per job per day; `sync` exit 255 = laptop asleep, never alerts), copies it to Slack, posts a macOS
+  notification and appends to `~/Library/Logs/esep-runner/ALERTS.txt`. While a job is failing,
+  `~/Library/Logs/esep-runner/.alerts/job-<job>.json` names its issue (YED-680): later days comment on that issue, and the
+  next successful run closes it and deletes the file. Don't close these issues by hand. A run that exits 0 without doing
+  its work (sync lock held, no inbox checkpoint due, dispatcher retry) is reported as `skip` and closes nothing. After `sweep`, `smoke` and `brief` it also checks `claude auth status` and alerts when the
   mini's login expires within 5 days. Test with `ALERT_DRY_RUN=1`.
-  Two test traps: a dry run still writes the once-per-day marker in `~/Library/Logs/esep-runner/.alerts/` (delete it after
-  testing or a real failure that day is suppressed), and `claude auth status` over SSH reads "logged out" because an SSH
+  A dry run writes no alert state. One test trap: `claude auth status` over SSH reads "logged out" because an SSH
   session cannot reach the login keychain. Only the launchd run's login check is meaningful.
 - **Model-job auth (YED-441).** Jobs started by launchd lost the keychain login twice (11/13, 11/17), so `smoke`, `sweep`
   and `brief` read a long-lived token from the runner `.env` instead. Setup (Alex, once a year, no trip to the mini needed):

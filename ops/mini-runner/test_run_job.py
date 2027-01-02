@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Runs the real run-job.sh in a throwaway home folder and checks the result it gives alert.py (YED-680).
+
+Some runs exit 0 without doing their work. If run-job.sh reported those as successes, they would close the issue of an
+earlier, real failure. The jobs' own scripts are stubs here; nothing touches the network, Linear or the real runner.
+Needs zsh (the mini and Alex's laptop have it); without zsh it says so and passes. Run: test_run_job.py --selftest
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# Stands in for .venv/bin/python: writes down alert.py's arguments; any other script exits with the code the case sets.
+PY_STUB = '''#!/bin/sh
+case "$1" in
+  */alert.py) echo "$2 $3 $4" >> "$HOME/alerts" ;;
+  */gate_watch.py) exit ${GATE_RC:-0} ;;
+  */missed_runs.py) exit ${MISSED_RC:-0} ;;
+  */inbox_refresh.py) [ "$2" = due ] && printf "$DUE"; exit ${INBOX_RC:-0} ;;
+esac
+exit 0
+'''
+
+
+def write(path, text, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(mode)
+
+
+def git_repo(path, branch):
+    subprocess.run(["git", "init", "-q", "-b", branch, str(path)], check=True)
+    subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                    "--allow-empty", "-m", "x"], check=True)
+
+
+def run(job, env=None, lock=False, dispatch_rc=0, times=1):
+    """Run a job in a new fake home; return (exit code of the last run, alert.py's job calls)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        repo = home / "Developer/Empire_State_Events_Pipeline_Take_3"
+        factory = home / "Developer/alex-factory"
+        git_repo(repo, "main")
+        git_repo(factory, "core-v0")
+        for name in ("run-job.sh", "inbox-refresh.sh"):
+            write(repo / "ops/mini-runner" / name, (HERE / name).read_text())
+        write(repo / ".venv/bin/python", PY_STUB, 0o755)
+        write(factory / "factory/factory_dispatch.py", f"raise SystemExit({dispatch_rc})\n")
+        (home / "Developer/esep-private/factory").mkdir(parents=True)
+        write(home / ".local/bin/sleep", "#!/bin/sh\n", 0o755)   # the lock wait, without waiting
+        if lock:
+            (home / "Developer/esep-private/.sync.lock").mkdir()
+        full = dict(os.environ, HOME=tmp, ESEP_LAPTOP="laptop.invalid", **(env or {}))
+        for name in ("ESEP_PRIVATE", "RUNJOB_LOG", "RUNJOB_REEXEC"):
+            full.pop(name, None)
+        for _ in range(times):
+            done = subprocess.run(["zsh", str(repo / "ops/mini-runner/run-job.sh"), job], env=full, timeout=120)
+        calls = (home / "alerts").read_text().splitlines() if (home / "alerts").exists() else []
+        return done.returncode, [c.removeprefix("job ") for c in calls if c.startswith("job ")]
+
+
+CASES = [
+    ("a success is reported as 0", dict(job="email-heartbeat"), 0, ["email-heartbeat 0"]),
+    ("sync that never got the lock: skip", dict(job="sync", lock=True), 0, ["sync skip"]),
+    ("inbox with nothing due: skip", dict(job="inbox", env={"DUE": ""}), 0, ["inbox skip"]),
+    ("inbox with a checkpoint that fails: 1", dict(job="inbox", env={"DUE": "ev\\t11:00\\n", "INBOX_RC": "3"}), 1,
+     ["inbox 1"]),
+    ("dispatcher retries 1 and 2: skip; 3: 12", dict(job="build-dispatch", dispatch_rc=12, times=3), 12,
+     ["build-dispatch skip", "build-dispatch skip", "build-dispatch 12"]),
+    ("dispatcher success: 0", dict(job="build-dispatch"), 0, ["build-dispatch 0"]),
+    ("missed-runs reports a success too", dict(job="gate-watch"), 0, ["missed-runs 0", "gate-watch 0"]),
+    ("missed-runs and the gate keep separate results", dict(job="gate-watch", env={"GATE_RC": "12", "MISSED_RC": "14"}),
+     12, ["missed-runs 14", "gate-watch 12"]),
+]
+
+
+def selftest():
+    if not shutil.which("zsh"):
+        print("SKIPPED: no zsh here, so run-job.sh was not tested")
+        return 0
+    failed = 0
+    for name, kwargs, want_rc, want_calls in CASES:
+        got = run(**kwargs)
+        ok = got == (want_rc, want_calls)
+        print(f"{'PASS' if ok else 'FAIL'}  {name}" + ("" if ok else f": got {got}"))
+        failed += not ok
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(selftest())

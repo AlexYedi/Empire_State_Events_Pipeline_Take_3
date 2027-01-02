@@ -94,9 +94,11 @@ if [[ $# -ge 1 ]]; then
   run_one "$1" "${2:-manual}"
   exit $?
 fi
-FAILS=0
+FAILS=0 RUNS=0
 "$PY" "$IR" due | while IFS=$'\t' read -r SLUG CP; do
+  RUNS=$((RUNS+1))
   run_one "$SLUG" "$CP" || FAILS=$((FAILS+1))
 done
-echo "INBOX: done, $FAILS failed"
+echo "INBOX: done, $RUNS due, $FAILS failed"
+[[ $RUNS -eq 0 ]] && exit 20   # nothing was due: run-job.sh reports no result instead of a success (YED-680)
 [[ $FAILS -eq 0 ]]
