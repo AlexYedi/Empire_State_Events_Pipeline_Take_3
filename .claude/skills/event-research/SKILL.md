@@ -933,8 +933,9 @@ the "how to read this" opener, smooths transitions into one voice, gathers every
 the final Deep Read.
 
 **Check that nothing was left out:** `python3 .claude/scripts/deep_read_slices.py --evidence <slug>.evidence.md --coverage
-<stitched file>`. It lists every researched company or person the read never names and every source it never cites. On exit 3, send the list to the renderer in `stitch` mode with the read, to add the missing notes, and check once
-more. Anything still missing goes to Alex by name in 4.5e.
+<stitched file>`. It lists every researched company or person the read never names and every source it never cites. On exit 3, re-render each section the missing items belong to (same slice, plus the list), stitch again and check once
+more. Anything still missing goes to Alex by name in 4.5e. The check can't see a dropped fact whose source is cited for
+another fact, so it supports the renderer's rule and doesn't replace it.
 
 ### 4.5d: Append under the marker (`notion-writer`, idempotent)
 
@@ -958,7 +959,7 @@ this one marked section is replaced (idempotent — a re-run replaces just the D
 
 ### 4.5e: Confirm (or warn)
 
-> **Deep Read appended:** [N sections rendered · M skipped (reason) · ~W words] — Event page + Content Draft updated.
+> **Deep Read appended:** [N sections rendered · M skipped (reason) · ~W words main read + ~A words in K Additional Notes] — Event page + Content Draft updated.
 > [Any `> Gap:` notes: e.g. "Primer endnote [5] missing URL — attach before public reuse."]
 
 If the render phase failed entirely, report it as a **warning** and leave the marker `pending`:

@@ -16,7 +16,8 @@ section cites.
       exit 2 if the five exact '### <Section>' headings (written by the fanout workflow, YED-498) are not all there once
   python3 .claude/scripts/deep_read_slices.py --evidence <slug>.evidence.md --coverage <deep-read>.md
       lists what the finished read left out: each company or person it never names and each ledger source it never
-      cites; exit 3 if there is any. Ledger rows without a URL are not checked.
+      cites; exit 3 if there is any. It can't see a dropped fact whose source is cited for another fact, a ledger row
+      without a URL, or an entity with no ledger.
   python3 .claude/scripts/deep_read_slices.py --selftest
 
 Pure text in, text out: no network, no writes outside --out-dir.
@@ -99,14 +100,18 @@ def section_slices(evidence: str) -> dict[str, str]:
 
 def left_out(evidence: str, read: str) -> tuple[list[str], list[str]]:
     """(entities the read never names, source-index rows whose URL it never cites). Alex, 2 Jan 2027: nothing is left out."""
-    def url(u):
-        return re.sub(r"^https?://(www\.)?", "", u).rstrip("/.,)").lower()
-    text = re.sub(r"[‐‑–—]", "-", read).lower()
+    def plain(s):
+        return re.sub(r"[‐‑–—]", "-", s).lower()
+    # a name counts only in readable text: not inside a link, not in an endnote
+    text = plain(re.sub(r"https?://\S+", "", re.sub(r"(?m)^\s*(?:- )?\[\d+\].*$", "", read)))
     named = evidence.split("\n### Companies", 1)[-1]  # a topic's label needn't appear; its sources are checked below
     entities = dict.fromkeys(m.group(1) for m in map(LEDGER_HEAD.match, named.splitlines()) if m)
-    names = [e for e in entities if re.sub(r"[‐‑–—]", "-", re.sub(r"\s*\(.*?\)", "", e)).lower() not in text]
-    cited = {url(u) for u in re.findall(r"https?://[^\s)\]>]+", read)}
-    rows = [r for r in source_index(evidence) if url(re.search(r"https?://\S+", r).group()) not in cited]
+    names = [e for e in entities if not re.search(rf"(?<!\w){re.escape(plain(re.sub(r'\s*\(.*?\)', '', e)))}(?!\w)", text)]
+
+    def cited(row):
+        u = re.sub(r"^https?://(www\.)?", "", re.search(r"https?://\S+", row).group()).rstrip("/")
+        return re.search(rf"//(?:www\.)?{re.escape(u)}/?(?![\w/?&=%#-])", read)
+    rows = [r for r in source_index(evidence) if not cited(r)]
     return names, rows
 
 
@@ -133,6 +138,9 @@ def selftest() -> bool:
     checks.append(("coverage: names the missing entity and the uncited source", left_out(ev, "It grew [1]\n[1] Blog — http://www.x.example/a/") == (
         ["Acme"], ["- [Acme] Acme raised $4M — TC · 2026-10-01 · https://tc.example/b"])))
     checks.append(("coverage: a complete read leaves nothing", left_out(ev, "X, Acme (https://x.example/a) https://tc.example/b.") == ([], [])))
+    checks.append(("coverage: a name inside a link, an endnote or a longer word doesn't count", left_out(
+        ev, "Acmeville https://acme.example/n\n[1] Acme — https://x.example/a\n[2] https://tc.example/b")[0] == ["Acme"]))
+    checks.append(("coverage: a longer link isn't the same source", len(left_out(ev, "Acme https://x.example/a/2 https://tc.example/b")[1]) == 1))
 
     def raises(text):
         try:
