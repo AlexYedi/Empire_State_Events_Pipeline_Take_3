@@ -4,7 +4,7 @@
   quotes   Every double-quoted span of 2+ words in a draft, matched against the transcript(s).
            Reports the best-matching transcript window, its score (0-1) and the speaker tag nearest it, then
            every word added, changed or dropped (YED-699). Filler (uh, um, er) is ignored on both sides, and a
-           cut marked … or [brackets] splits the quote into parts that must follow one another.
+           cut marked … or [brackets] splits the quote into parts that must follow one another; what [brackets] replaced is listed.
            verdict: match = every word is there · near = close, `differences` lists the words · no-match.
   sources  Every sentence carrying a figure (number, %, $, multiplier) or a funding/valuation verb,
            and whether the draft cites a URL anywhere. The evaluator judges each one; this only lists.
@@ -47,7 +47,7 @@ FIGURE = re.compile(r"(\$\s?\d|\d[\d,.]*\s?(%|percent|x\b|k\b|m\b|bn\b|million|b
 MONEY_VERB = re.compile(r"\b(raised|valuation|valued|series [a-e]|acquired|acquisition|revenue|arr|funding|ipo)\b", re.I)
 URL = re.compile(r"https?://\S+")
 FILLER = {"uh", "uhh", "um", "umm", "mm", "hmm", "er", "erm", "ah"}
-ELLIPSIS = re.compile(r"…|\.{3,}|\[[^\]]*\]")     # a cut, or the editor's own words in [brackets]
+ELLIPSIS = re.compile(r"…|\.{3,}|(\[[^\]]*\])")   # a cut, or the editor's own words in [brackets]
 TIMESTAMP = re.compile(r"\(\d+:\d\d(?::\d\d)?\)")      # (40:16) beside a speaker tag: not a spoken word
 REACH = 400                                       # how far after one part of a cut quote the next part may sit, in words
 
@@ -81,21 +81,25 @@ def best_window(q_words, t_words):
     return round(best, 3), at
 
 
-def differences(part, toks, at):
-    """Word by word, one unbroken part of a quote against the transcript near `at`: (differences, start, end)."""
-    lo = max(0, at - 2)
-    near = toks[lo:at + len(part) + 6]
+def differences(part, toks, at, floor=0):
+    """Word by word, one unbroken part of a quote against the transcript near `at`: (differences, start, end).
+    Words before `floor` belong to the part before this one and are never used again."""
+    n = len(part)
+    if toks[at:at + n] == part:
+        return [], at, at + n
+    lo = max(floor, at - 2)
+    near = toks[lo:at + n + 6]
     ops = [o for o in difflib.SequenceMatcher(None, part, near, autojunk=False).get_opcodes() if o[0] != "equal"]
     out, start, end = [], lo, lo + len(near)
     for tag, i1, i2, j1, j2 in ops:
         if tag == "replace" and i1 == 0:                   # at an edge, only as many words as were swapped
             j1 = max(j1, j2 - (i2 - i1))
             start = lo + j1
-        elif tag == "replace" and i2 == len(part):
+        elif tag == "replace" and i2 == n:
             j2 = min(j2, j1 + i2 - i1)
             end = lo + j2
         said, quoted = " ".join(near[j1:j2]), " ".join(part[i1:i2])
-        if tag == "insert" and i1 in (0, len(part)):       # transcript words around the quote, not in it
+        if tag == "insert" and i1 in (0, n):               # transcript words around the quote, not in it
             start, end = (lo + j2, end) if i1 == 0 else (start, lo + j1)
             continue
         repeat = tag == "insert" and near[j1:j2] in (near[j2:2 * j2 - j1], near[max(0, 2 * j1 - j2):j1])
@@ -104,39 +108,61 @@ def differences(part, toks, at):
     return out, start, end
 
 
+def exact_chain(parts, toks):
+    """Where every part is said word for word, in order, each within REACH of the one before: [(start, end)] or None."""
+    def places(part):
+        n = len(part)
+        return [(i, i + n) for i in range(len(toks) - n + 1) if toks[i] == part[0] and toks[i:i + n] == part]
+
+    chains = {end: [(start, end)] for start, end in places(parts[0])}      # by where the last part ended
+    for part in parts[1:]:
+        nxt = {}
+        for start, end in places(part):
+            before = [e for e in chains if e <= start <= e + REACH]
+            if before:
+                nxt[end] = [*chains[max(before)], (start, end)]            # the nearest earlier part: the smallest cut
+        chains = nxt
+    return min(chains.values(), key=lambda c: c[-1][1] - c[0][0]) if chains else None
+
+
 def word_check(quote, toks):
     """Every word of the quote against the transcript, filler aside. Parts split by an ellipsis or [brackets] must
-    follow one another. Returns {"differences", "skipped", "at"}: skipped = words cut at each ellipsis."""
-    parts = [p for p in (words(x) for x in ELLIPSIS.split(quote)) if p]
+    follow one another. Returns {"differences", "skipped", "spans"}: skipped = words cut at each ellipsis, spans =
+    where each part was found. Words an editor's [brackets] stand in for are listed, so a hidden "not" shows."""
+    pieces = ELLIPSIS.split(quote)                         # text, bracket or None, text, bracket or None, text...
+    parts, edits = [], []                                  # edits[i] = the bracket, if any, just before parts[i]
+    bracket = None
+    for k, piece in enumerate(pieces):
+        if k % 2:
+            bracket = piece or bracket
+        elif words(piece):
+            parts.append(words(piece))
+            edits.append(bracket)
+            bracket = None
     if not parts or not toks:
-        return {"differences": [{"added": quote}], "skipped": [], "at": 0}
-
-    def places(part, lo, hi):
-        n = len(part)
-        hit = [i for i in range(lo, min(hi, len(toks)) - n + 1) if toks[i] == part[0] and toks[i:i + n] == part]
-        if hit:
-            return hit[:50]
-        score, at = best_window(part, toks[lo:hi])
-        return [lo + at] if score else []
-
-    best = None
-    for first in places(parts[0], 0, len(toks)) or [0]:
-        diffs, at, pos = differences(parts[0], toks, first)
-        skipped = []
-        for part in parts[1:]:
-            nxt = places(part, pos, pos + REACH)
-            if not nxt:
-                diffs = [*diffs, {"added": " ".join(part)}]
+        return {"differences": [{"added": quote}], "skipped": [], "spans": []}
+    diffs, spans = [], exact_chain(parts, toks)
+    if spans is None:
+        spans, pos = [], 0
+        for part in parts:
+            score, at = best_window(part, toks[pos:pos + REACH] if spans else toks)
+            if not score:
+                diffs.append({"added": " ".join(part)})
+                spans.append(None)
                 continue
-            more, start, end = differences(part, toks, nxt[0])
-            skipped.append(max(0, start - pos))
-            diffs, pos = [*diffs, *more], end
-        got = {"differences": diffs, "skipped": skipped, "at": at}
-        if best is None or len(diffs) < len(best["differences"]):
-            best = got
-        if not diffs:
-            break
-    return best
+            more, start, end = differences(part, toks, pos + at, pos)
+            diffs += more
+            spans.append((start, end))
+            pos = end
+    skipped, last = [], None
+    for span, edit in zip(spans, edits):
+        if span and last:
+            skipped.append(max(0, span[0] - last[1]))
+            if edit:
+                said = " ".join(toks[last[1]:span[0]][:12])
+                diffs.append({"bracketed": edit, "said": said or "(nothing)"})
+        last = span or last
+    return {"differences": diffs, "skipped": skipped, "spans": [s for s in spans if s]}
 
 
 def cmd_quotes(args):
@@ -144,7 +170,6 @@ def cmd_quotes(args):
     corpora = []
     for path in args.transcript:
         raw = TIMESTAMP.sub(" ", open(path, errors="ignore").read())
-        # keep a per-word speaker tag so a match can name its speaker
         # keep a per-word speaker tag and section heading, so a match can name who said it
         # (speaker ids restart per recording, so the section disambiguates them)
         toks, spk, cur, section = [], [], None, None
@@ -173,13 +198,19 @@ def cmd_quotes(args):
         for path, toks, spk in corpora:
             score, at = best_window(qw, toks)
             check = word_check(q, toks)
-            if not check["differences"]:
-                score, at = 1.0, check["at"]
+            diffs, spans = check["differences"], check["spans"]
+            if not diffs or all("bracketed" in d for d in diffs):
+                score = 1.0
+            at = spans[0][0] if spans else at
+            voices = sorted({" · ".join(filter(None, v)) for a, b in spans for v in spk[a:b]})
+            if len(voices) > 1:                            # one quote, two people: never a clean match
+                diffs = [*diffs, {"several speakers": voices}]
             if score > best["score"]:
-                best = {"score": score, "differences": check["differences"], "skipped_at_ellipsis": check["skipped"],
+                best = {"score": score, "differences": diffs, "skipped_at_ellipsis": check["skipped"],
                         "transcript": path,
                         "speaker": spk[at][0] if spk else None, "section": spk[at][1] if spk else None,
-                        "matched_text": " ".join(toks[at:at + len(qw) + 2])}
+                        "matched_text": " … ".join(" ".join(toks[a:b]) for a, b in spans)
+                        or " ".join(toks[at:at + len(qw) + 2])}
         results.append({"quote": q, "lead_in": context.strip(), **best,
                         "verdict": "no-match" if best["score"] < args.min else "near" if best["differences"] else "match"})
     out = {"check": "quotes", "draft": args.draft, "threshold": args.min, "quotes": results,
@@ -395,11 +426,29 @@ def selftest():
                 ("a changed last word", "three people have read every single trace it wrote", [{"changed": "wrote", "said": "left"}]),
                 ("a stammer left out", "nobody gets to skip it so we wait", [{"dropped repeat": "so we"}]),
                 ("a marked cut", "three people have read every single trace… nobody gets to skip it", []),
-                ("the editor's own word in brackets", "three people have read every [agent] trace it left", []),
+                ("the editor's own word in brackets", "three people have read every [agent] trace it left",
+                 [{"bracketed": "[agent]", "said": "single"}]),
                 ("parts out of order", "nobody gets to skip it… we do not ship an agent", None)):
             got = word_check(quote, words(" ".join(talk)))["differences"]
             ck(f"quotes: {name}", bool(got) if want is None else got == want)
         stamped = os.path.join(td, "stamped.md")
+        many = ["go", "go"]
+        ck("quotes: a word said twice cannot be quoted three times", bool(word_check("go… go… go", many)["differences"]))
+        ck("quotes: a bracket hiding a 'not' is listed",
+           word_check("we will [definitely] ship", "we will not ship".split())["differences"] == [{"bracketed": "[definitely]", "said": "not"}])
+        far = ("we ship " * 60 + "x " * 500 + "we ship later but later we never stop").split()
+        ck("quotes: the right place is found behind 60 earlier ones", word_check("we ship… never stop", far)["differences"] == [])
+        ck("quotes: a later middle part is used when the first is too far from the end",
+           word_check("start here… the middle… the end", ("start here the middle " + "x " * 390 + "the middle " + "y " * 20 + "the end").split())["differences"] == [])
+        two = os.path.join(td, "two.md")
+        with open(two, "w") as fh:
+            fh.write("**[speaker_1]** We were three people at the start.\n**[speaker_2]** Then the whole budget went away.\n")
+        with open(passing, "w") as fh:
+            fh.write('"We were three people… the whole budget went away"\n')
+        joined = run(["quotes", "--draft", passing, "--transcript", two])["quotes"][0]
+        ck("quotes: one quote joined from two speakers is not a match",
+           joined["verdict"] == "near" and joined["differences"] == [{"several speakers": ["speaker_1", "speaker_2"]}])
+        ck("quotes: the whole cut passage is shown", joined["matched_text"] == "we were three people … the whole budget went away")
         with open(stamped, "w") as fh:
             fh.write("**[speaker_1]** (40:16)  Red flags, we are not\n**[speaker_1]** (40:19)  allowed to drop any.\n")
         with open(passing, "w") as fh:

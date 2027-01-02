@@ -199,12 +199,19 @@ def cmd_run(a):
 
 
 def parse_labels(text, ids):
-    """"H01 pass; H02 fail (note)" to {id: (answer, note)}. Every item must have exactly one answer."""
-    got = {}
-    for i, v, note in re.findall(r"\b([HL]\d+) (pass|fail|unsure|blank)\b(?: \(([^)]*)\))?", text):
-        if i in got:
-            sys.exit(f"{i} is answered twice")
-        got[i] = (v, note)
+    """"H01 pass; H02 fail (note)" to {id: (answer, note)}. Every item must have exactly one answer, and nothing may
+    be left over: a note can hold brackets and semicolons."""
+    got, text = {}, re.sub(r"^\s*labels[^:\n]*:\s*", "", text.strip(), flags=re.I)
+    starts = [m.start() for m in re.finditer(r"(?:(?<=; )|(?<=;)|(?<=\n)|^)[HL]\d+ (?:pass|fail|unsure|blank)\b", text)]
+    if not starts or starts[0]:
+        sys.exit("the text does not start with an item such as 'H01 pass'")
+    for a, b in zip(starts, [*starts[1:], len(text)]):
+        m = re.fullmatch(r"([HL]\d+) (pass|fail|unsure|blank)(?: \((.*)\))?", text[a:b].strip().rstrip(";").strip(), re.S)
+        if not m:
+            sys.exit(f"could not read this answer: {text[a:b].strip()[:80]}")
+        if m[1] in got:
+            sys.exit(f"{m[1]} is answered twice")
+        got[m[1]] = (m[2], m[3] or "")
     if set(got) != set(ids):
         sys.exit(f"not every item matches: missing {sorted(set(ids) - set(got))}, unknown {sorted(set(got) - set(ids))}")
     return got
@@ -247,9 +254,16 @@ def selftest():
         short = False
     except SystemExit:
         short = True
+    try:
+        parse_labels("H01 fail (never closed", ["H01"])
+        cut = False
+    except SystemExit:
+        cut = True
     checks = {
         "an item without a label is listed, not scored": (unl["n"], unl["right"], unl["unlabelled"]) == (1, 1, ["A"]),
         "labels are read with their notes": parse_labels("Labels: H01 pass; H02 fail (too strong)", ["H01", "H02"]) == {"H01": ("pass", ""), "H02": ("fail", "too strong")},
+        "a note keeps its brackets and semicolons": parse_labels("H01 fail (wrong (2025); see H02); H02 pass", ["H01", "H02"]) == {"H01": ("fail", "wrong (2025); see H02"), "H02": ("pass", "")},
+        "text left over is refused": cut,
         "a missing label is refused": short,
         "a run asked for but not saved counts as wrong": (lost["n"], lost["right"], lost["unanswered"]) == (2, 1, ["A"]),
         "a run whose files are missing becomes an error row": "error" in gone,
