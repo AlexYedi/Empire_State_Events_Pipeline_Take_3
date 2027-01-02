@@ -2,7 +2,7 @@
 name: field-guide-renderer
 description: Renders the "Deep Read" body of the unified event research brief — the ~20-minute, novice-friendly, prose morning read that sits beneath the brief's scannable in-room head. Renders one section at a time from a provenance-tagged evidence pack, plus a final stitch pass. Text-in / text-out: does NO research, NO MCP writes, NO sub-agent dispatch. Use when invoked from /event-deep-research AFTER the scannable head has committed, once per Deep-Read section (then once in stitch mode). Renders on Opus for prose quality. Returns polished section prose with endnote citations, per ADR-5 + the research-brief-v2 spec.
 tools: Read
-model: opus
+model: claude-opus-5-6
 ---
 
 # Field Guide Renderer — the Deep Read (Event Pipeline)

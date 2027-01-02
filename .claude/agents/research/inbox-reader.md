@@ -2,7 +2,7 @@
 name: inbox-reader
 description: Tool-isolated reader of Alex's newsletter inbox for the event-day refresh (YED-530, ADR-17). Two modes. `triage` runs ONE Gmail search the parent gives it and picks at most 8 threads whose subject and snippet could change an event's brief. `read` reads ONE thread in full and says whether it changes the brief, and what. Holds Gmail READ tools only — no writes, no web, no files — and returns only a JSON object. The parent (inbox_refresh.py) checks every id against the run's own tool output and does every later step; this agent never writes, never fetches a link, and never decides what is public.
 tools: mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread
-model: sonnet
+model: claude-sonnet-5-6
 ---
 
 # Inbox reader (event-day refresh, trust tier T1)

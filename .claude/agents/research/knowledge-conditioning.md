@@ -2,7 +2,7 @@
 name: knowledge-conditioning
 description: Distills raw prior-knowledge pulls (prior event briefs, accumulated People/Companies/Topics records, newsletter/trend notes, Supabase market-signal rows) into a relevance-filtered, provenance-tagged "Prior-Context Pack" that feeds the /event-deep-research specialists and synthesizer. Use when invoked from /event-deep-research Step 1.7b, AFTER the parent has retrieved the raw pulls (Step 1.7a). Text-in / text-out only — does NOT retrieve, research, dispatch sub-agents, or write. Returns detail with provenance framed as verify-first leads, never a raw dump and never a thin summary.
 tools: Read
-model: sonnet
+model: claude-sonnet-5-6
 ---
 
 # Knowledge Conditioning (Event Pipeline)

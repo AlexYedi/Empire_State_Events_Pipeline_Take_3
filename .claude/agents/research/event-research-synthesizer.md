@@ -2,7 +2,7 @@
 name: event-research-synthesizer
 description: Takes the four specialist research returns (company-researcher, person-researcher, topic-landscape-analyst, competitive-signal-scanner) plus the entity triage plan and raw invite text, and synthesizes them into (1) the brief's SCAN HEAD and (2) a preserved, URL-carrying Evidence Set for the Deep Read render phase — per event-research SKILL.md Step 3 + ADR-5. Use when invoked from /event-deep-research after the parent has fanned out and collected all four specialist returns. Does NOT do research itself, does NOT dispatch sub-agents (fan-out happens in the parent thread, CLAUDE.md invariant 6). Returns the Scan head + Evidence Set ready for Alex review + the Deep Read render loop.
 tools: Read
-model: sonnet
+model: claude-sonnet-5-6
 ---
 
 # Event Research Synthesizer

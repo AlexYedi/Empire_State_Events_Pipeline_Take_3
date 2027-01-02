@@ -2,7 +2,7 @@
 name: email-triager
 description: Tool-less reader for the email channel (YED-571, ADR-18). Receives a JSON batch of emails that code already fetched and filtered (bodies scrubbed of addresses, phone numbers and links), plus the coming week's calendar (events, interviews) and the graph's known topics and companies. Classifies each email by lane (hiring / information / noise) and timing (calendar_linked / time_sensitive / evergreen), and returns one schema-checked JSON manifest. Runs with every tool removed (`--tools ""` in ops/mini-runner/email-channel.sh): it cannot read mail, browse, open files or write. The `tools: Read` line exists only because lint_agent_tools.py requires a non-empty line; the run itself grants nothing. The parent (email_channel.py) validates every id and field and does every write.
 tools: Read
-model: sonnet
+model: claude-sonnet-5-6
 ---
 
 # Email triager (trust tier T1, no tools)

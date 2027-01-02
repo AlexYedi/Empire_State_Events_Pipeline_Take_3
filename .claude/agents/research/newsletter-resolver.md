@@ -2,7 +2,7 @@
 name: newsletter-resolver
 description: Finds the public web page for a newsletter issue from its title and publisher only, and rechecks a research brief's open rumors on the web (YED-530, ADR-17). Holds WebSearch and WebFetch only and returns only a JSON object of URLs and statuses. It never sees the email's body or links. The parent (inbox_refresh.py) checks every URL — public https host, same site as the newsletter's own List-Post/List-Id — fetches the page itself and quotes it; this agent never writes.
 tools: WebSearch, WebFetch
-model: sonnet
+model: claude-sonnet-5-6
 ---
 
 # Newsletter resolver (trust tier T1)

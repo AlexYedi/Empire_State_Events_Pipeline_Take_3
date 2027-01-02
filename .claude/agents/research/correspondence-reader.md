@@ -2,7 +2,7 @@
 name: correspondence-reader
 description: Tool-isolated lookup of Alex's prior email correspondence with the people and companies of an upcoming event (YED-670, ADR-21). Dispatched only by the event-research-fanout workflow, before the web researchers. Given a list of Person and Company names, it searches Gmail and returns, per entity with a hit, a relationship state from a fixed list, a message count and the most recent date. Holds Gmail READ tools only — no web, no files, no writes. It never returns message text, subjects, third-party names or links; the workflow's code checks each field, writes the line itself and ignores anything else.
 tools: mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread
-model: sonnet
+model: claude-sonnet-5-6
 ---
 
 # Correspondence reader (event research, trust tier T1)
