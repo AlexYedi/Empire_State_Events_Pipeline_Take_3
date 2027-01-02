@@ -103,9 +103,18 @@ ALLOW: dict[str, set[str]] = {
               # 0026 (#391 follow-up): the source page's own words behind a claim. Free text: scanned in full,
               # never in DECLARED_IDS; the DB backs it with a no_contact_pii_v2 CHECK.
               "source_quote", "source_quote_fetched_at"},  # 0026 CHECK claim_source_quote_paired: set together
-    # claim_verification, claim_label and judge_audit (0023) are deliberately NOT allowlisted: no writer exists yet
-    # (ADR-15: a table with no writer is unrehearsable surface), and an open judge_audit would let the judge's own
-    # pipeline self-certify the audit stage-v2 gates on. Each opens with its first writer, reviewed then.
+    # 0023 tables, opened with their first writers (Alex, 2 Jan 2027). Free text (note, source_url, stratum, sample_run,
+    # run_id, batch, *_model) is scanned in full; the DB backs note and source_url with no_contact_pii CHECKs.
+    # YED-410, writer substrate.py record-checks: one row per use-time check. Append-only in the DB (trigger).
+    "claim_verification": {"id", "claim_id", "outcome", "method", "source_url", "source_document_id", "checker_model",
+                           "run_id", "note", "checked_at"},
+    # YED-430, writer claim_label.py: Alex's blind labels, and the monthly score computed from them. judge_audit takes
+    # part b rows only (see guard): stage-v2 trusts a judge that has passed parts a AND b, so part a stays shut until
+    # it has its own writer, and the judge's pipeline cannot certify itself.
+    "claim_label": {"id", "claim_id", "sample_run", "stratum", "inclusion_prob", "label", "useful", "labeler", "note",
+                    "labelled_at"},
+    "judge_audit": {"id", "run_date", "part", "n", "hits", "bound", "threshold", "passed", "judge_model",
+                    "judge_prompt_hash", "batch", "confirms_audit_id", "created_at"},
     "claim_entity": {"claim_id", "entity_type", "entity_id", "role", "created_at"},
     "claim_relation": {"id", "from_claim_id", "to_claim_id", "relation", "method", "confidence", "created_at"},
     "document_entity": {"document_id", "entity_type", "entity_id", "role", "created_at"},
@@ -410,6 +419,7 @@ DECLARED_IDS = {
     ("claim", "source_key"): "sha256",
     ("claim", "claim_key"): "sha256",
     ("claim", "judge_prompt_hash"): "sha256",          # YED-451 (#391) judge record
+    ("judge_audit", "judge_prompt_hash"): "sha256",    # YED-430, same hash
     ("doc_claims", "claim_key"): "sha256",
     ("doc_claims", "document_sha256"): "sha256",
     ("documents", "sha256"): "sha256",
@@ -515,6 +525,11 @@ def guard(table: str, row: dict, *, op: str = "insert") -> dict:
             _refuse("not_allowlisted", table, _label_col(table, col),
                     f"{table}.{col} is not an allowlisted column for {op} · ADR-9: only known professional "
                     f"fields may be set · fix: use an allowlisted column or extend ALLOW[{table!r}] deliberately")
+    if table == "judge_audit" and row.get("part") != "b":
+        _refuse("judge_audit_part", table, _label_col(table, "part"),
+                "judge_audit takes only part 'b' rows (the score from Alex's blind labels) · a part 'a' row, or an edit "
+                "that does not name its part, would let the judge's pipeline certify itself (ADR-15) · fix: open part a "
+                "with its own writer, reviewed then")
     _scan_pii(row, table)
     src = str(row.get("source") or "")
     if src.startswith("inbox_miner"):
@@ -1126,14 +1141,36 @@ def selftest() -> bool:
         _by(PHONE_L, lambda: guard("claim", {**base_claim, "freshness_reason": "asked 555-123-4567"}, op="update")), True)
     add("claim.utility_score still refused beside the 0023 columns (ADR-10 d5 unchanged)",
         _by(COL_L, lambda: guard("claim", {**base_claim, **v2, "utility_score": 0.9})), True)
+    # 0023 tables opened for their first writers (YED-410, YED-430). Each layer is tested alone.
+    cv = {"claim_id": "c1", "outcome": "confirmed", "method": "web", "source_url": "https://acme.example/news",
+          "checker_model": "claude-opus-5-6", "run_id": "market-brief-2027-W02", "note": "the page still says $6M"}
+    cl = {"claim_id": "c1", "sample_run": "2027-01-4b", "stratum": "hedge", "inclusion_prob": 0.02,
+          "label": "supported", "useful": 1, "note": "reads right"}
+    ja = {"run_date": "2027-01-31", "part": "b", "n": 40, "hits": 1, "bound": 0.13, "threshold": 0.08, "passed": False,
+          "judge_model": "claude-opus-5-5", "judge_prompt_hash": "a" * 64, "batch": "2027-01-4b"}
+    for t, row in (("claim_verification", cv), ("claim_label", cl), ("judge_audit", ja)):
+        add(f"{t} clean row → pass", lambda t=t, row=row: guard(t, row), False)
+        add(f"{t} column outside the 0023 schema → refuse (not allowlisted)",
+            _by(COL_L, lambda t=t, row=row: guard(t, {**row, "contact": "x"})), True)
+    for t, row, cols in (("claim_verification", cv, ("note", "source_url", "run_id", "checker_model")),
+                         ("claim_label", cl, ("note", "stratum", "sample_run", "labeler")),
+                         ("judge_audit", ja, ("batch", "judge_model"))):
+        for c in cols:
+            add(f"{t}.{c} carrying an email → refuse (email scan)",
+                _by(EMAIL_L, lambda t=t, row=row, c=c: guard(t, {**row, c: "dana.fixture@acme.example.com"})), True)
+            add(f"{t}.{c} carrying a phone → refuse (phone scan)",
+                _by(PHONE_L, lambda t=t, row=row, c=c: guard(t, {**row, c: "call 555-123-4567"})), True)
+    add("judge_audit.judge_prompt_hash holding a 10-digit run → pass (declared sha256)",
+        lambda: guard("judge_audit", {**ja, "judge_prompt_hash": "ab5551230100" + "c" * 52}), False)
+    PART_L = "takes only part 'b' rows"
+    add("judge_audit part a → refuse (the judge cannot certify itself)",
+        _by(PART_L, lambda: guard("judge_audit", {**ja, "part": "a", "passed": True})), True)
+    add("judge_audit PATCH that does not name its part → refuse",
+        _by(PART_L, lambda: guard("judge_audit", {"passed": True}, op="update")), True)
+    add("judge_audit part nulled → refuse", _by(PART_L, lambda: guard("judge_audit", {**ja, "part": None})), True)
     NO_ALLOW_L = "no ADR-9 allowlist for this table"
-    for t, row in (("claim_verification", {"claim_id": "c1", "outcome": "confirmed", "method": "web", "note": "ok"}),
-                   ("claim_label", {"claim_id": "c1", "sample_run": "r", "stratum": "rest", "inclusion_prob": 1,
-                                    "label": "supported"}),
-                   ("judge_audit", {"run_date": "2026-11-14", "part": "a", "n": 150, "hits": 150, "bound": 0.99,
-                                    "threshold": 0.9, "passed": True, "judge_model": "m", "judge_prompt_hash": "a" * 64})):
-        add(f"{t} clean row → refuse (0023 table with no writer yet: fail-closed, no_allowlist)",
-            _by(NO_ALLOW_L, lambda t=t, row=row: guard(t, row)), True)
+    add("lane_registry clean row → refuse (still no allowlist: fail-closed)",
+        _by(NO_ALLOW_L, lambda: guard("lane_registry", {"lane": "x", "active": False})), True)
     # dict KEYS are scanned too (review 2026-11-14; since #396 inside _walk_masked, which yields every nested key at
     # <path>.<key>): jsonb keys reach the DB as text. Each case must be refused by the email / phone scan.
     add("claim.evidence span with an email as a dict KEY → refuse (key scan)",

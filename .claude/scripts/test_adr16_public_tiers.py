@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -85,12 +86,12 @@ class Brief:
 
     def build(self, prod: dict, honour: bool) -> tuple[str, list]:
         seen: list = []
-        real = spine_client.req
-        spine_client.req = stub(prod, seen, honour)
+        real, rreal = spine_client.req, retrieve.req
+        spine_client.req = retrieve.req = stub(prod, seen, honour)     # retrieve binds req at import
         try:
             return market_brief.build(self.tmp, "2026-W47", date(2026, 11, 16), None), seen
         finally:
-            spine_client.req = real
+            spine_client.req, retrieve.req = real, rreal
 
     def close(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -104,11 +105,21 @@ class Brief:
 COUNT_ONLY = ("/claim?select=event_id,lane,provenance_tier,nid:metadata->>notion_event_id&order=id",
               "/claim?select=id&use_count=gt.0&order=id")
 
+# YED-520's verdict lookup (retrieve.doubt_verdicts): ids that already came back through the filter, id + verdict only.
+VERDICT_LOOKUP = re.compile(r"/claim\?id=in\.\([0-9a-f,-]+\)&judge_verdict=in\.\([a-z,]+\)&select=id,judge_verdict")
+
 
 def check_server_layer(b: Brief) -> bool:
-    """Every GET of `claim` the public reader issues carries the filter, except the named count-only reads."""
+    """Every GET of `claim` the public reader issues carries the filter, except the named count-only reads and the
+    verdict lookup, which must never name a private claim's id."""
     _, seen = b.build(seeded_prod(), honour=True)
     claim_gets = [p for _, p in seen if p.lstrip("/").startswith("claim?")]
+    lookups = [p for p in claim_gets if VERDICT_LOOKUP.fullmatch(urllib.parse.unquote(p))]
+    public = {c["id"] for c in seeded_prod()["claim"] if public_tiers.is_public_tier(c["provenance_tier"])}
+    asked = {i for p in lookups for i in re.findall(r"[0-9a-f]{8}-[0-9a-f-]{27}", urllib.parse.unquote(p))}
+    if not asked or not asked <= public:
+        return False
+    claim_gets = [p for p in claim_gets if p not in lookups]
     rows = [p for p in claim_gets if not p.startswith(COUNT_ONLY)]
     return (len(rows) >= 2 and all(FILTER in urllib.parse.unquote(p) for p in rows)
             and len(claim_gets) - len(rows) <= len(COUNT_ONLY))
@@ -116,8 +127,8 @@ def check_server_layer(b: Brief) -> bool:
 
 def check_client_layer() -> bool:
     """With the server filter IGNORED, both public row readers raise instead of returning the email_signal row."""
-    real = spine_client.req
-    spine_client.req = stub(seeded_prod(), [], honour=False)
+    real, rreal = spine_client.req, retrieve.req
+    spine_client.req = retrieve.req = stub(seeded_prod(), [], honour=False)
     try:
         raised = 0
         for fn, args in ((market_brief.fetch_relations, ()),
@@ -129,7 +140,7 @@ def check_client_layer() -> bool:
                 raised += 1
         return raised == 2
     finally:
-        spine_client.req = real
+        spine_client.req, retrieve.req = real, rreal
 
 
 def check_client_output(b: Brief) -> bool:
