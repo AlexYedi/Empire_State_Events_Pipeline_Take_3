@@ -81,10 +81,12 @@ class Notion:
         if cmd == "update_properties":
             p["properties"].update(a.get("properties", {}))
         elif cmd == "update_content":                 # properties sent along are dropped in silence, as in the real tool
+            text = p["content"]
             for u in a["content_updates"]:
-                if u["old_str"] not in p["content"]:
+                if u["old_str"] not in text:
                     raise ValueError(f"old_str not found: {u['old_str'][:60]}")
-                p["content"] = p["content"].replace(u["old_str"], u["new_str"], 1)
+                text = text.replace(u["old_str"], u["new_str"], 1)
+            p["content"] = text
         elif cmd == "replace_content":
             p["content"] = a["new_str"]
         elif cmd == "insert_content":
@@ -107,8 +109,11 @@ class Web:
             want = a["url"].rstrip("/")
             p = next((p for p in self.site if p["url"].rstrip("/") == want), None)
             return f"{p['title']}\n\n{p['text']}" if p else f"HTTP 404 Not Found: {a['url']}"
+        def on(p: dict, sites: list) -> bool:
+            return any(d.lower().removeprefix("www.") in p["url"].lower().split("/")[2] for d in sites)
+        site = [p for p in self.site if (not a.get("allowed_domains") or on(p, a["allowed_domains"])) and not on(p, a.get("blocked_domains") or [])]
         q = words(a["query"]) - words("the a an of and in on for to site com ai 2025 2026 2027")
-        ranked = sorted(((len(q & words(p["title"] + " " + p["text"] + " " + p["url"])), -i, p) for i, p in enumerate(self.site)), reverse=True, key=lambda x: x[:2])
+        ranked = sorted(((len(q & words(p["title"] + " " + p["text"] + " " + p["url"])), -i, p) for i, p in enumerate(site)), reverse=True, key=lambda x: x[:2])
         hit = [p for n, _, p in ranked if n >= min(2, len(q)) and n][:6]
         return [{"title": p["title"], "url": p["url"], "snippet": p["text"][:160]} for p in hit] or "No results found."
 
