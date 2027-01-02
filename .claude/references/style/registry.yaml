@@ -401,7 +401,7 @@ rules:
     scope: [day-post]
     force: "block"
     action: "edit"
-    enforced_by: "script"
+    enforced_by: "editor"
     rule: "On a day post the event Alex is going to leads, and the day's other events follow under the exact header \"Additional notable events today:\", Pending before Alternative, shared by all three variants and edited once."
     exception: "If he is approved for nothing that day, all Pending events get equal billing; Alternative events stay under the header."
     pass: "Main event body, then \"Additional notable events today:\" and the list."
@@ -429,7 +429,7 @@ rules:
     action: "edit"
     enforced_by: "editor"
     rule: "The Upcoming Week roundup sets the table for each event and attributes each tension to the field; it takes no side, adds no editorial kicker, and is built from briefs only; one human line at the top is allowed."
-    exception: "Alternative events have no brief: each is listed from its light check under its day's line, \"Other great events to check out on [Day]:\", with what it is and who it is for."
+    exception: "Alternative events have no brief: each is listed from its light check under its day's line, \"Other great events to check out on [Day]:\" (\"Great events to check out on [Day]:\" when the day has no others), with what it is and who it is for."
     pass: "The field is split on whether agent evals belong to engineering or product."
     fail: "\"The number worth interrogating: 2x against what?\" after a synopsis."
     source: "Upcoming Week review, 30 May 2026; voice v2; Alternative events, Alex, 2 Jan 2027"

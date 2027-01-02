@@ -108,7 +108,9 @@ HOOK — Lead with the REAL, NAMED, CURRENT frame (e.g., "It's NYC Tech Week") a
        Model: "Hundreds of events for NYC Tech Week — the seven worth watching are…"
        (NOT "Seven rooms on my calendar…" — that centers Alex and reads as a brag.)
 
-FOR EACH EVENT (set the table — tight):
+Group the post by day. Within a day: Going, then Pending, then Alternative.
+
+FOR EACH GOING EVENT (set the table — tight):
   - Event name + date + format (in-person / virtual)
   - 2-3 sentence synopsis = TOPIC + brief STATE OF THE UNION + the genuine TENSION
     that already exists in the field:
@@ -119,12 +121,12 @@ FOR EACH EVENT (set the table — tight):
     * Then STOP. No verdict, no "here's what I'd ask," no editorial kicker.
   - **Learn-More Set: 3–5 curated resources** (papers, company announcements, speaker writing, publications on the topics/tech/companies/people) → first comment; mandatory every post; **≤1,250 chars per comment** (Learn-More first, sources as a reply; see `content-style-guide.md` → The Learn-More Set)
 
-EVENTS PENDING (if any):
+PENDING EVENTS, under their day (if any):
   - At least one line for EVERY Pending event (applied / waiting on approval). Tag the event
     team where you can: tagging Pending events here has gotten Alex approved for them (2026-11-09).
   - Same table-setting treatment, lighter touch. In the roundup, never state which events Alex will attend, Going or Pending (FID-07).
 
-OTHER GREAT EVENTS (each day that has Alternative events):
+OTHER GREAT EVENTS, closing their day (if any):
   - Close that day's events with one line: "Other great events to check out on [Day]:", then
     each Alternative event with what it is and who it is for. Tag the host where you can.
   - Why: readers have different interests, and not everyone gets into every event. Present
@@ -135,13 +137,15 @@ OTHER GREAT EVENTS (each day that has Alternative events):
 
 CTA:
   "If you can't make it or aren't in the NYC area but have a question you wish you could
-  ask — connect, message me and I'll ask it. If you're going, happy to connect before,
-  don't hesitate to say and I'll see you there."
+  ask, connect and message me. If I'm in the room, I'll ask it. If you're going to any of
+  these, say so, happy to connect before."
+  (Conditional since 2027-01-02: the post now lists events Alex won't be at. Never promise
+  to ask a question or meet someone at a specific event.)
 ```
 
 **Scope discipline (added 2026-05-30):**
 - **This week only.** Events outside the coming week (e.g., the following week) do NOT belong in this roundup — drop them or hold for the next one.
-- **Going, Pending and Alternative events.** Going events lead; every Pending event still gets at least one line (2026-11-09); Alternative events go under their day's "Other great events to check out on [Day]:" line. An event Alex has dropped from all three calendars comes out. (This is exactly what the `steering-interview` Q3/Q4 captures before generation.)
+- **Going, Pending and Alternative events.** Going events lead; every Pending event still gets at least one line (2026-11-09); Alternative events close their day, under the heading above. Before drafting, check every candidate event against the three calendars: one that is on none of them comes out. If a calendar can't be read, say so in the hand-off.
 
 **Generate 3 variants by reader** (Alex, 2026-12-02; `three-model-content-loop.md` §1): **A** for hiring managers and potential buyers (commercial judgment), **B** for sales and technical leaders in AI (practitioner depth), **C** speaks to the reader (plain language, every term explained). The roundup still sets the table in all three: the readers change the altitude, not the stance. *(Connection notes stay at 2, A/B, anchored to two signal types.)*
 
@@ -149,7 +153,7 @@ CTA:
 - One clear point per synopsis, with enough support to deliver the research; every metric carries its baseline
 - **Each synopsis SETS THE TABLE — states the topic + state-of-union + a field tension, takes no side, and ends without an editorial kicker** (the highest-priority check for this format)
 - **Decentered self — the events/field are the subject, not Alex; no "I/me" that reads as a brag** (scan every first-person word and cut the ones that center Alex)
-- **Scope correct — only this week; Going events lead, every Pending event has at least one line, every light-checked Alternative event is listed under its day**
+- **Scope correct — only this week; Going events lead, every Pending event has at least one line, every confirmed Alternative event is listed under its day or named in the hand-off as cut for space**
 - Each synopsis passes the "So What?" test *without* needing a hot take to get there
 - 2-5 relevant hashtags at the end
 - Emoji used sparingly as structural markers
@@ -173,11 +177,11 @@ CTA:
 
 **Once the gate passes, find the Alternative events and light-check them.** This runs in the parent session, which holds the calendar connector.
 1. List the events for the day (day post) or the week (The Upcoming Week) on the Google Calendar named exactly "Alternative Events" (get its ID from `list_calendars`). If it can't be found or read, say so in the hand-off; never report it as "none". Skip any event that is also on the Going or Pending calendar that day.
-2. Send one `alex:research-analyst` dispatch for all of them, passing only each event's public title, date and event URL. It confirms from the event page or the host's own site: still on, date, host, speaker (if any), topic and intended audience, with a source URL per fact.
-3. Put each fact and its URL in the claim ledger (`three-model-content-loop.md` §2), so the editors and the source check can see it (FID-03). Leave out any fact it can't confirm. Leave out an event that is cancelled, moved to another day or can't be confirmed, and name it in the hand-off.
-4. Over the 3,000 cap (either post): trim the variant's own body first if only that variant is over. Otherwise shorten the Alternative lines, then drop them and name them in the hand-off, before touching the Pending lines.
+2. Send one `alex:research-analyst` dispatch for all of them, passing only each event's public title, date and event URL. It confirms from the event page or the host's own site: still on, date, host, speaker (if any), topic, intended audience and how to get in (open, approval, waitlist, sold out, invite-only), with a source URL per fact.
+3. Put each fact and its URL in the claim ledger (`three-model-content-loop.md` §2), so the editors and the source check can see it (FID-03). Leave out any fact it can't confirm. Leave out an event that is cancelled, moved to another day, can't be confirmed, or is sold out or invite-only, and name it in the hand-off. Say so in the line when an event needs approval or has a waitlist.
+4. Over the 3,000 cap (either post): trim the variant's own body first if only that variant is over. Otherwise shorten the Alternative lines, then drop them (approval and waitlist events first) and name them in the hand-off, before touching the Pending lines. Remove a heading left empty.
 
-The Upcoming Week usually runs first: a day post reuses its checked facts and only reconfirms that each event is still on. Alternative events appear in The Upcoming Week (Step 2), the LinkedIn day post and the day post's carousel: not in X drafts or the first comment. They get no `/event-deep-research` run, Notion Event page, connection notes or prepared questions.
+The Upcoming Week usually runs first: its ledger, with the source URLs, is in the audit toggle of its Notion draft. A day post still does step 1, reuses those facts, reconfirms that each event is still on and open, and runs the full check on any event added since. Alternative events appear in The Upcoming Week (Step 2), the LinkedIn day post and the day post's carousel: not in X drafts or the first comment. They get no `/event-deep-research` run, Notion Event page, connection notes or prepared questions.
 
 > **This post is the FIRST HALF of a deliberate two-part arc (rule added 2026-09-11 — canonical: `content-style-guide.md` → "The pre→post arc").** Structure it **macro → micro → implications**:
 > 1. **Table-set the topic** — its current state, the trends, the recent developments.
