@@ -14,6 +14,8 @@ set -u
 PY="${PY:-.venv/bin/python}"
 EC=.claude/scripts/email_channel.py
 BUDGET="${EMAIL_BUDGET_USD:-4}"
+# Wall-clock limit per reader run (YED-694): the slowest of 96 took 39 s. Exit 124 = limit reached; the mail stays queued.
+LIMITED=(/usr/bin/python3 ops/mini-runner/run_limited.py "${EMAIL_LIMIT_S:-300}")   # never $PY: see run_limited.py
 MODE="${EMAIL_MODE:-${1:-auto}}"   # EMAIL_MODE=catchup forces a digest batch (dry runs)
 FAIL=0       # no readable batch / route / digest: these hold back or lose the digest
 TFAIL=0      # every other failed step (9 = HubSpot tasks, 14 = the rest, one reader batch of several included); 9 wins
@@ -36,7 +38,7 @@ if [[ $RC -eq 0 ]]; then
   for P in ${(f)PLAN}; do
     N="${${P:t:r}#prompt-}"
     OUTS+=("$RUN/reader-$N.json")
-    claude -p --agent email-triager --model sonnet --tools "" --strict-mcp-config --setting-sources project \
+    "${LIMITED[@]}" claude -p --agent email-triager --model sonnet --tools "" --strict-mcp-config --setting-sources project \
       --permission-mode dontAsk --no-session-persistence --max-budget-usd "$BUDGET" --output-format json \
       < "$P" > "$RUN/reader-$N.json" 2> "$RUN/reader-$N.stderr" || soft "reader $N" "reader $N exit $?"
   done

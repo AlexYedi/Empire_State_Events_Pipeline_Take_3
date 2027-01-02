@@ -144,7 +144,12 @@ def selftest():
         uses = [line.strip() for name in sorted(os.listdir(here)) if name.endswith(".sh")
                 for line in open(os.path.join(here, name), encoding="utf-8")
                 if "run_limited.py " in line and not line.lstrip().startswith("#")]
+        calls = [line.strip() for name in sorted(os.listdir(here)) if name.endswith(".sh")
+                 for line in open(os.path.join(here, name), encoding="utf-8")
+                 if "claude -p " in line and not line.lstrip().startswith("#")]
         checks = [
+            ("every claude run in the scripts has a limit", len(calls) >= 8
+             and all("run_limited.py" in c or 'LIMITED[@]}" claude -p' in c for c in calls)),
             ("on a Mac, only Apple's Python may start a command",
              not wrong_python("darwin", "/Library/Developer/CommandLineTools/usr/bin/python3") and not wrong_python("linux", "/opt/py")
              and wrong_python("darwin", "/repo/.venv/bin/python") and wrong_python("darwin", "/opt/homebrew/bin/python3")),

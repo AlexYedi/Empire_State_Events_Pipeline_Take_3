@@ -51,13 +51,13 @@ def run(job, env=None, lock=False, dispatch_rc=0, dispatch_says="", times=1):
         factory = home / "Developer/alex-factory"
         git_repo(repo, "main")
         git_repo(factory, "core-v0")
-        for name in ("run-job.sh", "inbox-refresh.sh", "email-channel.sh"):
+        for name in ("run-job.sh", "inbox-refresh.sh", "email-channel.sh", "run_limited.py"):
             write(repo / "ops/mini-runner" / name, (HERE / name).read_text())
         write(repo / ".venv/bin/python", PY_STUB, 0o755)
         write(factory / "factory/factory_dispatch.py", f"print({dispatch_says!r})\nraise SystemExit({dispatch_rc})\n")
         (home / "Developer/esep-private/factory").mkdir(parents=True)
         write(home / ".local/bin/sleep", "#!/bin/sh\n", 0o755)   # the lock wait, without waiting
-        write(home / ".local/bin/claude", '#!/bin/sh\necho "$CLAUDE_SAYS"\nexit ${CLAUDE_RC:-0}\n', 0o755)
+        write(home / ".local/bin/claude", '#!/bin/sh\necho "$CLAUDE_SAYS"\n[ -n "$CLAUDE_HANGS" ] && exec /bin/sleep 60\nexit ${CLAUDE_RC:-0}\n', 0o755)
         if lock:
             (home / "Developer/esep-private/.sync.lock").mkdir()
         full = dict(os.environ, HOME=tmp, ESEP_LAPTOP="laptop.invalid", **(env or {}))
@@ -86,6 +86,10 @@ CASES = [
     ("email poll that read mail: says nothing about the steps it skips", dict(job="email", env={"MODE": "poll"}), 0, ["email 0"]),
     ("email whose reader fails: 14, as email-steps", dict(job="email", env={"CLAUDE_RC": "1"}), 14,
      ["email-steps 14", "email skip"]),
+    ("email whose reader hangs: stopped at the limit, 14", dict(job="email", env={"CLAUDE_HANGS": "1", "EMAIL_LIMIT_S": "1"}), 14,
+     ["email-steps 14", "email skip"]),
+    ("inbox whose model steps hang: stopped at the limit, 14, as inbox-steps", dict(job="inbox", env={"DUE": "ev\tmorning\n",
+     "CLAUDE_HANGS": "1", "INBOX_LIMIT_S": "1"}), 14, ["inbox-steps 14", "inbox skip"]),
     ("email whose planning fails: 14", dict(job="email", env={"PLAN_RC": "1"}), 14, ["email-steps 14", "email skip"]),
     ("email whose revisit check fails: 14", dict(job="email", env={"REVISIT_RC": "1"}), 14, ["email-steps 14", "email skip"]),
     ("email whose run record fails: 14", dict(job="email", env={"LANE_RC": "1"}), 14, ["email-steps 14", "email skip"]),

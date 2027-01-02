@@ -22,6 +22,10 @@ set -u
 PY="${PY:-.venv/bin/python}"
 IR=".claude/scripts/inbox_refresh.py"
 BUDGET="${INBOX_BUDGET_USD:-3}"
+# Wall-clock limits per model run (YED-694). The slowest on the laptop: 61 s (resolver), 11 s for the others; the writer
+# has no measured run. Exit 124 = limit reached, and the step is named as failed. Re-set them from the mini's first runs.
+LIMITED=(/usr/bin/python3 ops/mini-runner/run_limited.py "${INBOX_LIMIT_S:-300}")   # never $PY: see run_limited.py
+WRITE_LIMITED=(/usr/bin/python3 ops/mini-runner/run_limited.py "${INBOX_WRITE_LIMIT_S:-600}")
 GMAIL_READ=(mcp__claude_ai_Gmail__search_threads mcp__claude_ai_Gmail__get_thread)
 NO_GMAIL_WRITES=(mcp__claude_ai_Gmail__create_draft mcp__claude_ai_Gmail__update_draft mcp__claude_ai_Gmail__label_message
   mcp__claude_ai_Gmail__label_thread mcp__claude_ai_Gmail__unlabel_message mcp__claude_ai_Gmail__unlabel_thread
@@ -43,9 +47,9 @@ run_one() {   # run_one <slug> <checkpoint>
   gmail_run() {   # gmail_run <out.jsonl> <prompt file> <claude args...>
     local out="$1" prompt="$2"; shift 2
     OUTS+=("$out")
-    ENABLE_CLAUDEAI_MCP_SERVERS=true MAX_MCP_OUTPUT_TOKENS=60000 claude -p "$@" --tools ToolSearch --setting-sources project \
+    ENABLE_CLAUDEAI_MCP_SERVERS=true MAX_MCP_OUTPUT_TOKENS=60000 "${LIMITED[@]}" claude -p "$@" --tools ToolSearch --setting-sources project \
       --permission-mode dontAsk --no-session-persistence --disallowedTools "${NO_GMAIL_WRITES[@]}" \
-      --max-budget-usd "$BUDGET" --output-format stream-json --verbose -- "$(cat "$prompt")" > "$out" 2> "$out.stderr"
+      --max-budget-usd "$BUDGET" --output-format stream-json --verbose -- "$(cat "$prompt")" < /dev/null > "$out" 2> "$out.stderr"
   }
   if [[ -z "${INBOX_RESUME:-}" ]]; then
   gmail_run "$RUN/triage.stream.jsonl" "$RUN/triage.prompt.txt" --agent inbox-reader --model sonnet \
@@ -61,26 +65,26 @@ run_one() {   # run_one <slug> <checkpoint>
     # Session persistence stays ON here: a RAW message over the tool-output limit is saved to a file under the
     # session, and the parser follows that path. The model sees at most a stub; its reply is never read.
     OUTS+=("$RUN/headers-$mid.stream.jsonl")
-    ENABLE_CLAUDEAI_MCP_SERVERS=true claude -p --model haiku --tools ToolSearch --setting-sources project --permission-mode dontAsk \
+    ENABLE_CLAUDEAI_MCP_SERVERS=true "${LIMITED[@]}" claude -p --model haiku --tools ToolSearch --setting-sources project --permission-mode dontAsk \
       --allowedTools mcp__claude_ai_Gmail__get_message --disallowedTools "${NO_GMAIL_WRITES[@]}" \
       --max-budget-usd 1 --output-format stream-json --verbose -- "$(cat "$RUN/headers-$mid.prompt.txt")" \
-      > "$RUN/headers-$mid.stream.jsonl" 2> "$RUN/headers-$mid.stderr" || { echo "   headers $mid exit $?"; FAILED+=(headers); }
+      < /dev/null > "$RUN/headers-$mid.stream.jsonl" 2> "$RUN/headers-$mid.stderr" || { echo "   headers $mid exit $?"; FAILED+=(headers); }
   done
   "$PY" "$IR" gate --run "$RUN" || return 8
   OUTS+=("$RUN/resolve.stream.jsonl")
-  ENABLE_CLAUDEAI_MCP_SERVERS=false claude -p --agent newsletter-resolver --model sonnet --tools WebSearch,WebFetch \
+  ENABLE_CLAUDEAI_MCP_SERVERS=false "${LIMITED[@]}" claude -p --agent newsletter-resolver --model sonnet --tools WebSearch,WebFetch \
     --strict-mcp-config --setting-sources project --permission-mode dontAsk --allowedTools WebSearch WebFetch \
     --no-session-persistence \
     --max-budget-usd "$BUDGET" --output-format stream-json --verbose -- "$(cat "$RUN/resolve.prompt.txt")" \
-    > "$RUN/resolve.stream.jsonl" 2> "$RUN/resolve.stderr" || { echo "   resolver exit $?"; FAILED+=(resolver); }
+    < /dev/null > "$RUN/resolve.stream.jsonl" 2> "$RUN/resolve.stderr" || { echo "   resolver exit $?"; FAILED+=(resolver); }
   "$PY" "$IR" verify --run "$RUN"; RC=$?   # 10 = no page to extract, not a failure
   [[ $RC -ne 0 && $RC -ne 10 ]] && { echo "   verify exit $RC"; FAILED+=(verify); }
   if [[ $RC -eq 0 ]]; then
     OUTS+=("$RUN/extract.stream.jsonl")
-    ENABLE_CLAUDEAI_MCP_SERVERS=false claude -p --model sonnet --tools "" --strict-mcp-config --setting-sources project \
+    ENABLE_CLAUDEAI_MCP_SERVERS=false "${LIMITED[@]}" claude -p --model sonnet --tools "" --strict-mcp-config --setting-sources project \
       --permission-mode dontAsk \
       --no-session-persistence --max-budget-usd 1 --output-format stream-json --verbose \
-      -- "$(cat "$RUN/extract.prompt.txt")" > "$RUN/extract.stream.jsonl" 2> "$RUN/extract.stderr" || { echo "   extract exit $?"; FAILED+=(extract); }
+      -- "$(cat "$RUN/extract.prompt.txt")" < /dev/null > "$RUN/extract.stream.jsonl" 2> "$RUN/extract.stderr" || { echo "   extract exit $?"; FAILED+=(extract); }
   fi
   local MAN="${INBOX_MANIFEST_DIR:-.claude/.state/notion-manifests}/$SLUG.json" WROTE=""
   "$PY" "$IR" box --run "$RUN" --manifest "$MAN"; RC=$?   # 10 = nothing new, not a failure
@@ -88,11 +92,11 @@ run_one() {   # run_one <slug> <checkpoint>
   if [[ $RC -eq 0 && -f "$RUN/payload.json" && "${INBOX_WRITE:-1}" == "1" ]]; then
     if "$PY" .claude/scripts/notion_payload.py "$RUN/payload.json"; then
       OUTS+=("$RUN/write.json")
-      claude -p --agent notion-writer --setting-sources project --permission-mode dontAsk --no-session-persistence \
+      "${WRITE_LIMITED[@]}" claude -p --agent notion-writer --setting-sources project --permission-mode dontAsk --no-session-persistence \
         --max-budget-usd 2 \
         --allowedTools mcp__notion__notion-fetch mcp__notion__notion-search mcp__notion__notion-update-page Read Write \
         --output-format json -- "Execute the payload at $RUN/payload.json exactly as specified; return your table." \
-        > "$RUN/write.json" 2> "$RUN/write.stderr" && WROTE=1 || { echo "   notion-writer exit $?"; FAILED+=(notion-writer); }
+        < /dev/null > "$RUN/write.json" 2> "$RUN/write.stderr" && WROTE=1 || { echo "   notion-writer exit $?"; FAILED+=(notion-writer); }
       if [[ -n "$WROTE" ]]; then
         "$PY" .claude/scripts/notion_readback.py "$RUN/payload.json" > "$RUN/readback.txt" 2>&1 \
           && echo "   readback: $(tail -1 "$RUN/readback.txt")" \
