@@ -133,6 +133,14 @@ unless the counts or shapes say otherwise.
   15+; prod is 17).
 - **asset_code** (telemetry, F5): `spine_client.EMAIL_ASSET_CODE_RE` on the refused email.
 
+## What is scanned (YED-434)
+
+`CORPUS` covers every text column a script may write (`spine_client.ALLOW`). The selftest fails when a new writable
+column is neither scanned nor listed in `NOT_TEXT`. Newer tables are scanned as whole rows, so a new column needs no edit.
+- UUID columns are left out: they cannot hold text, and an all-digit segment looks like a phone number.
+- `strict` columns (ids, feed URLs) count real phones and emails only. Loose matches there are article numbers.
+- **Not covered:** columns no script can write, such as `doc_chunks.context`, and the link tables (ids and fixed words).
+
 ## Null baselines (as of 2026-11-04), per signal
 
 These are the do-nothing baselines. A trigger's reading means something only against its own:
