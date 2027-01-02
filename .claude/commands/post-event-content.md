@@ -38,7 +38,7 @@ debrief is honest about being thin, and it can be upgraded to a full run later.
 - **Inputs:** Alex's recap (required, as in Step 3.7), plus the Supercut AI summary and chapters if a recording
   exists (angle input only, never a quote source), plus any slide photos.
 - **Runs:** Step 1.0, Step 1, a lite synthesis, 3.8b (ensure-event), 3.8c (claims), 3.8d (themes), 3.8e (route) and
-  Step 6.5. Mark `resolve` with `--meta mode=lite`.
+  Step 6.5. Mark `resolve` with `--meta mode=lite watched=<Step 1 answer>`.
 - **Lite synthesis:** dispatch `post-event-synthesizer` in **lite mode**. It returns `## Quick Take`,
   `## The Thesis`, `## Substantive Insights` (exactly three, each attributed as "per Alex's recap" or "per the
   recording summary", paraphrase only, no quotes), `## People & Outreach State` (from the recap) and the routing
@@ -115,6 +115,25 @@ Search Notion Events DB (`9dcbc999-b4ed-4a51-b48a-10aaf171f1ba`) by event title 
 
 **If multiple matches (same title, different dates):** present the candidates with dates and ask Alex to pick.
 
+**Was Alex there? (YED-653.)** A recording proves it only for an event held only in a room. A virtual session can be
+recorded and never watched: Revolt! Day 2 (15 Oct) was stored as attended that way. So for a livestream, a webinar, a
+hybrid event, or any event whose format the Notion row and calendar entry leave unclear, ask once, in every mode
+(full, lite, standalone deep-dives), and wait:
+
+`Were you at "<event name>"? [in the room / watched live / watched the recording later / no]`
+
+Record the answer: `run_state.py mark "<event name>" resolve --status done --meta watched=in_room|live|later|no`
+(one call: a second `mark` on the same step replaces the first). A
+recorded value is Alex's own answer, so a resumed run reuses it; a resumed run without one asks. An event held only in
+a room is `in_room` without asking. Nothing else counts as an answer: not a recording, a transcript or a calendar status.
+
+- **in_room, live:** carry on as attended.
+- **later, no = recording only.** Quotes and claims stay first-hand, because they are the speakers' own words. What
+  changes: the `Attendance:` line in Steps 3.7 and 4, the graph title in Step 3.8b, and Step 5.5, which is skipped with
+  reason `recording only` unless Alex names someone. If the Notion row's `Event Status` says `attended`, tell Alex.
+- **No answer (an unattended run):** write the drafts as recording only, and hold Steps 3.8b to 3.8e and 5.5 (mark them
+  `skipped`, reason `attendance not answered`). Put the question first in the Step 6 summary; once Alex answers, run them.
+
 **Working files live in one private directory (YED-363).** Once the Event Name is fixed, set it and use it for every
 working file this run writes (drafts, inputs, debriefs, speaker maps, recaps). It is the run-state's folder, so it is
 gitignored and survives the session:
@@ -177,24 +196,6 @@ Only prompt if Step 1 had disambiguation (multiple or no Notion matches). Otherw
    Transcript: event-transcripts/[…].md  (~N turns / M words)
    Proceeding to condition + draft. [y / change / cancel]
 ```
-
-### Step 3.3 — A virtual session: ask whether Alex watched it (YED-653)
-
-A recording proves Alex was there only when the event was in a physical room. A virtual session can be recorded and
-never watched: Revolt! Day 2 (15 Oct) was stored as attended that way, and Alex had attended neither day. If the
-event is a livestream or webinar, or Alex could have joined a hybrid event online, ask once and wait:
-
-`Did you watch "<event name>" live? [live / watched the recording later / no]`
-
-Skip the question only if Alex already answered it this session. Never infer the answer from a recording, a transcript,
-a calendar status or an earlier note (ADR-10 decision 9). In an unattended run, treat it as not watched and say so in Step 6.
-
-| Answer | What the run does |
-|---|---|
-| **live** | Carry on as attended. |
-| **watched later** or **no** | Quotes and claims are still first-hand: they are the speakers' own words. But the event is **recording only**: (1) no draft says or implies that Alex was there or watched live, and Step 3.7's brief says "recording only, not attended" in its first line; (2) Step 3.8b adds "(recording only, not attended)" to the graph title; (3) the Notion `Event Status` is not set to `attended`; (4) Step 5.5 proposes no "met at" contact or Note from this event. |
-
-Record it in the `anchor` step's run-state line: `--meta watched=live|later|no` (an in-person event: `watched=in_person`).
 
 ### Step 3.4 — Detect event format (showcase branch)
 
@@ -262,7 +263,8 @@ Before content-correspondent drafts a single post, synthesize the **`post_event_
 - Notion roster (People + Companies + Topics relations from the Event row)
 - Slides/photos uploaded by Alex (catalog them, don't re-OCR). When `slide-recording-alignment.json` exists, the Slides Catalog is **time-aligned**: one row per slide with recording offset · capture time · slide title · confirm-pass result, and quotes/stats cite the slide they were spoken over. Unaligned photos keep a row with no offset.
 - Step 3.6 enrichment results (required: "essential, not optional")
-- **Alex's recap (required, YED-259):** before dispatching, ask him for two minutes in his own words — who he spoke to, what he'd follow up on, what he missed, when he left — unless he already gave it this session. Save it to `$WD/alex-recap.md`. Without it the brief must not propose any follow-up (validated 2026-10-15).
+- `Attendance: <in_room | live | later | no>` from Step 1. For `later` or `no`, the brief's first line under the page-index callout reads "Recording only, not attended", and nothing in it places Alex in the room.
+- **Alex's recap (required, YED-259; for a recording-only event, ask only what stood out and what he would follow up on):** before dispatching, ask him for two minutes in his own words — who he spoke to, what he'd follow up on, what he missed, when he left — unless he already gave it this session. Save it to `$WD/alex-recap.md`. Without it the brief must not propose any follow-up (validated 2026-10-15).
 
 **Theme-assignment marker (YED-307):** when you create the brief's Content Draft page, end its content with the marker pair `⟦theme-assignments⟧` / `⟦/theme-assignments⟧` on two lines. Step 3.8d's table goes there through a Step 5 `content_updates` op.
 
@@ -353,7 +355,7 @@ After 3.8a, the Notion Event row's People / Companies / Topics relations are the
 
 1. **Build the manifest** (`/tmp` or the scratchpad — never commit it; it names people):
    - Event: `notion_page_id`, `title`, `kind: "attended"`, `event_date`, `location`, `google_calendar_event_id`.
-     **Recording only (Step 3.3 answer "watched later" or "no"):** add " (recording only, not attended)" to `title`, because briefs print the title beside every quote. `kind` stays `attended`: it is the only value that lets this step attach the roster, and the graph has none for "recorded, not watched". A row that research already created keeps its old title, so after the write, read the row's graph `id` by its `notion_page_id`, run `.venv/bin/python .claude/scripts/spine_write.py event --patch 'id=eq.<graph id>' --json '{"title": "<title> (recording only, not attended)"}'`, and read the title back.
+     **Recording only (Step 1 answer `later` or `no`):** the `title` is "(not attended) <Event Name>". The label goes first because `retrieve.py` shows only the first 40 characters beside a claim. `kind` stays `attended`, as for Revolt! Day 2, so the sessions stay visible in the same lens as other rooms. If research already created the row, it keeps its plain title, so after the write read the row's graph `id` by `notion_page_id` and run `.venv/bin/python .claude/scripts/spine_write.py event --patch 'id=eq.<graph id>' --stdin` with `{"title": "(not attended) <Event Name>"}` on stdin, then read it back. If Alex later corrects the answer, patch the title back to the plain Event Name.
    - Entities: one single-database SQL query per DB (People · Companies · Topics) — `notion-query-data-sources` in SQL mode, `WHERE url IN (…)`. **Gotcha:** the SQL `url` column is `https://app.notion.com/<id>` (no `/p/`), while relation values are `https://app.notion.com/p/<id>` — strip `/p/` before the `IN` list or the query silently returns 0 rows. Multi-database queries need a Business plan; three single-database queries do not.
    - Roles: People → `speaker` | `host` | `attendee` (from Role Context), Companies → `subject` (host / sponsor / mentioned), Topics → `tagged_topic`. These are the graph's existing role values.
    - **General topics (YED-304 #267 rule):** when a concept from the event clearly belongs to a theme but doesn't warrant its own topic, don't mint a thin new topic. Tag that theme's standing general topic instead: add `{"type": "topic", "name": "<Theme> (general)", "role": "tagged_topic", "must_exist": true}`. Theme names are in `.claude/references/topic-themes.json`. General topics live in the graph only, with no Notion page.
@@ -448,6 +450,8 @@ Event: [Notion Event Name]
 Date: [Event Date]
 Notion Event URL: [Notion page URL]
 Transcript source: [Supercut public_id + title / ElevenLabs file / manual paste]
+Attendance: [in_room / live / later / no, from Step 1. For `later` or `no`, this overrides the skill's "you were in the
+room" stance: no draft says or implies that Alex was there or watched live; the speakers' words are quoted as usual.]
 
 === Recording summary (angle input only — never a quote source) ===
 [Supercut AI summary + chapters from Step 2A, if available; otherwise omit this block]
@@ -579,7 +583,7 @@ Evergreen, one-per-presenter teardown posts built from the `post_event_brief` + 
    (note `later` in the summary). No default run.
 2. **Standalone on a past event** ("run post-event-content speaker deep-dives for <event>"): allowed for any
    event whose Notion page has a `post_event_brief` + a transcript. Run Step 1.0 (claim) and Step 1 (resolve)
-   first, then Step 2 read-only (reuse the local `event-transcripts/YYYY-MM-DD_<Event>.md` if present, else
+   first (its attendance question included; the answer governs the copy here too), then Step 2 read-only (reuse the local `event-transcripts/YYYY-MM-DD_<Event>.md` if present, else
    2A/2B/2C), then jump here; skip Steps 3–5.5. Release the claim when done.
 3. **Build slices** (parent) → **fan out** one `general-purpose` drafting agent per presenter, in parallel, in
    one message; text + web only, working files under gitignored `.claude/.state/deep-dives/<event-slug>/`.
@@ -638,7 +642,7 @@ Graph write-back (3.8b/3.8c): [ensure-event ok / claims staged N / skipped: reas
 Theme assignment (3.8d): [N assigned · M none-fits / skipped: reason], followed by one line per topic: "topic → theme (confidence)" or "topic → none fits (reason)"
 Routing (3.8e): [N Linear issues (C created · M matched) · P Project Ideas rows · S stories (local) / skipped: reason]
 Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE or MISATTRIBUTED finding]
-Attendance (3.3): [in person / watched live / recording only, not attended]
+Attendance (Step 1): [in_room / live / later / no / not answered: graph steps held]
 Drafts created: N  (notion-writer: created C · skipped S · failed F · manifest <path>)
   - Tier 1 comment: [Notion URL]
   - Tier 2 post + creative directions ([forms]; waiting for Alex / chosen: [form]): [Notion URL]
