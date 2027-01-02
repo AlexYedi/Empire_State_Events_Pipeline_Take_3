@@ -53,6 +53,18 @@ def dry(key, srcs, dest, extra=()):
     return [l.split(" ", 1)[1] for l in p.stdout.splitlines() if l[:2] in (">f", "<f", "cf") or l.startswith(">f")]
 
 
+def compare_status(diff, missing_lines=None):
+    """(status, evidence) for a laptop <-> mini comparison. diff is what dry() returned; missing_lines is given for memory
+    only. A diff of None means nothing was compared, so it is never a PASS (YED-704)."""
+    if diff is None:
+        return "SKIP", "laptop dropped off during the comparison; compared next run"
+    ok = not diff and not missing_lines
+    if missing_lines is None:
+        return "PASS" if ok else "FAIL", "identical by checksum" if ok else f"differ: {diff[:8]}"
+    return ("PASS" if ok else "FAIL",
+            "notes identical, index complete" if ok else f"notes differ: {diff[:8]}; index lines missing: {len(missing_lines)}")
+
+
 def job_start_status(job, limit_h, names, now):
     """(status, evidence) from the <job>-<UTC>.log file names: run-job.sh creates one the moment a job starts, whether or
     not the job then succeeds. So an old newest log means the job was never started. Future stamps are ignored (a wrong
@@ -112,6 +124,17 @@ def selftest():
         ("no logs", "sync", [], "FAIL"),
     ]
     bad = [c[0] for c in cases if job_start_status(c[1], JOB_START_LIMIT_H[c[1]], c[2], now)[0] != c[3]]
+    compares = [
+        ("private: laptop dropped", None, None, "SKIP"),
+        ("private: no difference", [], None, "PASS"),
+        ("private: a difference", ["a.md"], None, "FAIL"),
+        ("memory: laptop dropped", None, [], "SKIP"),
+        ("memory: laptop dropped, index lines missing", None, ["- a"], "SKIP"),
+        ("memory: no difference", [], [], "PASS"),
+        ("memory: a difference", ["a.md"], [], "FAIL"),
+        ("memory: index lines missing", [], ["- a"], "FAIL"),
+    ]
+    bad += [c[0] for c in compares if compare_status(c[1], c[2])[0] != c[3]]
     with tempfile.TemporaryDirectory() as d:
         repo, agents = Path(d) / "repo", Path(d) / "agents"
         repo.mkdir(), agents.mkdir()
@@ -125,7 +148,7 @@ def selftest():
             (agents / f"com.esep.{name}.plist").write_bytes(plistlib.dumps(new))
         if plist_drift(repo, agents) != ["com.esep.build-dispatch.plist (not installed)", "com.esep.old.plist"]:
             bad.append("plist drift")
-    n = len(cases) + 1
+    n = len(cases) + len(compares) + 1
     print(f"parity_check selftest: {n - len(bad)}/{n}" + (f" FAILED: {bad}" if bad else " passed"))
     return 1 if bad else 0
 
@@ -167,7 +190,7 @@ def main():
         try:
             srcs = [f"{LAPTOP}:{FILES[0]}"] + [f":{f}" for f in FILES[1:]] + [":.claude/.state/reviews/"]
             diff = dry("esep_sync", srcs, PRIVATE, ("--exclude=.DS_Store",))
-            rec("private", "PASS" if not diff else "FAIL", "identical by checksum" if not diff else f"differ: {diff[:8]}")
+            rec("private", *compare_status(diff))
         except Exception as e:
             rec("private", "FAIL", f"compare error: {e}")
         try:
@@ -181,9 +204,7 @@ def main():
                 if lap_idx.exists() and mini_idx.exists():
                     have = set(mini_idx.read_text(encoding="utf-8").splitlines())
                     missing_lines = [l for l in lap_idx.read_text(encoding="utf-8").splitlines() if l.strip() and l not in have]
-                ok = not diff and not missing_lines
-                rec("memory", "PASS" if ok else "FAIL",
-                    "notes identical, index complete" if ok else f"notes differ: {(diff or [])[:8]}; index lines missing: {len(missing_lines)}")
+                rec("memory", *compare_status(diff, missing_lines))
         except Exception as e:
             rec("memory", "FAIL", f"compare error: {e}")
     # inbox
