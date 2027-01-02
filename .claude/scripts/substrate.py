@@ -83,6 +83,12 @@ Verbs (W1 four + the S1b-lite `merge`; record-usage / record-outcome stay out of
                   --doc-date YYYY-MM-DD --produced-by pre-event-content [--event-id UUID|NOTION_ID] [--external-ref R]
                   [--dry-run]   (YED-577) one documents row per shipped Content Drafts page, idempotent on
                   (notion_page_id, source_type); prints the document id. visibility private, no body stored.
+  checks-due      --ids-file market-brief-<week>.claims.json [--cap 150] --out due.json
+                  (YED-410, ADR-15 d8) READ-ONLY: which of these claims need a web check before use. Only web facts whose
+                  text can go stale (money, headcount, roles, deals, prices), not checked in the last 14 days.
+  record-checks   --file checks.json --run-id RUN [--dry-run]
+                  (YED-410) append one claim_verification row per check; never edits the claim's text, tier or status.
+                  Idempotent per claim + run. The third unverifiable check in a row sets review_flag needs_review.
   log-cited       --document UUID --ids c:<8>… | --ids-file F [--consumer content|published] [--dry-run]
                   (YED-577) claim_usage for ONLY the claims a post cited. Prefixes resolve to full ids; a missing,
                   ambiguous or malformed one refuses the run (exit 2, nothing written). email_signal rows are
@@ -3087,6 +3093,165 @@ def content_usage_main(a, g: "Graph", ap) -> int:
 
 
 # ---------------------------------------------------------------------------------------------
+# YED-410 - use-time checks (ADR-15 d8). A claim is approved on traceability; whether it is still true is asked when it is
+# about to be used. checks-due picks (read-only), an agent with web tools and no write tools checks, record-checks appends.
+# ---------------------------------------------------------------------------------------------
+CHECK_DAYS = 14                 # ADR-15 d8: fast-moving facts are re-checked after 14-30 days
+CHECK_CAP = 150                 # ADR-15 d8: about 150 searches a run
+CHECK_GIVE_UP = 3               # this many unverifiable checks in a row -> a person looks at it
+CHECK_OUTCOMES = ("confirmed", "updated", "contradicted", "unverifiable")
+CHECK_METHODS = ("web", "graph", "human", "llm")
+CHECK_KEYS = {"claim_id", "outcome", "method", "source_url", "checker_model", "note"}
+# No claim carries a freshness class yet, so staleness is read from the text: money, size, roles, deals, prices.
+CHECK_RE = re.compile(r"\b(?:rais(?:ed|es|ing)|funding|valu(?:ation|ed at)|series [a-h]|seed round|headcount|employees|arr|"
+                      r"revenue|acqui(?:red?|res|ring|sition)|ipo|layoffs?|laid off|c[eftmor]o|appointed|hired|joined|"
+                      r"pric(?:e|ed|es|ing)|per (?:month|seat|user)|customers)\b", re.I)
+
+
+def _checks_by_claim(g: "Graph", ids: list[str]) -> dict[str, list[dict]]:
+    """claim id -> its claim_verification rows, newest first."""
+    out: dict[str, list[dict]] = {}
+    for i in range(0, len(ids), 50):
+        for r in g.get(f"/claim_verification?claim_id=in.({','.join(ids[i:i + 50])})&select=claim_id,outcome,run_id,checked_at"
+                       f"&order=checked_at.desc&limit=1000"):
+            out.setdefault(r["claim_id"], []).append(r)
+    for rows in out.values():
+        rows.sort(key=lambda r: str(r.get("checked_at") or ""), reverse=True)
+    return out
+
+
+def _unverifiable_run(rows: list[dict]) -> int:
+    """How many of the newest checks in a row could not settle the claim."""
+    n = 0
+    for r in rows:
+        if r["outcome"] != "unverifiable":
+            break
+        n += 1
+    return n
+
+
+def _parse_ts(ts: str):
+    import datetime as _dt
+    t = _dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=_dt.timezone.utc)
+
+
+def checks_due(g: "Graph", ids: list[str], *, now, cap: int = CHECK_CAP) -> tuple[list[dict], dict[str, int]]:
+    """(claims to check now, oldest first, why each other one was left out). An unverifiable claim waits twice as long
+    after each try. do_not_publish and email_signal text is never handed to a web search."""
+    import datetime as _dt
+    from retrieve import DOUBTFUL_VERDICTS             # lazy: retrieve imports this module
+    ids = list(dict.fromkeys(ids))
+    rows, left, due = {}, {}, []
+    for i in range(0, len(ids), 50):
+        for r in g.get(f"/claim_current?id=in.({','.join(ids[i:i + 50])})&select=id,claim_text,locator,provenance_tier,status,"
+                       f"judge_verdict,metadata,asserted_at,is_current&limit=1000"):
+            rows[r["id"]] = r
+    checks = _checks_by_claim(g, list(rows))
+    for cid in ids:
+        r, past = rows.get(cid), checks.get(cid, [])
+        tries = _unverifiable_run(past)
+        wait = _dt.timedelta(days=CHECK_DAYS * 2 ** min(tries, CHECK_GIVE_UP))
+        why = ("not found" if not r else
+               "not a web fact" if r.get("provenance_tier") != "web_verified" else
+               "marked do not publish" if (r.get("metadata") or {}).get("do_not_publish") else
+               "already held out of briefs" if (not r.get("is_current") or r.get("status") == "rejected"
+                                                or r.get("judge_verdict") in DOUBTFUL_VERDICTS) else
+               "does not go stale" if not CHECK_RE.search(r["claim_text"]) else
+               "needs a person: 3 checks could not settle it" if tries >= CHECK_GIVE_UP else
+               "checked recently" if past and now - _parse_ts(past[0]["checked_at"]) < wait else None)
+        if why:
+            left[why] = left.get(why, 0) + 1
+        else:
+            due.append({"claim_id": cid, "claim": r["claim_text"], "url": (r.get("locator") or {}).get("url"),
+                        "asserted_at": r.get("asserted_at"), "last_check": past[0]["outcome"] if past else None})
+    due.sort(key=lambda r: (str(r["asserted_at"] or ""), r["claim_id"]))
+    if len(due) > cap:
+        left[f"over the cap of {cap}"] = len(due) - cap
+    return due[:cap], left
+
+
+def _check_problem(r: object) -> str | None:
+    if not isinstance(r, dict):
+        return "not an object"
+    if set(r) - CHECK_KEYS:
+        return f"unknown key(s) {', '.join(sorted(set(r) - CHECK_KEYS))}"
+    if not UUID_RE.match(str(r.get("claim_id") or "")):
+        return "claim_id is not a claim uuid"
+    if r.get("outcome") not in CHECK_OUTCOMES:
+        return f"outcome must be one of {', '.join(CHECK_OUTCOMES)}"
+    if r.get("method", "web") not in CHECK_METHODS:
+        return f"method must be one of {', '.join(CHECK_METHODS)}"
+    url = r.get("source_url")
+    if url and not re.match(r"https?://[^\s]+$", str(url)):
+        return "source_url is not a web address"
+    if r.get("method", "web") == "web" and r["outcome"] != "unverifiable" and not url:
+        return f"{r['outcome']} needs the source_url it rests on"
+    if r["outcome"] in ("updated", "contradicted") and not str(r.get("note") or "").strip():
+        return f"{r['outcome']} needs a note saying what the source says"
+    return None
+
+
+def record_checks(g: "Graph", checks: list, run_id: str) -> tuple[int, str]:
+    """Append the checks as claim_verification rows -> (exit code, one line). One bad row refuses the whole file, so a
+    half-recorded run never looks complete. The claim itself changes only by review_flag, and only for a person."""
+    if not re.fullmatch(r"[\w.:-]{3,80}", run_id or ""):
+        return 2, "checks: REFUSED (--run-id must be 3 to 80 letters, digits, dots, colons or dashes)"
+    bad = [f"row {i}: {p}" for i, r in enumerate(checks, 1) if (p := _check_problem(r))]
+    ids = [r["claim_id"].lower() for r in checks] if not bad else []
+    if len(set(ids)) != len(ids):
+        bad.append("the same claim appears twice")
+    known = {r["id"] for i in range(0, len(ids), 50)
+             for r in g.get(f"/claim?id=in.({','.join(ids[i:i + 50])})&select=id&limit=1000")}
+    bad += [f"{c[:8]}: no claim has this id" for c in ids if c not in known]
+    if bad:
+        for b in bad:
+            print(f"  ✗ {b}", file=sys.stderr)
+        return 2, f"checks: REFUSED ({len(bad)} problem(s); nothing written)"
+    past = _checks_by_claim(g, ids)
+    new = [{"claim_id": r["claim_id"].lower(), "outcome": r["outcome"], "method": r.get("method", "web"),
+            "source_url": r.get("source_url") or None, "checker_model": r.get("checker_model"), "run_id": run_id,
+            "note": r.get("note") or None}
+           for r in checks if all(p.get("run_id") != run_id for p in past.get(r["claim_id"].lower(), []))]
+    if new:
+        g.post("claim_verification", new, prefer="return=minimal")
+    # Read from the whole file, not only the new rows: a run that stopped after the insert still sets its flags.
+    flag = [r["claim_id"].lower() for r in checks if r["outcome"] == "unverifiable"
+            and _unverifiable_run([p for p in past.get(r["claim_id"].lower(), []) if p.get("run_id") != run_id])
+            >= CHECK_GIVE_UP - 1]
+    for cid in flag:
+        g.patch("claim", f"id=eq.{cid}&review_flag=is.null", {"review_flag": "needs_review"})
+    n = {o: sum(1 for r in new if r["outcome"] == o) for o in CHECK_OUTCOMES}
+    return 0, (f"checks: {'DRY-RUN would record' if g.dry else 'recorded'} {len(new)} (" + " · ".join(f"{v} {k}" for k, v in n.items())
+               + f") · {len(checks) - len(new)} already recorded for {run_id}"
+               + (f" · {len(flag)} flagged for a person" if flag else ""))
+
+
+def checks_main(a, g: "Graph", ap) -> int:
+    import datetime as _dt
+    import json as _json
+    if a.verb == "checks-due":
+        if not a.ids_file or not a.out:
+            ap.error("checks-due needs --ids-file and --out")
+        src = _json.load(open(a.ids_file, encoding="utf-8"))
+        ids = [c for room in src["rooms"] for c in room["claim_ids"]]
+        due, left = checks_due(g, ids, now=_dt.datetime.now(_dt.timezone.utc), cap=a.cap)
+        with open(a.out, "w", encoding="utf-8") as f:
+            _json.dump(due, f, ensure_ascii=False, indent=1)
+        print(f"checks-due: {len(due)} to check of {len(set(ids))} claims → {a.out}"
+              + "".join(f"\n  left out: {n} {why}" for why, n in sorted(left.items(), key=lambda x: -x[1])))
+        return 0
+    if not a.file or not a.run_id:
+        ap.error("record-checks needs --file and --run-id")
+    checks = _json.load(open(a.file, encoding="utf-8"))
+    if not isinstance(checks, list) or not checks:
+        ap.error("record-checks: the file must hold a non-empty list")
+    rc, line = record_checks(g, checks, a.run_id)
+    print(line)
+    return rc
+
+
+# ---------------------------------------------------------------------------------------------
 # YED-149 — roles -> graph (spec: docs/archive/notes/yed-149-spec-2026-09-27.md). Input = Notion Roles DB rows in the
 # SQL-mode shape `notion-query-data-sources` returns (column names verbatim), so role-radar Step 5.5 and the
 # one-time backfill feed the SAME verb. Output = one ordinary ensure-event manifest per role.
@@ -5550,7 +5715,7 @@ def main(argv: list[str]) -> int:
                                      "backfill", "backfill-questions", "preview-claims", "approve-claims", "merge",
                                      "stage-research", "ensure-roles", "stage-prose", "stage-v2", "reject-claims",
                                      "demote-claims", "retier-claims", "export-unlinked-firsthand", "link-research",
-                                     "register-content-doc", "log-cited"])   # YED-576, YED-577
+                                     "register-content-doc", "log-cited", "checks-due", "record-checks"])   # YED-576, -577, -410
     ap.add_argument("--tier", choices=TIERS, help="(retier-claims, YED-576) the new provenance_tier")
     ap.add_argument("--out", metavar="F.jsonl", help="(export-unlinked-firsthand) where to write the rows")
     ap.add_argument("--checked", metavar="BRIEF.llm.checked.json",
@@ -5601,6 +5766,8 @@ def main(argv: list[str]) -> int:
                     help="(ensure-roles) the target-company registry; board slugs + names resolve to the graph's "
                          "existing company names (explicit company_aliases in the manifest win)")
     # YED-577: register-content-doc / log-cited (content_usage_main)
+    ap.add_argument("--run-id", help="(record-checks, YED-410) names this round of checks, e.g. market-brief-2027-W02")
+    ap.add_argument("--cap", type=int, default=CHECK_CAP, help="(checks-due) most claims to hand out in one run")
     ap.add_argument("--source-type", choices=CONTENT_DOC_TYPES, help="(register-content-doc) the shipped page's type")
     ap.add_argument("--title", help="(register-content-doc) the Notion draft page title")
     ap.add_argument("--notion-page-id", help="(register-content-doc) the Content Drafts page id (idempotency key)")
