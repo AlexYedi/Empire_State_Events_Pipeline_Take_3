@@ -67,6 +67,7 @@ def error_class(status, is_error, text):
 
 
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+HOUR = "ephemeral_1h_input_tokens"  # the part of cache creation kept for one hour; the rest is kept for 5 minutes
 SUB_KEYS = {"sub_turns", "sub_tool_calls", "sub_tool_names", "sub_models", "sub_usage", "sub_cc_version"}  # copied onto the row
 
 
@@ -81,14 +82,19 @@ def sub_usage(rows):
             continue
         seen.add(msg["model"])
         u = msg.get("usage")
-        if msg.get("id") and isinstance(u, dict) and any(isinstance(u.get(k), int) for k in USAGE):
-            last[msg["id"]] = (msg["model"], u)
+        if not (msg.get("id") and isinstance(u, dict)):
+            continue
+        split = u.get("cache_creation") if isinstance(u.get("cache_creation"), dict) else {}
+        counts = {**{k: u.get(k) for k in USAGE}, HOUR: split.get(HOUR)}
+        counts = {k: v for k, v in counts.items() if isinstance(v, int)}
+        if counts:  # a later line replaces only the counters it carries
+            last.setdefault(msg["id"], (msg["model"], {}))[1].update(counts)
     sums = {}
-    for model, u in last.values():
-        m = sums.setdefault(model, dict.fromkeys((*USAGE, "cache_creation_1h_input_tokens"), 0))
-        for k in USAGE:
-            m[k] += u.get(k) or 0
-        m["cache_creation_1h_input_tokens"] += (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+    for model, c in last.values():
+        m = sums.setdefault(model, dict.fromkeys(("input", "output", "cache_read", "cache_write_5m", "cache_write_1h"), 0))
+        hour = c.get(HOUR, 0)
+        for kind, n in zip(m, (*(c.get(k, 0) for k in USAGE[:3]), c.get(USAGE[3], 0) - hour, hour)):
+            m[kind] += n
     return {"sub_models": sorted(seen), "sub_usage": sums or None, "sub_cc_version": version}
 
 
@@ -261,6 +267,7 @@ def build(transcript, session_id, models=None):
                     and (o["ended_at"] is None or o["ended_at"] > rec["dispatched_at"]):
                 live += 1
         rec["concurrent_at_dispatch"] = live
+        rec.update(dict.fromkeys(("sub_models", "sub_usage", "sub_cc_version")))  # null = no subagent transcript found
         if rec["agent_id"]:
             stats = sub_stats(os.path.join(subdir, f"agent-{rec['agent_id']}.jsonl"))
             rec.update({k: v for k, v in stats.items() if not k.startswith("sub_") or k in SUB_KEYS})

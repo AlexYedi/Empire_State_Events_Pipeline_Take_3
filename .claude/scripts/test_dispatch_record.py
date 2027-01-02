@@ -110,7 +110,7 @@ def usage_row(name, sub_rows):
 
 
 def tokens(row, model):
-    return list(row["sub_usage"][model].values())
+    return list(row["sub_usage"][model].values())  # input, output, cache read, 5-minute write, 1-hour write
 
 
 row = usage_row("dup", [msg("m1", "model-a", (2, 5, 100, 50)), msg("m1", "model-a", (2, 40, 100, 50)), msg("m2", "model-a", (3, 10, 150, 0))])
@@ -122,15 +122,19 @@ ck("two models in one run: tokens stay with their model; <synthetic> is skipped"
 hour = msg("m1", "model-a", (1, 1, 1, 50))
 hour["message"]["usage"]["cache_creation"], hour["version"] = {"ephemeral_1h_input_tokens": 30, "ephemeral_5m_input_tokens": 20}, "2.1.400"
 row = usage_row("hour", [hour])
-ck("one-hour cache writes and the client version are recorded", tokens(row, "model-a")[3:] == [50, 30] and row["sub_cc_version"] == "2.1.400")
+ck("one-hour cache writes and the client version are recorded", tokens(row, "model-a")[3:] == [20, 30] and row["sub_cc_version"] == "2.1.400")
 row = usage_row("nousage", [msg("m1", "model-a")])
 ck("no usage in the transcript -> null, not 0", row["sub_models"] == ["model-a"] and row["sub_usage"] is None)
-empty = msg("m1", "model-a"); empty["message"]["usage"] = {}
+empty = msg("m1", "model-a")
+empty["message"]["usage"] = {}
 ck("an empty usage object is unknown, not 0", usage_row("empty", [empty])["sub_usage"] is None)
 ck("...and doesn't overwrite real usage for the same id", tokens(usage_row("late", [msg("m1", "model-a", (1, 2, 3, 4)), empty]), "model-a") == [1, 2, 3, 4, 0])
+part = msg("m1", "model-a")
+part["message"]["usage"] = {"output_tokens": 40, "input_tokens": "bad", "cache_creation": "bad"}
+ck("a partial or malformed update keeps the earlier counters", tokens(usage_row("part", [hour, part]), "model-a") == [1, 40, 1, 20, 30])
 ck("explicit zeros are kept as 0", tokens(usage_row("zero", [msg("m1", "model-a", (0, 0, 0, 0))]), "model-a") == [0] * 5)
 row = usage_row("missing", None)
-ck("missing transcript: the row survives without usage fields", row["status"] == "completed" and "sub_usage" not in row)
+ck("missing transcript: the row survives with null usage", row["status"] == "completed" and row["sub_usage"] is None)
 
 print(f"\n{ok}/{n} passed")
 sys.exit(0 if ok == n else 1)
