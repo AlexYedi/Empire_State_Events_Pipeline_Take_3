@@ -757,6 +757,8 @@ def cmd_fetch(a, g=None, now=None) -> int:
             dropped.append({**{k: r[k] for k in ("id", "date", "from_name", "from_domain", "sender_key", "subject",
                                                  "snippet", "bulk")}, "reason": why})
     queue = load(path("queue.json"), []) or []
+    for q in queue:                   # mail queued before the key rule changed (YED-662)
+        q["sender_key"] = sender_key_for(q.get("list_id") or "", q.get("from_domain") or "")
     queued = {q["id"] for q in queue}
     queue += [s for s in survivors if s["lane_hint"] == "information" and s["id"] not in queued]
     hiring = [s for s in survivors if s["lane_hint"] == "hiring"]
@@ -804,7 +806,7 @@ def cmd_fetch(a, g=None, now=None) -> int:
 
 def reader_item(b: dict) -> dict:
     return {"id": b["id"], "lane_hint": b["lane_hint"], "from_name": b["from_name"],
-            "publisher": b.get("list_id") or b["from_domain"], "subject": b["subject"],
+            "publisher": b.get("sender_key") or b["from_domain"], "subject": b["subject"],
             "date": local(parse_iso(b["date"])).strftime("%a %d %b %H:%M"), "bulk": b["bulk"], "body": b["body"]}
 
 
@@ -991,8 +993,9 @@ def claim_rows(it: dict, src: dict) -> list[dict]:
                      "claim_type": "fact", "proposed_entities": ents, "provenance_tier": "email_signal",
                      "visibility": "private", "status": "candidate", "confidence": 0.5, "lane": "email_channel",
                      "extractor": "claude", "extractor_model": "sonnet", "asserted_at": src["date"],
-                     "metadata": {"channel": "email", "timing": it["timing"], "publisher": it["publisher"],
-                                  "sender_key": src["sender_key"], "subject": clip(src["subject"], 160),
+                     "metadata": {"channel": "email", "timing": it["timing"], "publisher": LONG_DIGITS_RE.sub("[number]", it["publisher"]),
+                                  "sender_key": src["sender_key"],
+                                  "subject": LONG_DIGITS_RE.sub("[number]", clip(src["subject"], 160)),
                                   "issue": "YED-571"}})
     return rows
 
@@ -2219,6 +2222,8 @@ def cmd_heartbeat(a) -> int:
 
 def selftest() -> bool:
     import tempfile
+    from spine_client import telemetry
+    telemetry(False)                  # the refusals below are made up: keep them out of the real refusal log
     global STATE
     ok = True
 
@@ -2291,6 +2296,14 @@ def selftest() -> bool:
     k1, k2 = (sender_key_for("", f"m{n}.example") for n in ("1234567890", "1234567891"))
     t("sender_key: a refused domain becomes a stable hash the guard accepts", k1 != k2 and passes(k1) and passes(k2)
       and k1 == sender_key_for("", "m1234567890.example") and sender_key_for("", "") == "")
+    item = {"id": "x", "timing": "evergreen", "publisher": odd[0], "claims": [{"text": "Acme raised a round", "entities": [], "topics": []}]}
+    source = {"date": "2026-12-08T14:00:00Z", "sender_key": "brand.example", "subject": "Order 1234567890 shipped"}
+    with contextlib.redirect_stderr(io.StringIO()):
+        t("claim: a long number in the publisher or subject is masked, so the guard accepts the claim",
+          refused_rows(claim_rows(item, source))[1] == 0 and "Order [number] shipped" in json.dumps(claim_rows(item, source)))
+    t("reader: sees the clean sender key as publisher, not the raw List-Id", reader_item({"id": "x", "lane_hint": "information",
+      "from_name": "B", "list_id": odd[0], "from_domain": "brand.example", "sender_key": "brand.example", "subject": "s",
+      "date": "2026-12-08T14:00:00Z", "bulk": True, "body": ""})["publisher"] == "brand.example")
     good_row = {"claim_text": "Acme raised a round", "metadata": {"sender_key": "a.example"}}
     with contextlib.redirect_stderr(io.StringIO()):
         kept, n_ref = refused_rows([good_row, {**good_row, "metadata": {"sender_key": odd[0]}}])
