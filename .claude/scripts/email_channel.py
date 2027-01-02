@@ -35,6 +35,7 @@ Steps (state in .claude/.state/email/, private, gitignored; one run directory pe
              Monthly: a 5-item spot-check of digest items, alert below 80%
   revisit    the no-value triggers (never kills, ADR-18 / YED-569): info 0 citations in 1 week; hiring 0 HubSpot
              tasks completed in 4 weeks; digest reacted to on < 5 of 14 days -> one diagnostic message
+  lane-run   one lane_run row per run (counts, status, failed step names) through spine_client (YED-651)
   heartbeat  alert when no run has landed for 2 hours inside the active window (07:00-19:30 ET)
 
 Alerts from this file (hiring mail the reader could not classify, audit misses, revisits) go to the Slack DM.
@@ -47,10 +48,12 @@ from __future__ import annotations
 import argparse, shutil
 import base64
 import collections
+import contextlib
 import datetime as dt
 import email.utils
 import hashlib
 import html.parser
+import io
 import json
 import os
 import random
@@ -417,6 +420,22 @@ def single_sender(raw: str) -> tuple[str, str]:
     return name, addr.strip()
 
 
+LONG_DIGITS_RE = re.compile(r"\d{10,}")
+
+
+def sender_key_for(lid: str, domain: str) -> str:
+    """The ledger key of a sender: its List-Id, unless spine_client would refuse that text (YED-662). Some List-Ids
+    carry a per-mailing number or hash with 10+ digits in a row (HubSpot, Mailchimp) or look like an address
+    (name@lists.example). Those fall back to the sending domain, which also stays the same from one mailing to the
+    next. A domain with the same problem becomes a hash written in letters only."""
+    for k in (lid, domain):
+        if k and not (EMAIL_RE.search(k) or PHONE_RE.search(k) or LONG_DIGITS_RE.search(k)):
+            return k
+    if not (lid or domain):
+        return ""
+    return "sender-" + sha(domain or lid)[:16].translate(str.maketrans("0123456789", "ghijklmnop"))
+
+
 def record(msg: dict, labels_by_id: dict) -> dict:
     """The metadata record kept for one message. Never the sender's address: display name + domain only."""
     h = headers_of(msg)
@@ -428,7 +447,7 @@ def record(msg: dict, labels_by_id: dict) -> dict:
         "date": iso(dt.datetime.fromtimestamp(int(msg.get("internalDate", "0")) / 1000, dt.timezone.utc)),
         "from_name": clip(scrub(name or ""), TEXT_CAP["name"]), "from_domain": domain.lower(),
         "_local": local_part.lower(),           # used by the filters in this process only, never written
-        "sender_key": lid or domain.lower(),
+        "sender_key": sender_key_for(lid, domain),
         "subject": clip(scrub(h.get("subject", "")), 200), "snippet": clip(scrub(msg.get("snippet", "")), 240),
         "labels": [labels_by_id.get(l, l) for l in msg.get("labelIds", [])],
         "bulk": bool(h.get("list-id") or h.get("list-unsubscribe")
@@ -956,6 +975,20 @@ def dry_run() -> bool:
     return os.environ.get("EMAIL_WRITE", "1") != "1" or bool(os.environ.get("EMAIL_DRY_RUN"))
 
 
+def refused_rows(rows: list[dict]) -> tuple[list[dict], int]:
+    """(rows the privacy guard accepts, how many it refuses). Checked one by one, so one refused claim is left out
+    and counted instead of stopping the whole run and its digest (YED-662). write() guards every row again."""
+    from spine_client import PIIViolation, guard
+    ok = []
+    for r in rows:
+        try:
+            guard("claim", r)
+            ok.append(r)
+        except PIIViolation as e:
+            print(f"  claim left out by the privacy guard: {str(e).split(' · ')[0][:120]}", file=sys.stderr)
+    return ok, len(rows) - len(ok)
+
+
 def write_claims(rows: list[dict]) -> tuple[int, str]:
     if not rows:
         return 0, "none"
@@ -964,6 +997,41 @@ def write_claims(rows: list[dict]) -> tuple[int, str]:
     from spine_client import write
     st, out = write("claim?on_conflict=source_key,claim_key", rows, prefer="resolution=ignore-duplicates,return=minimal")
     return (len(rows) if st in (200, 201, 204) else 0), f"HTTP {st}"
+
+
+# ---------------------------------------------------------------- run record (lane_run, YED-651)
+
+def lane_run_row(run: dict, routed: dict, started: str, finished: str, rc: int, steps: list[str]) -> dict:
+    """One lane_run row for one run: counts and step names only, never a sender, subject or error text. Exit 9 and 14
+    mean the run did its main work and a side step failed (email-channel.sh); any other non-zero exit is a failure."""
+    claims = routed.get("claims") or {}
+    refused, lost = claims.get("refused", 0), claims.get("rows", 0) - claims.get("written", 0)
+    status = "failed" if rc not in (0, 9, 14) else "partial" if rc or refused or lost else "success"
+    why = ([f"exit {rc}: {', '.join(steps) or 'no step named'}"] if rc else []) \
+        + ([f"{lost} claim(s) not written"] if lost else []) + ([f"{refused} claim(s) refused"] if refused else [])
+    return {"lane": "email_channel", "started_at": started, "finished_at": finished, "status": status,
+            "items_seen": run.get("new", 0), "items_written": claims.get("written", 0), "items_refused": refused,
+            "credits_spent": 0, "error": "; ".join(why)[:1000] or None}
+
+
+def cmd_lane_run(a, write=None, now=None) -> int:
+    """Record this run in lane_run through spine_client. A dry run prints the row and sends nothing. A failed write
+    is reported in the log only: the mail is already handled, and the lane freshness check notices missing rows."""
+    run = (load(os.path.join(a.run, "run.json"), {}) or {}) if a.run else {}
+    routed = (load(os.path.join(a.run, "routed.json"), {}) or {}) if a.run else {}
+    row = lane_run_row(run, routed, a.started, iso(now or now_utc()), a.exit, [x for x in (a.steps or "").split(",") if x])
+    if dry_run():
+        print("EMAIL lane_run (dry run): " + json.dumps(row), file=sys.stderr)
+        return 0
+    try:
+        if write is None:
+            from spine_client import write
+        st, _ = write("lane_run", [row], prefer="return=minimal")
+    except (Exception, SystemExit) as e:      # spine_client exits when the key is missing
+        st = type(e).__name__
+    good = st in (200, 201, 204)
+    print(f"EMAIL lane_run: {row['status']}" + ("" if good else f", NOT recorded ({st})"), file=sys.stderr)
+    return 0 if good else 1
 
 
 # ---------------------------------------------------------------- Slack (bot DM, stdlib)
@@ -1102,15 +1170,17 @@ def cmd_route(a) -> int:
                     "route": route, "strength": it["strength"], "from_name": src["from_name"],
                     "from_domain": src["from_domain"], "sender_key": sk, "subject": src["subject"],
                     "snippet": src["snippet"], "headline": it["headline"]})
+    rows, refused = refused_rows(rows)
     wrote, how = write_claims(rows)
     append_jsonl(path("log", f"{day}.jsonl"), log)
     dump(dq, path("digest-queue.json"))
     dump(hq, path("hiring-queue.json"))
     dump(ce, path("current-events.json"))
     dump(ledger, path("senders.json"))
-    res = {"routes": dict(n), "claims": {"rows": len(rows), "written": wrote, "how": how}}
+    res = {"routes": dict(n), "claims": {"rows": len(rows), "written": wrote, "refused": refused, "how": how}}
     dump(res, os.path.join(a.run, "routed.json"))
-    print(f"EMAIL route: {dict(n)} · claims {wrote}/{len(rows)} ({how})", file=sys.stderr)
+    print(f"EMAIL route: {dict(n)} · claims {wrote}/{len(rows)} ({how})"
+          + (f" · {refused} refused by the privacy guard" if refused else ""), file=sys.stderr)
     return 0
 
 
@@ -2081,6 +2151,49 @@ def selftest() -> bool:
     r8 = record(cases[7][0], lab)
     t("record: sender_key from List-Id, no address kept", r8["sender_key"] == "news.a16z.news"
       and "@" not in json.dumps({k: v for k, v in r8.items() if k != "_local"}))
+    from spine_client import PIIViolation, guard
+    def passes(k):
+        try:
+            return bool(guard("claim", {"metadata": {"sender_key": k}}))
+        except PIIViolation:
+            return False
+    odd = ["243000000000.1234567890.list-id.hubspot.com", "a1234567890bc.12345.list-id.mcsv.net",
+           "nyc-announce@messages.meetup.com", "212-555-0100.lists.example"]
+    t("sender_key: the guard refuses these List-Ids as they are", not any(passes(k) for k in odd))
+    t("sender_key: a refused List-Id falls back to the sending domain", all(sender_key_for(k, "brand.example") == "brand.example" for k in odd))
+    t("sender_key: two mailings of one sender share a key", sender_key_for("1234567890.x.example", "brand.example")
+      == sender_key_for("9876543210.x.example", "brand.example"))
+    t("sender_key: clean List-Ids keep their key, short numbers included",
+      all(sender_key_for(k, "b.example") == k for k in ("news.a16z.news", "123456789.list.example")))
+    k1, k2 = (sender_key_for("", f"m{n}.example") for n in ("1234567890", "1234567891"))
+    t("sender_key: a refused domain becomes a stable hash the guard accepts", k1 != k2 and passes(k1) and passes(k2)
+      and k1 == sender_key_for("", "m1234567890.example") and sender_key_for("", "") == "")
+    good_row = {"claim_text": "Acme raised a round", "metadata": {"sender_key": "a.example"}}
+    with contextlib.redirect_stderr(io.StringIO()):
+        kept, n_ref = refused_rows([good_row, {**good_row, "metadata": {"sender_key": odd[0]}}])
+    t("route: a refused claim is left out and counted, the others go on", kept == [good_row] and n_ref == 1)
+    # lane_run
+    lr = lambda rc, steps=(), **c: lane_run_row({"new": 7}, {"claims": c} if c else {}, "2027-01-02T12:00:00Z", "2027-01-02T12:01:00Z", rc, list(steps))
+    t("lane_run: a run with claims", lr(0, rows=3, written=3, refused=0) == {
+        "lane": "email_channel", "started_at": "2027-01-02T12:00:00Z", "finished_at": "2027-01-02T12:01:00Z",
+        "status": "success", "items_seen": 7, "items_written": 3, "items_refused": 0, "credits_spent": 0, "error": None})
+    t("lane_run: quiet run = success; 9 and 14 = partial; the rest = failed",
+      [lr(rc)["status"] for rc in (0, 9, 14, 1, 6, 7, 8)] == ["success"] + ["partial"] * 2 + ["failed"] * 4)
+    t("lane_run: claims refused or not written = partial, and it says so",
+      lr(0, rows=2, written=2, refused=1)["error"] == "1 claim(s) refused" and lr(0, rows=2, written=0)["status"] == "partial")
+    t("lane_run: the guard accepts a failed row", bool(guard("lane_run", lr(14, ["reader 1", "revisit"]))))
+    sent = []
+    la = argparse.Namespace(run="", started="2027-01-02T12:00:00Z", exit=1, steps="fetch")
+    old_env = {k: os.environ.pop(k, None) for k in ("EMAIL_WRITE", "EMAIL_DRY_RUN")}
+    with contextlib.redirect_stderr(io.StringIO()):
+        live = cmd_lane_run(la, write=lambda *x, **k: (sent.append(x) or 201, None))
+        refused_w = cmd_lane_run(la, write=lambda *x, **k: (500, None))
+        os.environ["EMAIL_WRITE"] = "0"
+        dry = cmd_lane_run(la, write=lambda *x, **k: (sent.append("dry"), None))
+    del os.environ["EMAIL_WRITE"]
+    os.environ.update({k: v for k, v in old_env.items() if v is not None})
+    t("lane_run: one write live, none in a dry run, a failed write says so", live == 0 and refused_w == 1 and dry == 0
+      and len(sent) == 1 and sent[0][0] == "lane_run" and sent[0][1][0]["status"] == "failed")
     t("pruned_skip drops a skip-status newsletter", classify(r8, deny, allow, {"news.a16z.news": {"status": "skip"}}, set())
       == (None, "pruned_skip"))
     t("list_host: List-Post mailto and https", list_host("<mailto:post@lists.ex.com>") == "lists.ex.com"
@@ -2558,6 +2671,11 @@ def main(argv=None) -> int:
     f.add_argument("--now")
     for name in ("plan", "check", "route", "reopen"):
         sub.add_parser(name).add_argument("--run", required=True)
+    lr = sub.add_parser("lane-run", help="record this run in lane_run (YED-651)")
+    lr.add_argument("--run", default="")
+    lr.add_argument("--started", required=True)
+    lr.add_argument("--exit", type=int, required=True)
+    lr.add_argument("--steps", default="", help="failed steps, comma-separated")
     sub.add_parser("tasks", help="hiring queue -> HubSpot tasks")
     sub.add_parser("reactions", help="read reactions on recent digest messages")
     c = sub.add_parser("digest", help="send this slot's Slack digest if it has not gone out")
@@ -2581,7 +2699,7 @@ def main(argv=None) -> int:
         c = context_for(local(now_utc()).date(), refresh=a.refresh)
         print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in c.items()}, indent=1))
         return 0
-    fn = {"fetch": cmd_fetch, "plan": cmd_plan, "check": cmd_check, "route": cmd_route, "reopen": cmd_reopen, "tasks": cmd_tasks,
+    fn = {"fetch": cmd_fetch, "plan": cmd_plan, "check": cmd_check, "route": cmd_route, "reopen": cmd_reopen, "lane-run": cmd_lane_run, "tasks": cmd_tasks,
           "reactions": cmd_reactions, "digest": cmd_digest, "prune": cmd_prune, "sender": cmd_sender, "audit": cmd_audit,
           "spot-check": cmd_spot_check, "revisit": cmd_revisit, "heartbeat": cmd_heartbeat}.get(a.cmd)
     if not fn:

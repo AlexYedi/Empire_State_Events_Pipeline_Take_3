@@ -20,9 +20,13 @@ TFAIL=0      # every other failed step (9 = HubSpot tasks, 14 = the rest, one re
 STEPS=()     # the failed steps by name, for the last lines of the log (alert.py sends only those)
 soft() { echo "   $2"; STEPS+=("$1"); [[ $TFAIL -eq 0 ]] && TFAIL=14; }   # soft <step> <message>: report it and keep going
 
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; RUN=""
+record() { "$PY" "$EC" lane-run --run "$RUN" --started "$STARTED" --exit "$1" --steps "${(j:,:)STEPS}"; }   # YED-651
+
 OUT="$("$PY" "$EC" fetch --mode "$MODE")"; RC=$?
 RUN="${OUT##*$'\n'}"
 if [[ $RC -ne 0 && $RC -ne 10 ]]; then
+  RUN=""; STEPS+=(fetch); record $RC
   echo "EMAIL: fetch failed (exit $RC)"; exit $RC
 fi
 echo "-- run $RUN"
@@ -81,6 +85,7 @@ if [[ "$M" == "catchup" ]]; then
   [[ $RRC -ne 0 && $RRC -ne 10 ]] && soft revisit "revisit failed (exit $RRC)"
 fi
 [[ $FAIL -eq 0 ]] && FAIL=$TFAIL
+record $FAIL
 (( ${#STEPS} )) && echo "   finished with failures: ${(j:, :)STEPS}"
 [[ $RC -eq 10 ]] && echo "EMAIL: nothing to read"   # run-job.sh looks for this line (YED-680)
 echo "EMAIL: done ($M), exit $FAIL"
