@@ -59,7 +59,7 @@
 **Why this works:**
 - Hosts almost always get pitches, not engagement on their curatorial POV
 - Asking about a deliberate framing positions them as the intentional curator they are
-- Acceptance rate is high because the message is in the top 1% of what they typically receive
+- Untested: nothing records which notes were sent or accepted, so there is no acceptance rate for this pattern or any other (YED-700, 2 Jan 2027)
 
 **Example structure:**
 > "The [specific framing in event title] framing — deliberate, or did the agenda land there? Asking because [your hypothesis]." (124 chars)
