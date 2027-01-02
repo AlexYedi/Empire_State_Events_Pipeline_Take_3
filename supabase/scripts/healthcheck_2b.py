@@ -33,7 +33,7 @@ Six layers, all read-only:
      has run on schedule twice AND role_posted freshness is under 7 days. The lane_run ledger,
      registry and coverage halves of this layer stay fatal.
   6. Claim-use logging (YED-331): FAILs when a research brief was staged in the last 7 days and
-     claim_usage gained no row in the same 7 days. Logging is a separate step of the brief run, so
+     claim_usage gained no row for any brief in the same 7 days. Logging is a separate step of the brief run, so
      it can stop while briefs keep arriving, and every "which claims get used" number then reads
      zero without an error. A week with no brief is a PASS: nothing was due. Counts only.
 
@@ -440,10 +440,13 @@ def role_posted_freshness(today) -> list[str]:
 USAGE_WINDOW_DAYS = 7
 # One statement, one clock: both counts cover the same window, which ends now (not at the last trend
 # snapshot, so a stalled nightly compute cannot move it).
+# Briefs: first versions only. A later version can be a backfill (stage-prose, stage-v2), which logs no use by design.
+# Uses: only rows that belong to a brief. Posts also log uses (log-cited); counting those would hide a dead brief log.
 CLAIM_USAGE_SQL = f"""select
-  (select count(*) from public.documents where source_type = 'research_brief'
+  (select count(*) from public.documents where source_type = 'research_brief' and supersedes_id is null
      and ingested_at >= now() - interval '{USAGE_WINDOW_DAYS} days'),
-  (select count(*) from public.claim_usage where used_at >= now() - interval '{USAGE_WINDOW_DAYS} days');"""
+  (select count(*) from public.claim_usage u join public.documents d on d.id = u.document_id
+     where d.source_type = 'research_brief' and u.used_at >= now() - interval '{USAGE_WINDOW_DAYS} days');"""
 
 
 def classify_claim_usage(briefs: int, uses: int) -> str:
@@ -696,7 +699,6 @@ def _selftest() -> int:
        f == ["2 brief(s) staged in 7d but 0 claim uses logged"] and "[FAIL]" in out)
     f, out = run_usage(0, 0)
     ck("claim use: a week without briefs passes and says why", f == [] and "none was due" in out)
-    ck("claim use: both counts use the same window", CLAIM_USAGE_SQL.count(f"interval '{USAGE_WINDOW_DAYS} days'") == 2)
     src_main = _inspect.getsource(main)
     ck("claim use: main() runs the layer and its result is fatal",
        "usage_fails = claim_usage_logging()" in src_main and "and not usage_fails" in src_main)
@@ -724,6 +726,22 @@ def _selftest() -> int:
     ck("kind isolation: old-snapshot violations ignored when the latest snapshot is clean", kis("2026-11-19") == 0)
     db.execute("insert into topic_intelligence.topic_trend values ('c1','all_time','2026-11-20',3)")
     ck("kind isolation: a violation in the latest snapshot still fails", kis("2026-11-20") == 1)
+
+    # YED-331: the REAL claim-use SQL on the same sqlite database (only the clock expression is translated).
+    db.executescript("""
+        create table public.documents (id text, source_type text, supersedes_id text, ingested_at text);
+        create table public.claim_usage (document_id text, used_at text);
+        insert into public.documents values ('post','content_draft',null,datetime('now')),
+            ('old','research_brief',null,datetime('now','-9 days')), ('v2','research_brief','old',datetime('now'));
+        insert into public.claim_usage values ('post',datetime('now')), ('old',datetime('now','-9 days'));""")
+    usage_sql = CLAIM_USAGE_SQL.replace(f"now() - interval '{USAGE_WINDOW_DAYS} days'", f"datetime('now','-{USAGE_WINDOW_DAYS} days')")
+    counts = lambda: db.execute(usage_sql).fetchone()  # noqa: E731
+    ck("claim use SQL: an old brief, a backfilled second version and a post's own use count as nothing", counts() == (0, 0))
+    db.execute("insert into public.documents values ('new','research_brief',null,datetime('now','-1 day'))")
+    ck("claim use SQL: a new brief counts, and a post's use does not hide its missing log",
+       counts() == (1, 0) and classify_claim_usage(*counts()) == "fail")
+    db.execute("insert into public.claim_usage values ('new',datetime('now'))")
+    ck("claim use SQL: one use logged for the brief clears it", counts() == (1, 1))
 
     print(f"healthcheck_2b --selftest: {ok}/{n} passed")
     return 0 if ok == n else 1
@@ -793,7 +811,7 @@ def main() -> int:
     if fresh_fails:
         print("  🚨 lane freshness FAIL: " + "; ".join(fresh_fails))
     if ok:
-        print("\n✅ PASS — graph coherent, invariants hold, no exposed contact PII, lane_run ledger fresh, claim use logged."
+        print("\n✅ PASS — graph coherent, invariants hold, no exposed contact PII, lane_run ledger fresh, claim-use logging ok."
               + (" (warnings above)" if probe_fails or pii_flags or rp_warns else " read path healthy."))
     else:
         if not graph_ok:
@@ -806,7 +824,8 @@ def main() -> int:
                   + ". A dead lane is an L1–L3/L10 failure; see the lane freshness section above.")
         if usage_fails:
             print("\n❌ FAIL — claim-use logging: " + "; ".join(usage_fails)
-                  + ". The brief run skipped its usage-logging step; rerun substrate.py stage-research with --usage-from.")
+                  + ". Read the `usage:` line in each brief run's Step 6 output: it gives the reason. No graph pack for any of "
+                    "these briefs is a harmless cause; anything else means the logging step is broken.")
     return 0 if ok else 1
 
 
