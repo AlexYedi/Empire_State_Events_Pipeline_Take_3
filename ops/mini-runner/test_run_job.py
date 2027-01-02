@@ -18,6 +18,7 @@ PY_STUB = '''#!/bin/sh
 case "$1" in
   */alert.py) echo "$2 $3 $4" >> "$HOME/alerts" ;;
   */gate_watch.py) exit ${GATE_RC:-0} ;;
+  */upkeep.py) echo "job $2" >> "$HOME/alerts"; [ "$2" = backup ] && exit ${BACKUP_RC:-0}; exit ${ROTATE_RC:-0} ;;
   */missed_runs.py) exit ${MISSED_RC:-0} ;;
   */inbox_refresh.py) [ "$2" = due ] && { printf "$DUE"; exit ${DUE_RC:-0}; }; exit ${INBOX_RC:-0} ;;
   */email_channel.py) [ "$2" = fetch ] && { mkdir -p run; echo '{"mode":"catchup"}' > run/run.json; echo run; exit ${FETCH_RC:-0}; }
@@ -71,6 +72,9 @@ def run(job, env=None, lock=False, dispatch_rc=0, dispatch_says="", times=1):
 CASES = [
     ("a success is reported as 0", dict(job="email-heartbeat"), 0, ["email-heartbeat 0"]),
     ("sync that never got the lock: skip", dict(job="sync", lock=True), 0, ["sync skip"]),
+    ("upkeep whose backup fails: logs are still trimmed, and it alerts", dict(job="upkeep", env={"BACKUP_RC": "1"}), 1,
+     ["backup", "rotate", "upkeep 1"]),
+    ("upkeep whose trimming fails: alerts", dict(job="upkeep", env={"ROTATE_RC": "1"}), 1, ["backup", "rotate", "upkeep 1"]),
     ("inbox with nothing due: skip", dict(job="inbox", env={"DUE": ""}), 0, ["inbox skip"]),
     ("inbox with a checkpoint that fails: its own code", dict(job="inbox", env={"DUE": "ev\\t11:00\\n", "INBOX_RC": "3"}), 5,
      ["inbox 5"]),

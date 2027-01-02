@@ -185,8 +185,9 @@ def check_remote(now, run=ask, pause=time.sleep, agents=AGENTS):
             pids = run("/usr/bin/pgrep", "-f", "claude remote-control").split()
             if pids and run("/usr/sbin/lsof", "-a", "-nP", "-p", ",".join(pids), "-iTCP:443", "-sTCP:ESTABLISHED", "-t").strip():
                 return None
-        except subprocess.CalledProcessError:   # both commands exit 1 when they find nothing
-            continue
+        except subprocess.CalledProcessError as err:
+            if err.returncode != 1:   # 1 = found nothing; anything else = the check itself failed
+                raise
     return (f"remote-control:{now.astimezone():%Y%m%d}",
             "Remote Control on the mini has no connection, so sessions from the phone can't reach it. To restart it, over "
             "ssh esep-mini: launchctl kickstart -k gui/$(id -u)/com.esep.remote-control")
@@ -397,6 +398,8 @@ def selftest():
         def remote(pids, *connected):
             looks, waits = list(connected), []
             def run(program, *_args):
+                if pids == "broken":
+                    raise subprocess.CalledProcessError(2, program)
                 out = pids if program.endswith("pgrep") else looks.pop(0)
                 if not out:
                     raise subprocess.CalledProcessError(1, program)
@@ -406,6 +409,11 @@ def selftest():
         (agents / "com.esep.remote-control.plist").write_bytes(plistlib.dumps({"Label": "com.esep.remote-control"}))
         expect("Remote Control connected, or back within 20 s: fine", remote("36\n", "36")[0] is None and remote("36\n", "", "36") == (None, [20]))
         expect("Remote Control alive but cut off, or not running: reported", "kickstart -k" in remote("36\n", "", "")[0][1] and remote("")[0] is not None)
+        try:
+            remote("broken")
+            expect("a check that fails is not taken for a lost connection", False)
+        except subprocess.CalledProcessError:
+            expect("a check that fails is not taken for a lost connection", True)
         (agents / "com.esep.remote-control.plist").unlink()
 
         def broken(_now):
