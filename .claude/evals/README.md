@@ -32,12 +32,16 @@ Kept here, not in the agent file: the checker reads that file, so it must not ho
 | Opus 5.5, original run, 2026-10 | 52 | 0 | 5 |
 | Opus 5.5, old rules, 2 runs | 53, 52 | 0, 0 | 4, 5 |
 | Opus 5.6, old rules, 3 runs | 50, 48, 48 | 3, 3, 4 | 4, 6, 5 |
-| Opus 5.6, current rules, 3 runs | 52, 52, 51 | 0, 0, 0 | 5, 5, 6 |
+| Opus 5.5, current rules, 2 runs | 52, 53 | 0, 0 | 5, 4 |
+| Opus 5.6, current rules, 2 runs | 52, 51 | 0, 0 | 5, 6 |
 
 - Labels: `.claude/.state/labels/oe-labels-v0.json` (Alex, 2026-10-23; L35 is n/a) plus `oe-relabels-2026-10-24.json`, his
   keep-the-hedges ruling, which covers L18, L19 and L26. Older notes also counted L23 and L24 (54 against 32). Alex took
   them out on 2027-01-01 (YED-351): they are overstatements, not dropped hedges, so his original label stands.
-- The current rules were tuned on these same items, so expect somewhat less on new drafts. The items are handed to the
+- Bar for a model or rule change: no bad item passed in at least 2 repeats, and no more than 6 good items failed in any
+  repeat. Miss it, and read the named items before using that model or rule on drafts.
+- The current rules were tuned on these same items, so 0 is a best case: expect somewhat less on new
+  drafts (held-out test: YED-699). The items are handed to the
   checker, so problems nobody listed are not measured. The labels were made by judging Opus 5.5's answers, which favours 5.5.
 
 ## Run-log rows

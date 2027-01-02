@@ -37,7 +37,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 CHECKOUT = HERE.parents[2]
 AGENT = Path(".claude/agents/content/output-evaluator.md")
-PASS_CODES = {"VERBATIM", "SLIDE", "NOT-A-QUOTE", "CITED", "FROM-ROOM", "ALEX-VIEW"}
+PASS_CODES = ["VERBATIM", "SLIDE", "NOT-A-QUOTE", "CITED", "FROM-ROOM", "ALEX-VIEW"]
+FAIL_CODES = ["PARAPHRASE-AS-QUOTE", "MISATTRIBUTED", "UNVERIFIABLE", "EMAIL-SIGNAL", "UNSOURCED", "CONTRADICTED"]
 TIMEOUT = 400
 SCHEMA = {
     "type": "object", "required": ["items", "other_fails"], "additionalProperties": False,
@@ -45,7 +46,7 @@ SCHEMA = {
         "items": {"type": "array", "items": {
             "type": "object", "required": ["n", "verdict", "code", "evidence"], "additionalProperties": False,
             "properties": {"n": {"type": "integer"}, "verdict": {"enum": ["pass", "fail"]},
-                           "code": {"type": "string"}, "evidence": {"type": "string"}}}},
+                           "code": {"enum": PASS_CODES + FAIL_CODES}, "evidence": {"type": "string"}}}},
         "other_fails": {"type": "array", "items": {"type": "string"}}}}
 
 
@@ -79,6 +80,19 @@ def load_manifest(data):
     if not p.is_file():
         sys.exit(f"no test data at {p}. It is private and exists only on Alex's laptop, in the main checkout.")
     return p.read_text()
+
+
+def item_ids(manifest):
+    """What each answer number stands for. Rescoring needs this unchanged; only the true answers may change."""
+    return digest(json.dumps([[r["id"], i["n"], i["label_id"], i["item"]] for r in manifest["runs"] for i in r["items"]]))
+
+
+def run_safe(data, run, model, rules):
+    """One broken run must not lose the others."""
+    try:
+        return run_one(data, run, model, rules)
+    except (OSError, shutil.Error) as e:
+        return {"id": run["id"], "error": f"{type(e).__name__}: {e}"}
 
 
 def run_one(data, run, model, rules):
@@ -121,7 +135,7 @@ def score(manifest, result):
         answers = {}
         for a in r.get("answer", {}).get("items", []):
             answers.setdefault(a["n"], []).append(a["verdict"])
-            if "code" in a and any(c in a["code"] for c in PASS_CODES) != (a["verdict"] == "pass"):
+            if "code" in a and a["code"] not in (PASS_CODES if a["verdict"] == "pass" else FAIL_CODES):
                 s["code_mismatch"].append(f"{run['id']}#{a['n']} {a['verdict']}/{a['code']}")
         for i in run["items"]:
             s["n"] += 1
@@ -155,9 +169,10 @@ def cmd_run(a):
         sys.exit(f"no run called {a.only}; have: {', '.join(r['id'] for r in manifest['runs'])}")
     (data / "results").mkdir(exist_ok=True)
     results = [{"model": a.model, "repeat": k + 1, "rules": a.rules or "this checkout", "rules_sha": digest(rules),
-                "labels_sha": digest(text), "asked": [r["id"] for r in runs], "runs": []} for k in range(a.repeat)]
+                "labels_sha": digest(text), "items_sha": item_ids(manifest),
+                "asked": [r["id"] for r in runs], "runs": []} for k in range(a.repeat)]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        jobs = {pool.submit(run_one, data, r, a.model, rules): k for k in range(a.repeat) for r in runs}
+        jobs = {pool.submit(run_safe, data, r, a.model, rules): k for k in range(a.repeat) for r in runs}
         for f in concurrent.futures.as_completed(jobs):
             r = f.result()
             results[jobs[f]]["runs"].append(r)
@@ -169,6 +184,7 @@ def cmd_run(a):
         out.write_text(json.dumps(res, indent=1, ensure_ascii=False))
         s = score(manifest, res)
         report(out.name, s)
+        print(f"  other problems it noticed, unscored: {sum(len(r.get('answer', {}).get('other_fails', [])) for r in res['runs'])}")
         failed |= bool(s["errors"] or s["unanswered"])
     return 1 if failed else 0
 
@@ -186,8 +202,10 @@ def selftest():
     lost = score(man, {"asked": ["y", "z"], "runs": [{"id": "y", "answer": ans((1, "pass"))}]})
     odd = score(man, {"asked": ["y"], "runs": [{"id": "y", "answer": {"items": [
         {"n": 1, "verdict": "pass", "code": "UNSOURCED"}]}}]})
+    gone = run_safe(Path("/nonexistent"), {"id": "y", "slides": []}, "m", "")
     checks = {
         "a run asked for but not saved counts as wrong": (lost["n"], lost["right"], lost["unanswered"]) == (2, 1, ["A"]),
+        "a run whose files are missing becomes an error row": "error" in gone,
         "a pass with a fail code is reported": len(odd["code_mismatch"]) == 1,
         "the agent file holds no test results": not any(x in rules_text() for x in ("of 57", "L18", "pass-everything")),
         "counts only the runs that were asked for": s["n"] == 6,
@@ -225,6 +243,8 @@ def main():
     for p in a.results:
         res = json.loads(Path(p).read_text())
         if res.get("labels_sha") != digest(text):
+            if res.get("items_sha") != item_ids(json.loads(text)):
+                sys.exit(f"{os.path.basename(p)}: the items changed since it was made, so its answers can't be matched")
             print(f"note: the labels changed since {os.path.basename(p)} was made; this score uses today's")
         s = score(json.loads(text), res)
         report(os.path.basename(p), s)
