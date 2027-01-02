@@ -13,7 +13,8 @@
 #
 # Content-gated by construction: emits metadata + counts ONLY — never prompt/tool-input/output bodies (YED-81).
 # Contract: .claude/references/build-session-contract.md (v3 — adds the subagent_dispatch record; build_session shape unchanged).
-# Stop hooks emit a top-level `systemMessage` if anything; this one stays silent on success.
+# The telemetry half is silent. ran_line.py (YED-681) prints one `systemMessage` line for Alex saying which agents
+# and council seats ran; it is silent on turns with none of them, and it never blocks.
 
 set -uo pipefail
 [ -n "${SKILL_ROUTING_EVAL:-}" ] && exit 0   # eval sessions are not build sessions (YED-357)
@@ -30,13 +31,22 @@ INPUT=$(cat)
 SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
 [ -z "$SESSION_ID" ] && exit 0
 
+# The line for Alex: built by code from the transcript and the council run folder. Runs before the telemetry, so a
+# telemetry failure cannot hide it; if it cannot be built, it says so.
+ran_line() {
+  printf '%s' "$INPUT" | python3 .claude/scripts/ran_line.py "$@" 2>/dev/null \
+    || printf '%s\n' '{"systemMessage":"ran: unknown (the line could not be built)"}'
+}
+
 # Disable override (settings.local.json)
 SETTINGS_LOCAL=".claude/settings.local.json"
 if [ -f "$SETTINGS_LOCAL" ]; then
   if jq -e '.hooks.disable | index("build-session-emit")' "$SETTINGS_LOCAL" >/dev/null 2>&1; then
+    ran_line --recorder-off
     exit 0
   fi
 fi
+ran_line
 
 CONTRACT_VERSION="3"
 TRANSCRIPT=$(echo "$INPUT" | jq -r '.transcript_path // empty' 2>/dev/null)
