@@ -2186,7 +2186,8 @@ def selftest() -> bool:
         kept, n_ref = refused_rows([good_row, {**good_row, "metadata": {"sender_key": odd[0]}}])
     t("route: a refused claim is left out and counted, the others go on", kept == [good_row] and n_ref == 1)
     # lane_run
-    lr = lambda rc, steps=(), **c: lane_run_row({"new": 7}, {"claims": c} if c else {}, "2027-01-02T12:00:00Z", "2027-01-02T12:01:00Z", rc, list(steps))
+    def lr(rc, steps=(), **c):
+        return lane_run_row({"new": 7}, {"claims": c} if c else {}, "2027-01-02T12:00:00Z", "2027-01-02T12:01:00Z", rc, list(steps))
     t("lane_run: a run with claims", lr(0, rows=3, written=3, refused=0) == {
         "lane": "email_channel", "started_at": "2027-01-02T12:00:00Z", "finished_at": "2027-01-02T12:01:00Z",
         "status": "success", "items_seen": 7, "items_written": 3, "items_refused": 0, "credits_spent": 0, "error": None})
