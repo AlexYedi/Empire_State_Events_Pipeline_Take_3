@@ -80,6 +80,16 @@ Reintroducing Supabase reverses the earlier measurement-layer tombstone. Ratifie
 re-scoped (now CLAUDE.md §3 + §4 invariant 2; history in `docs/history.md`): the ban applies to the *measurement/eval* layer only;
 Supabase is the sanctioned **market-intelligence system of record**.
 
+## Access and lane state (0037, 2027-01)
+- **"RLS enabled, no policy" is intended on every table.** It denies `anon` and `authenticated` everything; only the
+  service role reads and writes. The Supabase advisor lists it as INFO. Do not add policies to silence it.
+- **The `vector` extension stays in `public`** (advisor WARN). Moving it means rewriting every column, index and function
+  that names the type, for no security gain here.
+- **`lane_registry.maturity`** says how far a lane has come: designed · built · deployed · activated · verified ·
+  demonstrated (definitions in `0037_hygiene_batch.sql`). `active` is separate: it only tells the nightly health check to
+  fail if the lane has no `lane_run` row. A lane's own migration changes either one; producers cannot.
+- **`lane_run.dry_run`** is true when a run wrote nothing on purpose. The health check then judges it on `items_seen`.
+
 ## Write path (ADR-9 — accepted 2026-09-13, YED-81)
 **There is exactly one way to write to this graph:** `.claude/scripts/spine_client.py` (`req()` / `write()`),
 or its CLI `.claude/scripts/spine_write.py <table> --json '…' [--patch <filter>]`. Every POST/PATCH body is

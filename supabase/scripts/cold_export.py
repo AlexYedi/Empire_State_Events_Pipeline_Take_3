@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", ".claude", "scripts"))
 from spine_client import req  # noqa: E402
 
-TABLES = ["company", "person", "topic", "event", "event_entity", "documents", "doc_claims"]
+TABLES = ["company", "person", "topic", "event", "event_entity", "documents"]
 PAGE = 1000
 
 
