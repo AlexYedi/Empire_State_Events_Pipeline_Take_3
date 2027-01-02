@@ -264,14 +264,12 @@ When Alex gives you event input, produce:
 5. **Creative directions for the Tier 2 post**: two or three, in at least two forms, under a
    `## Creative directions` H2 below the #1 variant. The idea picks the form; no form is the default.
    Read `../content-patterns/visual-briefs.md` → *Default output* and *Option framework* first. The
-   page ends with the line `⟦carousel-link⟧`, where the creative is added later. No brief and no render
+   line `⟦carousel-link⟧` follows them, where the creative is added later. No brief and no render
    until Alex directs; carry on with the rest of the run.
 
-6. **Make the creative after Alex's direction.** One rough version, Alex's notes, then the final, with its
-   brief under `## Visual Brief — <form>` on the same page. For a carousel, pick the arc that matches the
+6. **Make the creative after Alex's direction.** Follow `visual-briefs.md` → *Finishing a waiting draft*. For a carousel, pick the arc that matches the
    argument (single-thesis field dispatch → Arc 1; change over time → Arc 3; several perspectives → Arc 4)
-   and run the quality gates. Mechanics for every form: `visual-briefs.md` → `## Execution`.
-   Add the brief and link to the page with the operation in `pre-event-content` Step 3b.5 item 4.
+   and run the quality gates. Render mechanics: `visual-briefs.md` → `## Execution`.
 
 **On request (or when Day 7 / Day 21 timing comes up in the conversation):**
 

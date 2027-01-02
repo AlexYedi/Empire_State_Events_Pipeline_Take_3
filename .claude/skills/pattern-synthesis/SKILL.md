@@ -221,10 +221,9 @@ Create a Content Draft via `notion-create-pages` targeting data source
   from both events.
 - **Topics relation:** JSON-array-string of the union of related topics from both
   briefs.
-- **Body:** All three variants, clearly labeled "Variant 1", "Variant 2" and "Variant 3," followed
-  by the **Step 6b directions under a `## Creative directions` H2** (the brief for the
-  chosen form is added after Alex's direction, at the page's closing `⟦carousel-link⟧` line, as in
-  `pre-event-content` Step 3b.5 item 4), followed by the per-person DM drafts under
+- **Body:** the #1 variant, its **Step 6b directions under `## Creative directions`**, the line
+  `⟦carousel-link⟧` (the finished creative goes there: `visual-briefs.md` → *Finishing a waiting draft*), then
+  the other two variants in rank order, clearly labeled, followed by the per-person DM drafts under
   a "Speaker/Host DMs" header.
 
 Follow `.claude/references/notion-write-gotchas.md` exactly:

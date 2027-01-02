@@ -231,12 +231,13 @@ Every LinkedIn post ships with supporting creative; the idea picks its form and 
 is **not optional**. DMs and prepared questions get no creative.
 
 **First pass (after Step 5.5 has ranked the variants):** read that file, write two or three directions for
-the #1 variant, and include them in the Step 6 payload under `## Creative directions`. No brief and no
+the #1 variant, and include them in the Step 6 payload under `## Creative directions`, with
+`⟦carousel-link⟧` on the line after them. No brief and no
 render yet; carry on with the remaining steps.
 
-**Second pass (after Alex's direction):** one rough version, Alex's notes, then the final. If the chosen
-form is a carousel, follow Steps 3b.1 to 3b.4. For any other form, write a short brief (what it shows,
-style, exact text and numbers, sources, alt text) and go to Step 3b.5.
+**Second pass (after Alex's direction):** follow `visual-briefs.md` → *Finishing a waiting draft*. If the
+chosen form is a carousel, Steps 3b.1 to 3b.4 shape its brief. For any other form, the brief is short: what it
+shows, style, exact text and numbers, sources, alt text.
 
 **Day posts:** the creative is about the Going event. The day's other notable events go on the last slide
 of a carousel; in any other form they stay in the post text. On a day with no Going event, give each event
@@ -316,22 +317,8 @@ mode is repeating across runs.
 
 ### Step 3b.5: Make the creative (only after Alex's direction)
 
-**Do not restate rendering mechanics here.** The one source of truth is
-`../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) + Higgsfield (pictorial)`
-and its `### Export` subsection. This step only says when to run it and what to hand over.
-
-After Step 6 writes the Content Draft to Notion and Alex has given a direction:
-1. Make **one rough version** of that direction, show it, and take Alex's notes before the final.
-2. **Structured / label-dense visuals** (diagrams, matrices, stat cards, carousels): Claude authors
-   a self-contained HTML/SVG design at 4:5 and exports it to PDF/PNG per the Execution section.
-   Claude renders exactly what is authored, so labels and numbers stay intact.
-3. **Other forms:** images and video = Higgsfield; photos of events and people = Alex's own, never generated;
-   screen recordings = Alex's.
-4. Insert the brief under `## Visual Brief — <form>` with the same operation as the link below. Save the final file in the event folder (final outputs only) and link it from the
-   Notion Content Draft: a one-operation `notion-writer` payload, `update` on the draft's page id
-   (already in the manifest from Step 6) with `content_updates`: `old_str` = `⟦carousel-link⟧`,
-   `new_str` = the brief + `**Creative (<form>):** <path>` + a blank line + `⟦carousel-link⟧` (`key` =
-   `carousel:<event-slug>:<n>`, same manifest and loop as Step 6).
+Follow `../content-patterns/visual-briefs.md` → *Finishing a waiting draft*. Do not restate it here: it covers
+the rough, the check, the final, publishing and the Notion update for every form.
 
 ### Step 3b.6: Other rules
 
@@ -611,8 +598,8 @@ text into `notion-create-pages` by hand.
      its own run of paragraphs under a bold label; the format blocks shown below are layout guides,
      not fences to copy. The validator refuses a code fence in any `linkedin_*` draft, and a
      Content Drafts create with no `Content Type`.
-   - every post draft's body ends with the line `⟦carousel-link⟧`, the marker Step 3b.5
-     inserts the rendered-carousel link before (the writer edits only at parent-chosen markers; it does not use `insert_content`)
+   - every post draft carries the line `⟦carousel-link⟧` directly after its `## Creative directions`, the marker
+     where the finished creative is inserted (the writer edits only at parent-chosen markers; it does not use `insert_content`)
 2. **Validate:** `python3 .claude/scripts/notion_payload.py <payload>` must print `VALID`. Fix the
    payload, never the validator.
 3. **Dispatch `notion-writer`** (`model: sonnet`) with the payload path. Show its created / skipped /
@@ -657,7 +644,7 @@ pairs from `content` to `published` in place. Don't automate this step.
 "Event": [relation to all events mentioned in the post]
 "Topics": [relation to all topics across events]
 ```
-Page body: the approved post variant + **the Step 3b directions under a `## Creative directions` H2**. If Alex picks a carousel for The Upcoming Week, the usual arc is Arc 4, one slide per event.
+Page body: same order as the day post below (#1, its directions, `⟦carousel-link⟧`, then #2 and #3 in toggles). If Alex picks a carousel for The Upcoming Week, the usual arc is Arc 4, one slide per event.
 
 **Pre-Event LinkedIn post:**
 ```
@@ -670,7 +657,7 @@ Page body: the approved post variant + **the Step 3b directions under a `## Crea
 "People": [relation to people mentioned]
 "Topics": [relation to topics covered]
 ```
-Page body, in this order (`three-model-content-loop.md` §6): blocking flags (only if any) → the #1 variant with its reader, character count, vote line and a one-line reason it won → **the Step 3b directions under a `## Creative directions` H2**. Then #2 and #3 in toggles (each with its `Additional notable events today:` tail), the Step 3 walk-in line, and a collapsed audit toggle (applied and rejected edits, the claim ledger, sources).
+Page body, in this order (`three-model-content-loop.md` §6): blocking flags (only if any) → the #1 variant with its reader, character count, vote line and a one-line reason it won → **the Step 3b directions under a `## Creative directions` H2**, then the line `⟦carousel-link⟧`. Then #2 and #3 in toggles (each with its `Additional notable events today:` tail), the Step 3 walk-in line, and a collapsed audit toggle (applied and rejected edits, the claim ledger, sources).
 
 **Speaker/Host Connection Request Notes (one page per person):**
 ```

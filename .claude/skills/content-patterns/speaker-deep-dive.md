@@ -74,11 +74,11 @@ One Content Draft per speaker, search-before-create on the title (CLAUDE.md inva
 - Title `Deep-Dive — <Speaker> (<framework>)`; `Content Type: linkedin_post_post`;
   `Event Phase: post_event`; `Content Status: needs_review`; `Event` relation; `People` relation to
   the speaker; Goal/Target per `.claude/skills/content-patterns/goal-tagging.md`.
-- Body: the 3 reader variants (A, B, C; FMT-01 to FMT-04), each a complete post, `## Creative directions`, the connection
-  note(s), then `## Radar note (private)`, then the line `⟦carousel-link⟧`. All as **plain paragraphs, never code blocks**
+- Body: the #1 variant, `## Creative directions`, the line `⟦carousel-link⟧`, #2 and #3 in rank order (FMT-01 to
+  FMT-04, each a complete post), the connection note(s), then `## Radar note (private)`. All as **plain paragraphs, never code blocks**
   (`.claude/references/notion-write-gotchas.md`). Ship every variant; never pre-select.
 - **Creative: made on publish.** Keep the directions now. When Alex picks the post to publish, Alex also
-  directs the creative, and only then is it made (`visual-briefs.md` → *Default output*). Evergreen posts
+  directs the creative, and only then is it made (`visual-briefs.md` → *Finishing a waiting draft*). Evergreen posts
   sit for weeks.
 - After Notion confirms, the `.state` working files may be deleted; Notion is the record.
 

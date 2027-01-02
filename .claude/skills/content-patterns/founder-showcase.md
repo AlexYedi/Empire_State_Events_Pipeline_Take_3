@@ -261,7 +261,7 @@ each founder **names co-workers in the room** who are there to recruit or suppor
 ## Notion output (pipeline canonical)
 
 Write to Content Drafts per the standard post-event flow: the LinkedIn post
-(both variants) + `## Creative directions` and a closing `⟦carousel-link⟧` line, Event Phase =
+(all three reader variants in rank order, with `## Creative directions` and the line `⟦carousel-link⟧` below #1), Event Phase =
 `post_event`, related to the Event row (create it if missing), People (founders),
 and Companies (the six). The internal 6-dimension brief is the `post_event_brief`
 analog — store it as the browsable source of truth.

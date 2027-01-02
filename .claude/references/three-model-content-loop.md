@@ -83,7 +83,7 @@ An edit that fails the check is rejected and logged. Prompt instructions alone d
 
 1. **Blocking flags**, at the top, only if there are any.
 2. **The #1 post:** copy-ready text, with its angle, character count, vote line (e.g. `3/3 first` or `2–1, Codex preferred Question: <reason>`) and a one-line reason it won.
-3. **Its creative directions:** two or three, built from #1, in at least two forms. Alex picks and steers before anything is made (`visual-briefs.md` → *Default output*).
+3. **Its creative directions:** two or three, built from #1, in at least two forms. Alex picks and steers before anything is made (`visual-briefs.md` → *Default output*). The line `⟦carousel-link⟧` follows them.
 4. **#2 and #3**, each in its own toggle, in rank order.
 5. **A disagreement note**, only when the split could change his choice (e.g. two first-place votes and one last-place vote).
 6. **The audit trail**, in a collapsed toggle: applied and rejected edits, the ledger and the sources.
