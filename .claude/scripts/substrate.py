@@ -3045,11 +3045,12 @@ def log_cited(g: "Graph", document_id: str, tokens: list[str], consumer: str) ->
             return 1, f"usage: NOT LOGGED (claim_usage write {res}; re-run to retry — read-before-write skips what landed)"
     # A claim already used in a conversation is past 'presented': publishing moves its consumer, not its stage back.
     spoken = [c for c in upgrade if logged[c].get("stage") == "used_in_conversation"]
-    for ids, patch in (([c for c in upgrade if c not in spoken], {"consumer": consumer, **receipt}),
-                       (spoken, {"consumer": consumer})):
+    # The filter repeats that, so a stage recorded since the read above is not overwritten.
+    for ids, patch, only in (([c for c in upgrade if c not in spoken], {"consumer": consumer, **receipt},
+                              "&stage=neq.used_in_conversation"), (spoken, {"consumer": consumer}, "")):
         for i in range(0, len(ids), 50):
-            g.patch("claim_usage", f"document_id=eq.{document_id}&consumer=eq.content&claim_id=in.({','.join(ids[i:i + 50])})",
-                    patch)
+            g.patch("claim_usage", f"document_id=eq.{document_id}&consumer=eq.content&claim_id=in.({','.join(ids[i:i + 50])})"
+                                   + only, patch)
     g.stats.bump("claim_usage", "created", n)
     g.stats.bump("claim_usage", "upgraded", len(upgrade))
     return 0, f"usage: logged {n} cited claims → doc {document_id} (consumer {consumer})" + tail
@@ -3406,6 +3407,8 @@ class _FakeGraph(Graph):
         cur = row.get(key)
         if op == "eq":
             return str(cur) == val
+        if op == "neq":                               # like SQL: a null is not "different", it is unknown
+            return cur is not None and str(cur) != val
         if op == "in":
             return str(cur) in [x.strip().strip('"') for x in val.strip("()").split(",")]
         if op == "is":                                # PostgREST is.null / is.true / is.false
@@ -5342,6 +5345,13 @@ def _cited_selftest(ok) -> None:
     ok("log-cited --consumer published: a claim already used in a conversation keeps that stage",
        {u["claim_id"]: (u["consumer"], u["stage"]) for u in sp.t["claim_usage"]}
        == {a1: ("published", "presented"), a2: ("published", "used_in_conversation")})
+    rg = _FakeGraph()
+    rg.t = {**fg.t, "claim_usage": [dict(u) for u in fg.t["claim_usage"]]}
+    real_patch = rg.patch
+    rg.patch = lambda *a, **k: (rg.t["claim_usage"][0].update(stage="used_in_conversation"), real_patch(*a, **k))
+    cited(rg, d1, ["cc39531f", "9cd00ae0"], "published")
+    ok("log-cited --consumer published: a conversation recorded between the read and the write is not overwritten",
+       rg.t["claim_usage"][0]["stage"] == "used_in_conversation")
     np = _FakeGraph()
     np.t = {**fg.t, "claim_usage": [], "documents": [{k2: v for k2, v in fg.t["documents"][0].items() if k2 != "notion_page_id"}]}
     rc, line, _ = cited(np, d1, ["cc39531f"], "published")
