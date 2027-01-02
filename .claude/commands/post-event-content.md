@@ -178,6 +178,24 @@ Only prompt if Step 1 had disambiguation (multiple or no Notion matches). Otherw
    Proceeding to condition + draft. [y / change / cancel]
 ```
 
+### Step 3.3 — A virtual session: ask whether Alex watched it (YED-653)
+
+A recording proves Alex was there only when the event was in a physical room. A virtual session can be recorded and
+never watched: Revolt! Day 2 (15 Oct) was stored as attended that way, and Alex had attended neither day. If the
+event is a livestream or webinar, or Alex could have joined a hybrid event online, ask once and wait:
+
+`Did you watch "<event name>" live? [live / watched the recording later / no]`
+
+Skip the question only if Alex already answered it this session. Never infer the answer from a recording, a transcript,
+a calendar status or an earlier note (ADR-10 decision 9). In an unattended run, treat it as not watched and say so in Step 6.
+
+| Answer | What the run does |
+|---|---|
+| **live** | Carry on as attended. |
+| **watched later** or **no** | Quotes and claims are still first-hand: they are the speakers' own words. But the event is **recording only**: (1) no draft says or implies that Alex was there or watched live, and Step 3.7's brief says "recording only, not attended" in its first line; (2) Step 3.8b adds "(recording only, not attended)" to the graph title; (3) the Notion `Event Status` is not set to `attended`; (4) Step 5.5 proposes no "met at" contact or Note from this event. |
+
+Record it in the `anchor` step's run-state line: `--meta watched=live|later|no` (an in-person event: `watched=in_person`).
+
 ### Step 3.4 — Detect event format (showcase branch)
 
 Before conditioning, classify the event format from the transcript + event name:
@@ -335,6 +353,7 @@ After 3.8a, the Notion Event row's People / Companies / Topics relations are the
 
 1. **Build the manifest** (`/tmp` or the scratchpad — never commit it; it names people):
    - Event: `notion_page_id`, `title`, `kind: "attended"`, `event_date`, `location`, `google_calendar_event_id`.
+     **Recording only (Step 3.3 answer "watched later" or "no"):** add " (recording only, not attended)" to `title`, because briefs print the title beside every quote. `kind` stays `attended`: it is the only value that lets this step attach the roster, and the graph has none for "recorded, not watched". A row that research already created keeps its old title, so after the write, read the row's graph `id` by its `notion_page_id`, run `.venv/bin/python .claude/scripts/spine_write.py event --patch 'id=eq.<graph id>' --json '{"title": "<title> (recording only, not attended)"}'`, and read the title back.
    - Entities: one single-database SQL query per DB (People · Companies · Topics) — `notion-query-data-sources` in SQL mode, `WHERE url IN (…)`. **Gotcha:** the SQL `url` column is `https://app.notion.com/<id>` (no `/p/`), while relation values are `https://app.notion.com/p/<id>` — strip `/p/` before the `IN` list or the query silently returns 0 rows. Multi-database queries need a Business plan; three single-database queries do not.
    - Roles: People → `speaker` | `host` | `attendee` (from Role Context), Companies → `subject` (host / sponsor / mentioned), Topics → `tagged_topic`. These are the graph's existing role values.
    - **General topics (YED-304 #267 rule):** when a concept from the event clearly belongs to a theme but doesn't warrant its own topic, don't mint a thin new topic. Tag that theme's standing general topic instead: add `{"type": "topic", "name": "<Theme> (general)", "role": "tagged_topic", "must_exist": true}`. Theme names are in `.claude/references/topic-themes.json`. General topics live in the graph only, with no Notion page.
@@ -619,6 +638,7 @@ Graph write-back (3.8b/3.8c): [ensure-event ok / claims staged N / skipped: reas
 Theme assignment (3.8d): [N assigned · M none-fits / skipped: reason], followed by one line per topic: "topic → theme (confidence)" or "topic → none fits (reason)"
 Routing (3.8e): [N Linear issues (C created · M matched) · P Project Ideas rows · S stories (local) / skipped: reason]
 Output check (4.5): [PASS / FAIL n — name any PARAPHRASE-AS-QUOTE or MISATTRIBUTED finding]
+Attendance (3.3): [in person / watched live / recording only, not attended]
 Drafts created: N  (notion-writer: created C · skipped S · failed F · manifest <path>)
   - Tier 1 comment: [Notion URL]
   - Tier 2 post + creative directions ([forms]; waiting for Alex / chosen: [form]): [Notion URL]
