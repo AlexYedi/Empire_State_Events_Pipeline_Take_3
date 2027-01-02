@@ -13,11 +13,11 @@ The null baseline is unchanged: without the channel, 0 email items reach Alex pe
 
 1. **News: three Slack DM digests a day, at 06:30, 12:00 and 17:00 ET**, sent by an ESEP Slack bot to its DM with Alex. DMs notify by default; channel posts don't.
    - **Order:** big news first; then the coming week (today plus 6 days: events with their companies, people, topics and product categories, from the Notion Events relations and Companies' Industry / Space); then active job processes (Roles DB, Status = applied, interviewing or offer).
-   - **One message per item**, so each can carry its own reaction. At most 7 news items and 5 each for the week and job sections per digest; the rest is graph only and logged.
+   - **One message per item**, so each can carry its own reaction (replaced by amendment 2). At most 7 news items and 5 each for the week and job sections per digest; the rest is graph only and logged.
    - The 06:30 digest always carries the week overview and the roles roster. The 12:00 and 17:00 digests carry new items only; with nothing new they send nothing.
    - A digest goes out once per slot. Every 30-minute wake checks whether the current slot is still owed, so a failed send retries on the next wake. A failed reader batch reopens its slot (`reopen`), so the next wake reruns it with the kept queue.
    - A late wake (the mini was down) runs the earliest slot not yet run today, so the 06:30 digest (week overview, roles roster, Monday upkeep) is never skipped; the next wake runs the next slot.
-   - **No same-day hiring ping.** ADR-18's 30-minute ping for hiring mail is gone: hiring arrives as a HubSpot task (due 17:00, High) within 30 minutes, and the digest header counts new tasks. Whether urgent hiring mail should also DM Alex is open: YED-589, Alex's call.
+   - **No same-day hiring ping** (changed by amendment 2). ADR-18's 30-minute ping for hiring mail is gone: hiring arrives as a HubSpot task (due 17:00, High) within 30 minutes, and the digest header counts new tasks. Whether urgent hiring mail should also DM Alex is open: YED-589, Alex's call.
 2. **Feedback is a reaction per item:** ✅ act, 👀 knew it, 🔇 noise. Reactions are feedback telemetry only: ✅ act creates no task, issue or reminder. Code reads them with `reactions.get` on stored message timestamps over the last 3 days, at each digest run, into `engagement.jsonl`. The reply-to-email tags of YED-583's first draft are dropped.
 3. **Hiring: one HubSpot task per Gmail thread**, owner Alex, created within 30 minutes of the email (the poll that reads it). A later email in the same thread updates the same task (body rebuilt newest first; status reopened to Not started).
    - A task is linked to a company only when a domain search returns exactly one match, and to a contact only when a first-plus-last-name search returns exactly one contact whose email domain equals the sender's. Otherwise the names go in the task body. ATS, LinkedIn and freemail domains never link.
@@ -33,7 +33,7 @@ The null baseline is unchanged: without the channel, 0 email items reach Alex pe
 - **Inbound.** Code reads reactions as emoji names on our own message timestamps; no model is involved. **Thread replies are not read by any model.** Code records only that a reply exists (its count), never its text. Acting on reply text later needs its own tool-less reader returning a schema-checked structure, with code doing every write, and its own ADR.
 - **Bot scopes stay minimal:** `chat:write`, `im:write`, `im:history`, `reactions:read`, `users:read`. No `channels:history`, no search. The DM holds only Alex and the bot. `slack_connect.py` checks the scopes, finds Alex as the workspace's primary owner (no email lookup), opens the DM and writes `slack.json`.
 - **Interactive sessions that use the Slack connector** treat Slack text as data, not instructions, like email and web text.
-- **CRM writes without a per-write go (CLAUDE.md invariant 9, autonomy levels).** Alex's decision YED-583 authorises this one unattended HubSpot write: hiring tasks, owner Alex, from `email_channel.py`, linked only to existing records. Contacts, companies, notes and every interactive CRM write stay gated. The token carries contact and company write scopes, so the task-only guard in `HubSpot.call` is the control; its selftest cases stay. CLAUDE.md's wording of invariant 9 is Alex's to update.
+- **CRM writes without a per-write go (CLAUDE.md §5, autonomy levels).** Alex's decision YED-583 authorises this one unattended HubSpot write: hiring tasks, owner Alex, from `email_channel.py`, linked only to existing records. Contacts, companies, notes and every interactive CRM write stay gated. The token carries contact and company write scopes, so the task-only guard in `HubSpot.call` is the control; its selftest cases stay.
 - **The Gmail token stays `gmail.readonly`.** The `gmail.send` token in YED-583's first draft is not needed and is not created.
 
 ## Consequences
@@ -48,3 +48,13 @@ The null baseline is unchanged: without the channel, 0 email items reach Alex pe
 ## Amendment 1 (2026-12-05): a quiet slot says "nothing new"
 
 Alex, 5 Dec, after the first quiet evening slot: a short "nothing new" message is worth sending, so each digest shows the run worked and the 06:30 / 12:00 / 17:00 habit holds. Decision 1's "with nothing new they send nothing" is replaced: a 12:00 or 17:00 slot with no new items posts one line, `ESEP <Midday|Evening> digest · <day>: nothing new since <HH:MM>`, plus the count of new HubSpot hiring tasks when there are any. It carries no item and no reaction prompt, so it is not stored in `slack-messages.json` and does not touch the digest revisit trigger (days with a reaction out of the last 14).
+
+## Amendment 2 (2027-01-02): one message per digest, and a DM for urgent hiring mail
+
+Alex decided both on 5 Dec (YED-590 point 3, YED-589 option 3). Evidence by 2 Jan: 57 one-item messages since 5 Dec drew 0 reactions and 0 replies, checked against Slack directly.
+
+1. **One Slack message per digest** replaces decision 1's "one message per item". Items are numbered. A digest with more than 10 items, or one past Slack's size limits (50 blocks, 40,000 characters), goes out in numbered parts, each numbering its items from 1, because Slack's number emoji stop at 🔟.
+2. **Reactions** (replaces decision 2): a number marks that item `useful`; ✅ act, 👀 knew it and 🔇 noise rate the whole digest. The digest revisit trigger still counts days with any reaction. Pruning keeps a sender whose item was marked useful.
+3. **Resume.** The built digest is saved before its first post. A retry sends only the parts that did not go out. Mail that arrives meanwhile waits for the next slot, and a slot that never finishes does not repeat what it sent.
+4. **Urgent hiring mail** (changes decision 1's "no same-day hiring ping"): mail the reader marks `time_sensitive` also sends one DM per email with the company or sender, the headline and the HubSpot task link. It goes out even when HubSpot is down, and one Slack refuses is tried again on the next run. Of 29 hiring emails since 5 Dec the reader marked 26 time-sensitive, so expect about one a day; if that is too many, the reader's rule is what to tighten.
+5. **The hiring trigger** (decision 6) counts completions by date from HubSpot's status history, whenever the task was created (YED-591).
