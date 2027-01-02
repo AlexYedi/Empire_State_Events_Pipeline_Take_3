@@ -2895,9 +2895,12 @@ def stage_v2(g: "Graph", judged: dict, manifest: dict, *, brief_md: str | None =
 # ambiguous or malformed refuses the whole run (nothing written). email_signal rows are reported and skipped.
 # claim_usage is unique on (claim_id, document_id), so `--consumer published` UPGRADES a pair already logged as
 # 'content' (a PATCH) instead of inserting a second row; a 'content' run never downgrades a 'published' pair.
+# Each row also says how far the claim got (stage: created for a draft, presented once published) and where it went
+# (destination: notion:<the document's page>), so a receipt is more than the column default 'proposed' (YED-651).
 # ---------------------------------------------------------------------------------------------
 CONTENT_DOC_TYPES = ("linkedin_post", "carousel", "connection_note")   # all in documents_source_type_check (0022)
 CITED_CONSUMERS = ("content", "published")                           # in claim_usage_consumer_check (0022)
+CITED_STAGE = {"content": "created", "published": "presented"}       # claim_usage.stage (0036, YED-651 item 1)
 CITED_EXIT_REFUSED = 2
 CITED_PREFIX_RE = re.compile(r"^[0-9a-f]{8}$")
 CITED_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])c:([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
@@ -2999,7 +3002,8 @@ def log_cited(g: "Graph", document_id: str, tokens: list[str], consumer: str) ->
     if not UUID_RE.match(document_id or ""):
         return CITED_EXIT_REFUSED, "usage: REFUSED (--document must be a documents uuid)"
     note = ""
-    if not g.get(f"/documents?id=eq.{document_id}&select=id&limit=1"):
+    docs = g.get(f"/documents?id=eq.{document_id}&select=id,notion_page_id&limit=1")
+    if not docs:
         if not g.dry:
             return CITED_EXIT_REFUSED, f"usage: REFUSED (no documents row {document_id}; run register-content-doc first)"
         note = " · document not found (dry-run continues)"
@@ -3011,8 +3015,15 @@ def log_cited(g: "Graph", document_id: str, tokens: list[str], consumer: str) ->
     rows = list({r["id"]: r for r in found.values()}.values())
     email = [r["id"] for r in rows if r.get("provenance_tier") == "email_signal"]
     keep = [r["id"] for r in rows if r["id"] not in email]
-    existing = {r["claim_id"]: r.get("consumer") for r in
-                g.get(f"/claim_usage?document_id=eq.{document_id}&select=claim_id,consumer&limit=2000")}
+    receipt = {"stage": CITED_STAGE[consumer]}
+    page = docs[0].get("notion_page_id") if docs else None
+    if page:
+        receipt["destination"] = f"notion:{pid_variants(page)[0]}"
+    elif docs:
+        note += " · no destination (the document has no Notion page)"
+    logged = {r["claim_id"]: r for r in
+              g.get(f"/claim_usage?document_id=eq.{document_id}&select=claim_id,consumer,stage&limit=2000")}
+    existing = {c: r.get("consumer") for c, r in logged.items()}
     new = [c for c in keep if c not in existing]
     upgrade = [c for c in keep if consumer == "published" and existing.get(c) == "content"]
     already = len(keep) - len(new) - len(upgrade)
@@ -3021,19 +3032,24 @@ def log_cited(g: "Graph", document_id: str, tokens: list[str], consumer: str) ->
             + (f" · {len(email)} email_signal skipped ({', '.join('c:' + e[:8] for e in email)})" if email else "")
             + note)
     if g.dry:
-        return 0, (f"usage: DRY-RUN would log {len(new)} cited claims → doc {document_id} (consumer {consumer})"
+        return 0, (f"usage: DRY-RUN would log {len(new)} cited claims → doc {document_id} (consumer {consumer}, stage {receipt['stage']})"
                    + tail + "".join(f"\n  {t} → {r['id']} [{r.get('provenance_tier')}]" for t, r in found.items()))
     n = 0
     if new:
         res = log_usage(new, document_id, consumer, get_fn=g.get,
-                        write_fn=lambda *a, **k: spine_client.write(*a, **k))   # resolved per call (patchable)
+                        write_fn=lambda table, batch, **k: spine_client.write(      # resolved per call (patchable)
+                            table, [{**r, **receipt} for r in batch], **k))
         if res.startswith("logged "):
             n = int(res.split()[1])
         elif not res.startswith("not logged ("):  # 'already logged': a concurrent writer landed them; nothing to do
             return 1, f"usage: NOT LOGGED (claim_usage write {res}; re-run to retry — read-before-write skips what landed)"
-    for i in range(0, len(upgrade), 50):
-        g.patch("claim_usage", f"document_id=eq.{document_id}&consumer=eq.content&claim_id=in.({','.join(upgrade[i:i + 50])})",
-                {"consumer": "published"})
+    # A claim already used in a conversation is past 'presented': publishing moves its consumer, not its stage back.
+    spoken = [c for c in upgrade if logged[c].get("stage") == "used_in_conversation"]
+    for ids, patch in (([c for c in upgrade if c not in spoken], {"consumer": consumer, **receipt}),
+                       (spoken, {"consumer": consumer})):
+        for i in range(0, len(ids), 50):
+            g.patch("claim_usage", f"document_id=eq.{document_id}&consumer=eq.content&claim_id=in.({','.join(ids[i:i + 50])})",
+                    patch)
     g.stats.bump("claim_usage", "created", n)
     g.stats.bump("claim_usage", "upgraded", len(upgrade))
     return 0, f"usage: logged {n} cited claims → doc {document_id} (consumer {consumer})" + tail
@@ -5287,6 +5303,8 @@ def _cited_selftest(ok) -> None:
        rc == 0 and line.startswith(f"usage: logged 2 cited claims → doc {d1} (consumer content)")
        and {(u["claim_id"], u["document_id"], u["consumer"]) for u in fg.t["claim_usage"]}
        == {(a1, d1, "content"), (a2, d1, "content")})
+    ok("log-cited: a draft's rows carry stage created and destination notion:<page> (YED-651)",
+       all(u.get("stage") == "created" and u.get("destination") == f"notion:{page}" for u in fg.t["claim_usage"]))
     k = len(calls)
     rc, line, _ = cited(fg, d1, ["cc39531f", a2])
     ok("log-cited: re-run (prefix + full uuid) writes nothing, says already logged",
@@ -5317,10 +5335,25 @@ def _cited_selftest(ok) -> None:
     ok("log-cited: an unknown document refuses live (exit 2)", rc == CITED_EXIT_REFUSED and g4.t["claim_usage"] == [])
     ok("log-cited: a non-uuid document or a bad consumer refuses",
        cited(g4, "doc-1", ["cc39531f"])[0] == CITED_EXIT_REFUSED and cited(g4, d1, ["cc39531f"], "event")[0] == CITED_EXIT_REFUSED)
+    sp = _FakeGraph()
+    sp.t = {**fg.t, "claim_usage": [{**u, "stage": "used_in_conversation" if u["claim_id"] == a2 else u["stage"]}
+                                    for u in fg.t["claim_usage"]]}
+    cited(sp, d1, ["cc39531f", "9cd00ae0"], "published")
+    ok("log-cited --consumer published: a claim already used in a conversation keeps that stage",
+       {u["claim_id"]: (u["consumer"], u["stage"]) for u in sp.t["claim_usage"]}
+       == {a1: ("published", "presented"), a2: ("published", "used_in_conversation")})
+    np = _FakeGraph()
+    np.t = {**fg.t, "claim_usage": [], "documents": [{k2: v for k2, v in fg.t["documents"][0].items() if k2 != "notion_page_id"}]}
+    rc, line, _ = cited(np, d1, ["cc39531f"], "published")
+    ok("log-cited: first logged as published -> presented; a document with no page is said, not guessed",
+       rc == 0 and [(u["stage"], u.get("destination")) for u in np.t["claim_usage"]] == [("presented", None)]
+       and "no destination" in line)
     rc, line, _ = cited(fg, d1, ["cc39531f", "9cd00ae0"], "published")
     ok("log-cited --consumer published: upgrades the content pairs in place (claim_usage is unique on claim + doc)",
        rc == 0 and len(fg.t["claim_usage"]) == 2 and all(u["consumer"] == "published" for u in fg.t["claim_usage"])
        and "2 content→published" in line)
+    ok("log-cited --consumer published: the upgrade also moves stage to presented and keeps the destination",
+       all(u["stage"] == "presented" and u["destination"] == f"notion:{page}" for u in fg.t["claim_usage"]))
     rc, line, _ = cited(fg, d1, ["cc39531f"])
     ok("log-cited: a later content run never downgrades a published pair",
        rc == 0 and all(u["consumer"] == "published" for u in fg.t["claim_usage"]) and "1 already logged" in line)
