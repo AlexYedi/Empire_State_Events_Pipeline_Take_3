@@ -139,8 +139,8 @@ person singular, specific over clever, no consultant-ese.
 
 Every synthesis post ships with supporting creative, and the idea picks its form. Read
 `../content-patterns/visual-briefs.md` → *Default output* and *Option framework*, put two or three
-directions on the draft under `## Creative directions`, and wait for Alex's direction before any brief or
-render. **The rest of this step and Step 6c apply when Alex picks a carousel.**
+directions on the draft under `## Creative directions`, and continue to Step 7. No brief or render until Alex
+directs. **The rest of this step applies when Alex picks a carousel.**
 
 The default arc for pattern-synthesis output is **Arc 2 — Thesis A → Thesis B →
 Tension → Take → Invitation** because the post structure already maps onto this
@@ -179,20 +179,15 @@ Produce the carousel brief in the output schema defined at the bottom of
 
 If any gate fails, redraft before moving to Step 6c.
 
-### Step 6c — Render the carousel with Claude design (default; rewritten 2026-09-19, YED-200)
+### Step 6c — Make the creative (after Alex's direction)
 
-After the brief passes Step 6b's quality gates AND Step 8 writes the Content Draft to Notion, render
-the carousel per `../content-patterns/visual-briefs.md` → `## Execution — Claude design (default) +
-Higgsfield (pictorial)`: Claude authors a self-contained 4:5 HTML/SVG design and exports it to PDF. **Do
-not restate the mechanics here**; that section is the one source of truth.
+Follow `../content-patterns/visual-briefs.md` → *Finishing a waiting draft*, including the rough, the stop for
+Alex's notes and the check on the creative's text. If the form is a carousel, this also applies:
 
 **Critical for pattern-synthesis: frame parallelism is load-bearing.** Slides 1 and 2 (Thesis A and
 Thesis B) MUST share a visual frame exactly: same quote placement, same attribution layout, same type
 hierarchy (one shared CSS class for both slides). Frame parallelism is the editorial choice. Without
 it, the reader concludes one thesis is more important than the other.
-
-The brief still lives in the Notion page body as a human-readable reference; the render runs
-alongside it, not instead of it.
 
 ### Step 7 — Draft speaker/host DMs (sub-outputs)
 For each speaker or host whose thesis anchors the post (typically 2-4 people total

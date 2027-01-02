@@ -52,37 +52,48 @@ Starting points, not rules:
    any form). Write the draft to Notion and carry on with the run.
 2. **Alex directs.** Having read the Deep Read and the variants, Alex picks or changes a direction and sets its
    shape, its style and the information it must carry. If Alex already gave a direction, in the Deep Read
-   session or a steering interview, that is step 2: go straight to the rough.
-3. **One rough version,** then Alex's notes. If Alex approves the rough as it is, it becomes the final.
+   session or a steering interview, that is step 2: write that one under `## Creative directions` instead of
+   inventing others, and start the rough once the draft is in Notion.
+3. **One rough version, then stop and wait** for Alex's notes. If Alex approves the rough as it is, it becomes
+   the final. Only Alex can shorten this, by saying so.
 4. **Check, then the final.**
 
-No answer yet: the draft waits in `needs_review` with its directions. Never pick for Alex, and never fall
-back to a carousel.
+No answer yet: the draft waits in `needs_review` with its directions, and the run summary lists it as
+**waiting for Alex's creative direction**. Never pick for Alex, and never fall back to a carousel.
 
 ### Finishing a waiting draft (steps 2 to 4, in this run or a later session)
 
-Starts when Alex gives a direction, in chat or as a comment on the draft.
+Starts when Alex gives a direction in chat. A Notion comment counts too, but nothing watches for it: read the
+comments when Alex opens a session on that draft.
 
 1. **Load** the Content Draft page, its Event page with the research brief, and the run's `ledger.json` if it
-   still exists. Skip a draft that is `scheduled` or `published`.
+   still exists. Skip a draft that is `scheduled` or `published`. **Confirm which variant Alex is posting.** If
+   it is not #1, recheck the direction against that variant's reader and claims, and say what changes.
 2. **Rough, made in the main conversation,** not by `visual-renderer`. Structured visuals: HTML in the session
    scratchpad, rendered with `ESEP_PUBLISH=off python3 .claude/scripts/render_carousel.py …`. Images and video:
    the prompt and a described frame, since generating spends credits and waits for Alex's go. Photos and
-   screen recordings: which one, the crop and the caption.
+   screen recordings: which one, the crop and the caption. **Show it and stop until Alex answers.**
 3. **Check the creative's own text,** because it is written after the post was checked. Put every headline,
-   label, number and quote in a file as plain full lines (`output_checks.py` skips headings, bullets and lines
-   under 12 characters), then run its `sources` and `pronouns` checks and `output-evaluator`. Evidence:
-   pre-event = the research brief; roundup = each event's brief; synthesis = both briefs; post-event = the
-   `post_event_brief` and transcript. Anything unsourced is verified, softened or cut.
-4. **Final.** Carousels: `visual-renderer`, with the brief text in the dispatch. A single graph or diagram: the
-   same HTML route, delivered as a PNG, since a one-page PDF posts as a document. Render carousels and
-   graphics into the event folder; `render_carousel.py` sends its PDF to Drive, and
-   `publish_finals.py` sends PNGs and images. It refuses video on purpose, to protect raw recordings, so give
-   Alex the video's link instead.
-5. **Attach.** One `notion-writer` update on the page: `old_str` = `⟦carousel-link⟧`, `new_str` = the brief under
+   label, number and quote in a file, each as a plain full sentence with its context ("42% of teams stall at
+   handoff", not "42%"), because `output_checks.py` skips headings, bullets and lines under 12 characters. Run its
+   `sources` and `pronouns` checks, plus `quotes` against the transcript for anything post-event, then
+   `output-evaluator`. Evidence: pre-event = the research brief; roundup = each event's brief; synthesis = both
+   briefs; post-event = the `post_event_brief` and transcript. Verify, soften or cut anything unsourced.
+4. **Final, by form.**
+
+   | Form | Made by | Delivered |
+   |---|---|---|
+   | Carousel | `visual-renderer`, brief text in the dispatch | the PDF; `render_carousel.py` copies it to Drive |
+   | One graph or diagram | main conversation, one `.slide`, `render_carousel.py <file> --png <out.png>` in the event folder | the PNG (a one-page PDF posts as a document); the same command copies it to Drive, so do not publish it again |
+   | Generated image | Higgsfield, after Alex's go on credits | the image, through `publish_finals.py` |
+   | Generated video or audio | Higgsfield or Runway, after Alex's go on credits | its link; `publish_finals.py` refuses video and audio, to protect raw recordings |
+   | Photo or screen recording | Alex | Alex's own file, with the agreed crop and caption |
+
+5. **Attach.** One `notion-writer` update on the page, with the page id in `allowed_page_ids` and
+   `key` = `creative:<page id>:r<n>`. First time: `old_str` = `⟦carousel-link⟧`, `new_str` = the brief under
    `## Visual Brief — <form>` (carousels: `## Visual Brief — N-slide carousel`) + `**Creative (<form>):** <path or link>`
-   + a blank line + `⟦carousel-link⟧`. `key` = `creative:<page id>:r<n>`, a new `r` for each replacement. List the
-   page id in `allowed_page_ids`. Then run `notion_readback.py`.
+   + a blank line + `⟦carousel-link⟧`. A later version replaces the earlier one: `old_str` = the whole stored block
+   from that heading through `⟦carousel-link⟧`, as fetched from the page. Then run `notion_readback.py`.
 6. **Report** the form, the number of rounds and the link.
 
 Everything below about arcs, slides and slide count applies **only when the chosen form is a carousel**.
