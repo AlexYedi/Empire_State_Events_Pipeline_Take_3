@@ -91,7 +91,7 @@ with `--no-graph`.
 
 **When:** Sunday (or week-open) post covering events for **the coming week only**.
 **Input:** Multiple event research briefs (one per event that week).
-**Sources = the briefs only (Alex, 2026-09-27).** The room block and any `--ask` call never feed the roundup. Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
+**Sources = the briefs only (Alex, 2026-09-27), plus the light check for Alternative events (Alex, 2027-01-02).** The room block and any `--ask` call never feed the roundup. Draw each event's unit from its research brief (Quick Take + Verification Flags), the same way for every event. Do NOT read or align to the per-event pre-event drafts or their Author Steer, and do not flag "roundup angle doesn't match the event's own post" as a gap.
 **Length:** Long-form, up to the 3,000 cap. Each event unit gets the room it needs; no target below the cap.
 
 > **The roundup's job is to SET THE TABLE — not to take a side (rule added 2026-05-30, Upcoming Week post review).** This is the single most important thing about this format. The roundup calls out the topics, gives a brief state-of-the-union, and surfaces the genuine tensions in the field — **without taking a position on them.** Per the stance-license rule in `content-style-guide.md`: a viewpoint needs room for context + analysis to be worth anything, and a synopsis has none. **A hot take in a synopsis = zero value** (social-media slop / unearned posturing). Bold POV is deferred to the per-event and post-event posts, where there's space to earn it. Do NOT editorialize, do NOT declare winners, do NOT append a clever interrogation ("the number worth interrogating: X") to a synopsis — see `content-anti-patterns.md` (editorial kicker, taking-sides, self-as-protagonist).
@@ -108,7 +108,9 @@ HOOK — Lead with the REAL, NAMED, CURRENT frame (e.g., "It's NYC Tech Week") a
        Model: "Hundreds of events for NYC Tech Week — the seven worth watching are…"
        (NOT "Seven rooms on my calendar…" — that centers Alex and reads as a brag.)
 
-FOR EACH EVENT (set the table — tight):
+Group the post by day. Within a day: Going, then Pending, then Alternative.
+
+FOR EACH GOING EVENT (set the table — tight):
   - Event name + date + format (in-person / virtual)
   - 2-3 sentence synopsis = TOPIC + brief STATE OF THE UNION + the genuine TENSION
     that already exists in the field:
@@ -119,20 +121,31 @@ FOR EACH EVENT (set the table — tight):
     * Then STOP. No verdict, no "here's what I'd ask," no editorial kicker.
   - **Learn-More Set: 3–5 curated resources** (papers, company announcements, speaker writing, publications on the topics/tech/companies/people) → first comment; mandatory every post; **≤1,250 chars per comment** (Learn-More first, sources as a reply; see `content-style-guide.md` → The Learn-More Set)
 
-EVENTS PENDING (if any):
+PENDING EVENTS, under their day (if any):
   - At least one line for EVERY Pending event (applied / waiting on approval). Tag the event
     team where you can: tagging Pending events here has gotten Alex approved for them (2026-11-09).
   - Same table-setting treatment, lighter touch. In the roundup, never state which events Alex will attend, Going or Pending (FID-07).
 
+OTHER GREAT EVENTS, closing their day (if any):
+  - Close that day's events with one line: "Other great events to check out on [Day]:", then
+    each Alternative event with what it is and who it is for. Tag the host where you can.
+  - Why: readers have different interests, and not everyone gets into every event. Present
+    these as good options in their own right, never as leftovers or events Alex is skipping.
+  - A day with only Alternative events still gets this line, as "Great events to check out on [Day]:".
+  - Facts come from the light check in Step 3, run once for the whole week. No synopsis, no
+    tension, and no carousel slide of their own.
+
 CTA:
   "If you can't make it or aren't in the NYC area but have a question you wish you could
-  ask — connect, message me and I'll ask it. If you're going, happy to connect before,
-  don't hesitate to say and I'll see you there."
+  ask, connect and message me. If I'm in the room, I'll ask it. If you're going to any of
+  these, say so, happy to connect before."
+  (Conditional since 2027-01-02: the post now lists events Alex won't be at. Never promise
+  to ask a question or meet someone at a specific event.)
 ```
 
 **Scope discipline (added 2026-05-30):**
 - **This week only.** Events outside the coming week (e.g., the following week) do NOT belong in this roundup — drop them or hold for the next one.
-- **Going and Pending events only.** Going events lead; every Pending event still gets at least one line (2026-11-09). An event Alex has dropped comes out. (This is exactly what the `steering-interview` Q3/Q4 captures before generation.)
+- **Going, Pending and Alternative events.** Going events lead; every Pending event still gets at least one line (2026-11-09); Alternative events close their day, under the heading above. Before drafting, check every candidate event against the three calendars: one that is on none of them comes out. If a calendar can't be read, say so in the hand-off.
 
 **Generate 3 variants by reader** (Alex, 2026-12-02; `three-model-content-loop.md` §1): **A** for hiring managers and potential buyers (commercial judgment), **B** for sales and technical leaders in AI (practitioner depth), **C** speaks to the reader (plain language, every term explained). The roundup still sets the table in all three: the readers change the altitude, not the stance. *(Connection notes stay at 2, A/B, anchored to two signal types.)*
 
@@ -140,7 +153,7 @@ CTA:
 - One clear point per synopsis, with enough support to deliver the research; every metric carries its baseline
 - **Each synopsis SETS THE TABLE — states the topic + state-of-union + a field tension, takes no side, and ends without an editorial kicker** (the highest-priority check for this format)
 - **Decentered self — the events/field are the subject, not Alex; no "I/me" that reads as a brag** (scan every first-person word and cut the ones that center Alex)
-- **Scope correct — only this week; Going events lead, every Pending event has at least one line**
+- **Scope correct — only this week; Going events lead, every Pending event has at least one line, every confirmed Alternative event is listed under its day or named in the hand-off as cut for space**
 - Each synopsis passes the "So What?" test *without* needing a hot take to get there
 - 2-5 relevant hashtags at the end
 - Emoji used sparingly as structural markers
@@ -156,10 +169,19 @@ CTA:
 **Day shape (2026-11-09):**
 - **The Going event is the main post.** Everything in the structure below is about it.
 - **That day's Pending events** go at the end, under the exact line `Additional notable events today:`, one or two lines each.
-- **A day with no Going event** (nothing confirmed): every event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all.
-- Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending event, and never a list of which events Alex will attend.
+- **That day's Alternative events** (Alex, 2027-01-02) follow the Pending ones in the same block, one or two lines each: what the event is and who it is for. These are events he does not plan to attend but wants to share with the community.
+- **A day with no Going event** (nothing confirmed): every Pending event gets equal billing, with some analysis of each. Alternatively, find a through-line that promotes them all. Alternative events stay in the closing block. A day with only Alternative events gets no day post.
+- Only the post's own Going event may say Alex is going (FID-07 exception); never a Pending or Alternative event, and never a list of which events Alex will attend. Never say he is skipping one.
 
-**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap.
+**Sequencing gate: check before drafting.** A day post synthesizes the Going and the Pending events, and the two calendars are researched in separate sessions. Do not start a day's post until research is finished for **every** Going and Pending event that day: each has a completed brief on its Notion Event page. If one is still running, stop and report which one. Do not draft around the gap. Alternative events never hold this gate: they need only the light check below.
+
+**Once the gate passes, find the Alternative events and light-check them.** This runs in the parent session, which holds the calendar connector.
+1. List the events for the day (day post) or the week (The Upcoming Week) on the Google Calendar named exactly "Alternative Events" (get its ID from `list_calendars`). If it can't be found or read, say so in the hand-off; never report it as "none". Skip any event that is also on the Going or Pending calendar that day.
+2. Send one `alex:research-analyst` dispatch for all of them, passing only each event's public title, date and event URL. It confirms from the event page or the host's own site: still on, date, host, speaker (if any), topic, intended audience and how to get in (open, approval, waitlist, sold out, invite-only), with a source URL per fact.
+3. Put each fact and its URL in the claim ledger (`three-model-content-loop.md` §2), so the editors and the source check can see it (FID-03). Leave out any fact it can't confirm. Leave out an event that is cancelled, moved to another day, can't be confirmed, or is sold out or invite-only, and name it in the hand-off. Say so in the line when an event needs approval or has a waitlist.
+4. Over the 3,000 cap (either post): trim the variant's own body first if only that variant is over. Otherwise shorten the Alternative lines, then drop them (approval and waitlist events first) and name them in the hand-off, before touching the Pending lines. Remove a heading left empty.
+
+The Upcoming Week usually runs first: its ledger, with the source URLs, is in the audit toggle of its Notion draft. A day post still does step 1, reuses those facts, reconfirms that each event is still on and open, and runs the full check on any event added since. Alternative events appear in The Upcoming Week (Step 2), the LinkedIn day post and the day post's carousel: not in X drafts or the first comment. They get no `/event-deep-research` run, Notion Event page, connection notes or prepared questions.
 
 > **This post is the FIRST HALF of a deliberate two-part arc (rule added 2026-09-11 — canonical: `content-style-guide.md` → "The pre→post arc").** Structure it **macro → micro → implications**:
 > 1. **Table-set the topic** — its current state, the trends, the recent developments.
@@ -209,7 +231,7 @@ Every variant carries the same `Additional notable events today:` tail. Present 
 
 ### Quality Checks
 - **Sequencing gate passed:** research was complete for every Going and Pending event that day before drafting
-- **Day shape:** the Going event is the main post, and the Pending events sit under `Additional notable events today:`
+- **Day shape:** the Going event is the main post, and the Pending events, then the light-checked Alternative events, sit under `Additional notable events today:`. With no Going event, the Pending events share the body and only Alternative events sit under that line
 - **3 variants by reader:** A hiring managers and buyers, B sales and technical leaders, C the general reader; same evidence
 - One thesis with enough support to deliver the research; every metric carries its do-nothing baseline; sources stay in the Notion draft
 - **First comment (≤1,250 chars): 3–5 verified Learn-More resources, each with a few words on why to click, plus the Hub long-read link once the page exists and a verified callback to a prior post when one fits** (PLAT-03; Alex, 2026-12-02, amended 2026-12-04). No second Sources comment. Scheduled posts ship with no comment
@@ -239,9 +261,10 @@ render yet; carry on with the remaining steps.
 chosen form is a carousel, Steps 3b.1 to 3b.4 shape its brief. For any other form, the brief is short: what it
 shows, style, exact text and numbers, sources, alt text.
 
-**Day posts:** the creative is about the Going event. The day's other notable events go on the last slide
-of a carousel; in any other form they stay in the post text. On a day with no Going event, give each event
-equal space.
+**Day posts:** the creative is about the Going event. The day's other notable events (Pending, then
+Alternative) go on the last slide of a carousel; in any other form they stay in the post text. On a day with
+no Going event, give each Pending event equal space and keep Alternative events on the last slide, or in the
+post text for any other form.
 
 ### Step 3b.1: Read the canonical pattern
 
@@ -725,8 +748,8 @@ Page body: the compiled question list from Step 5
 ## Pre-Event Content Complete: [Event Name]
 
 ### Generated
-- The Upcoming Week: [Yes/No] ([X] events covered) + [N] creative directions ([forms]), waiting for Alex / chosen: [form]
-- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + [N] creative directions ([forms]), waiting for Alex / chosen: [form]; Pending events listed: [count]
+- The Upcoming Week: [Yes/No] ([X] events covered; Alternative events listed: [count, plus any left out and why, or "calendar not read"]) + [N] creative directions ([forms]), waiting for Alex / chosen: [form]
+- Pre-Event Day Post: 3 variants by reader (A hiring managers and buyers, B sales and technical leaders, C the general reader), ranked [vote line] + [N] creative directions ([forms]), waiting for Alex / chosen: [form]; Pending events listed: [count]; Alternative events listed: [count, plus any left out and why, or "calendar not read"]
 - X drafts (E-05): single post 3 variants + thread (4–7 posts) 3 variants, Platform = X; `output_checks.py x` findings: [count]. If the live DB lacks the `x` Platform option, flag it here.
 - Speaker/Host Connection Notes: [count] people, [count] A-variants, [count] B-variants, [count] B-variants skipped (no adjacent-work signal), [count] flagged "needs more research" (avg rubric score: [X]/100; avg char count: [N]/200)
 - Prepared Questions: [count] questions compiled
