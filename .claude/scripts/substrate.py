@@ -1399,32 +1399,74 @@ class Graph:
 # ---------------------------------------------------------------------------------------------
 # stage-claims
 # ---------------------------------------------------------------------------------------------
+def _line_speaker(said: str | None, names: list[str], heard: str) -> str | None:
+    """The one person who said a line, or None: nobody named, several people, or a name we cannot place. A full name must
+    match the roster or Speaker Map, or be spoken in the transcript (`heard`); only a lone first name may match on part."""
+    said = re.sub(r"\s*\([^)]*\)", "", said or "").strip()
+    if not said or re.search(r"\s(?:and|&)\s|[,/;]", said):
+        return None
+    full = [n for n in names if same_person(said, n)]
+    if len(full) == 1 or len(said.split()) == 1 and attribute(said, names):
+        return full[0] if full else attribute(said, names)
+    spoken = re.fullmatch(r"[A-Z][\w'.-]+(?: [A-Z][\w'.-]+){0,3}", said) and f" {said.lower()} " in heard
+    return said if spoken and not full else None
+
+
 def apply_source_lines(items: list[dict], checked: dict[str, dict], names: list[str], stats: "Stats",
                        heard: str = "") -> None:
     """YED-653: put source_lines.check() results on the first-hand items, in place: `quote` (the speaker's words),
-    `check` (the verdict) and `where`. The checker's speaker wins over the one guessed from the bullet, but only a name
-    on this event's roster or Speaker Map counts, or one spoken in the transcript (`heard`, norm()-ed: 'Aaron'). A line holding contact detail is dropped (ADR-9); the claim stays."""
+    `check` (the verdict), `where` and `speaker`. Once a line was found, its speaker replaces the one guessed from the
+    bullet, even with nobody: a blank is better than a wrong name. A field holding contact detail is dropped and counted
+    (ADR-9); the claim and the rest of the batch go on."""
+    def clean(field: str, text: str | None) -> str | None:
+        try:
+            guard("claim", {"claim_text": "source line check", **({"quote": text} if field == "quote" else
+                                                                  {"locator": {field: text}})})
+            return text
+        except PIIViolation:
+            stats.bump("claim", "source_line_contact_detail")
+            return None
     for it in items:
         r = checked.get(it["claim_key"]) if it["tier"] == "first_hand" else None
         if not r:
             continue
-        it["check"], it["where"], quote = r["verdict"], r["where"], " [...] ".join(r["lines"]) or None
-        if quote:
-            try:
-                guard("claim", {"claim_text": "source line check", "quote": quote})
-                it["quote"] = quote
-            except PIIViolation:
-                stats.bump("claim", "source_line_contact_detail")
-        several = re.search(r"\s(?:and|&)\s|[/;]", r["speaker"] or "") \
-            or sum(same_person(r["speaker"] or "", n) for n in names) > 1
-        said_by = None if several or not r["speaker"] else (
-            next((n for n in names if same_person(r["speaker"], n)), None) or attribute(r["speaker"], names)
-            or (r["speaker"] if re.fullmatch(r"[A-Z][\w'.-]+(?: [A-Z][\w'.-]+){0,3}", r["speaker"])
-                and f" {r['speaker'].lower()} " in heard else None))
-        if said_by and it["speaker"] and not same_person(said_by, it["speaker"]):
+        it["check"] = r["verdict"]
+        if not r["lines"]:
+            continue
+        it["quote"], it["where"] = clean("quote", " [...] ".join(r["lines"])), clean("where", r["where"])
+        said_by = clean("speaker", _line_speaker(r["speaker"], names, heard))
+        if it["speaker"] and not (said_by and same_person(said_by, it["speaker"])) and said_by != it["speaker"]:
             stats.bump("claim", "speaker_corrected")
-            print(f"  speaker: {it['speaker']} -> {said_by} · {it['text'][:90]}")
-        it["speaker"] = None if several else said_by or it["speaker"]      # two people's point is never one person's
+            print(f"  speaker: {it['speaker']} -> {said_by or 'no one person'} · {it['text'][:90]}")
+        it["speaker"] = said_by
+
+
+def fill_stored_claims(g: Graph, items: list[dict], stored: list[dict]) -> None:
+    """YED-653: a claim stored earlier gets its source line on a re-run. A claim already `supported` is never touched, and
+    a stored speaker is never replaced (its person link stands until a human decides): when the line belongs to someone
+    else, only `speaker_conflict` is recorded, never that person's words. From then on the stored speaker is the one used
+    here, so a later plain run cannot link the bullet's guess back in."""
+    by_key = {it["claim_key"]: it for it in items if it["tier"] == "first_hand"}
+    for r in stored:
+        it, meta, loc = by_key.get(r["claim_key"]), dict(r.get("metadata") or {}), dict(r.get("locator") or {})
+        if not it:
+            continue
+        was = meta.get("source_check")
+        if it.get("check") and was != "supported" and (was or not r.get("quote")):
+            had, row = loc.get("speaker"), {}
+            if had and it.get("quote") and not (it["speaker"] and same_person(had, it["speaker"])) and had != it["speaker"]:
+                meta["source_check"] = "speaker_conflict"
+                g.stats.bump("claim", "speaker_conflict")
+            else:
+                meta["source_check"] = it["check"]
+                loc.update({k: it[k] for k in ("speaker", "where") if it.get(k)})
+                row = {"quote": it["quote"]} if it.get("quote") else {}
+            row = {**row, "locator": loc, "metadata": meta}
+            if any(r.get(k) != v for k, v in row.items()):
+                g.patch("claim", f"id=eq.{r['id']}", row)
+                g.stats.bump("claim", "source_line_added")
+        if meta.get("source_check"):
+            it["speaker"] = loc.get("speaker")
 
 
 def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, approve: bool,
@@ -1464,23 +1506,11 @@ def stage_claims(g: Graph, md: str, manifest: dict, *, brief_ref: str | None, ap
     skey = source_key_for_event(ev["notion_page_id"])
     if doc_id and not g.dry:   # claims staged before the brief had a document row get linked, never re-pointed
         g.patch("claim", f"source_key=eq.{skey}&document_id=is.null", {"document_id": doc_id})
-    have = {r["claim_key"] for r in g.get(f"/claim?source_key=eq.{skey}&select=claim_key")}   # reads are safe in dry-run
+    stored = g.get(f"/claim?source_key=eq.{skey}&select=id,claim_key,quote,locator,metadata")   # reads are safe in dry-run
+    have = {r["claim_key"] for r in stored}
     new = [it for it in items if it["claim_key"] not in have]
     g.stats.bump("claim", "matched", len(items) - len(new))
-    fill = {it["claim_key"]: it for it in items if it["claim_key"] in have and it.get("check")}
-    if fill:   # YED-653: a claim stored before it was checked gets its line now; one already checked is left alone
-        for r in g.get(f"/claim?source_key=eq.{skey}&select=id,claim_key,locator,metadata"):
-            it, meta = fill.get(r["claim_key"]), r.get("metadata") or {}
-            if not it or meta.get("source_check"):
-                continue
-            loc = dict(r.get("locator") or {})
-            if loc.get("speaker") and it["speaker"] and not same_person(loc["speaker"], it["speaker"]):
-                g.stats.bump("claim", "speaker_conflict_left")      # its person link stands too: a human decides
-                it["speaker"] = loc["speaker"]
-            loc.update({k: v for k, v in (("speaker", it["speaker"]), ("where", it["where"])) if v})
-            g.patch("claim", f"id=eq.{r['id']}", {"locator": loc, "metadata": {**meta, "source_check": it["check"]},
-                                                  **({"quote": it["quote"]} if it.get("quote") else {})})
-            g.stats.bump("claim", "source_line_added")
+    fill_stored_claims(g, items, stored)
     vectors = g.embed([it["text"] for it in new]) if new else []   # local bge-small; no metered API
     rows = []
     for it, vec in zip(new, vectors):
@@ -4431,7 +4461,9 @@ def _source_line_selftest(ok, pid: str) -> None:
              {"key": keys["open-source"], "verdict": "supported", "lines": ["or 212-555-0148 any time"]},
              {"key": keys["pg_stat"], "verdict": "overstated", "lines": [say], "speaker": "Mila Zhou"}]
     two = [{**lines[3], "speaker": "Mila Zhou, Ryan Booz"}, {**lines[0], "speaker": "Ann"},
-           {"key": keys["stopwatch"], "verdict": "supported", "lines": [say], "speaker": "Zed"}]
+           {"key": keys["stopwatch"], "verdict": "supported", "lines": [say], "speaker": "Ryan Petersen"},
+           {"key": keys["open-source"], "verdict": "supported", "lines": [say], "where": "lines 120 125 1300",
+            "speaker": "Ryan Booz (Head of Product and Growth)"}]
 
     def by_key(g):
         return {c["claim_key"]: c for c in g.t["claim"]}
@@ -4449,15 +4481,19 @@ def _source_line_selftest(ok, pid: str) -> None:
     ok("source lines: a line with contact detail is dropped and counted, the claim stays (ADR-9)",
        "quote" not in c[keys["open-source"]] and g.stats.c["claim"].get("source_line_contact_detail") == 1)
     ok("source lines: the checker's speaker replaces the one guessed from the bullet, and is counted",
-       c[keys["pg_stat"]]["locator"]["speaker"] == "Mila Zhou" and g.stats.c["claim"].get("speaker_corrected") == 1)
+       c[keys["pg_stat"]]["locator"]["speaker"] == "Mila Zhou" and g.stats.c["claim"].get("speaker_corrected") == 2
+       and c[keys["open-source"]]["locator"]["speaker"] is None)     # its line names nobody, so the guess is cleared
     g = _FakeGraph()
     g.ensure_event(sm)
     stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=two, transcripts=talk)
     ok("source lines: a point two people made is credited to neither alone",
        by_key(g)[keys["pg_stat"]]["locator"]["speaker"] is None)
-    ok("source lines: a name off the roster counts only if the transcript says it",
-       by_key(g)[keys["CONCURRENTLY"]]["locator"]["speaker"] == "Ann"
-       and by_key(g)[keys["stopwatch"]]["locator"]["speaker"] is None)
+    c = by_key(g)
+    ok("source lines: a name off the roster counts only if the transcript says it; 'Ryan Petersen' is not Ryan Booz",
+       c[keys["CONCURRENTLY"]]["locator"]["speaker"] == "Ann" and c[keys["stopwatch"]]["locator"]["speaker"] is None)
+    ok("source lines: contact detail in `where` drops that field only; a job title does not hide the speaker",
+       "where" not in c[keys["open-source"]]["locator"] and c[keys["open-source"]].get("quote") == say
+       and c[keys["open-source"]]["locator"]["speaker"] == "Ryan Booz")
     g = _FakeGraph()
     g.ensure_event(sm)
     stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True)
@@ -4467,10 +4503,23 @@ def _source_line_selftest(ok, pid: str) -> None:
     for _ in range(2):
         stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=lines, transcripts=talk)
     c = by_key(g)
-    ok("source lines: a re-run fills stored claims once, adds none, and leaves a conflicting stored speaker alone",
+    p = c[keys["pg_stat"]]
+    ok("source lines: a re-run fills stored claims once and adds none",
        len(g.t["claim"]) == n and c[keys["CONCURRENTLY"]].get("quote") == say
-       and g.stats.c["claim"].get("source_line_added") == 4 and g.stats.c["claim"].get("speaker_conflict_left") == 1
-       and c[keys["pg_stat"]]["locator"]["speaker"] == "Ryan Booz")
+       and g.stats.c["claim"].get("source_line_added") == 4)
+    ok("source lines: on a re-run one person's words are never stored under another's name",
+       p["locator"]["speaker"] == "Ryan Booz" and p["metadata"]["source_check"] == "speaker_conflict" and "quote" not in p)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, transcripts=talk, source_lines=[
+        {"key": keys["stopwatch"], "verdict": "supported", "lines": [say], "speaker": "Ryan Booz"}])
+    ok("source lines: a better answer replaces not_found", by_key(g)[keys["stopwatch"]]["metadata"]["source_check"] == "supported")
+    g = _FakeGraph()
+    g.ensure_event(sm)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True, source_lines=lines, transcripts=talk)
+    stage_claims(g, SAMPLE_BRIEF, sm, brief_ref=None, approve=True)
+    pg = by_key(g)[keys["pg_stat"]]["id"]
+    ok("source lines: a later plain run does not link the corrected speaker back",
+       [x["entity_id"] for x in g.t["claim_entity"] if x["claim_id"] == pg and x["role"] == "asserted_by"]
+       == [x["id"] for x in g.t["person"] if x["name"] == "Mila Zhou"])
     ok("speaker map: a confidence note ('Both MED') is not a person",
        _person_from_cell("Both MED") is None and _person_from_cell("Ryan Booz") == "Ryan Booz")
 
@@ -5482,7 +5531,7 @@ def main(argv: list[str]) -> int:
                                            "ensure-entity code, run over a list (there is no separate backfill path)")
     ap.add_argument("--reason", help="(merge) why these two rows are one thing — logged; REQUIRED for a live merge")
     ap.add_argument("--brief")
-    ap.add_argument("--source-lines", metavar="LINES.json",
+    ap.add_argument("--source-lines", metavar="LINES.json", action="append", default=[],
                     help="(stage-claims, YED-653) the checker's transcript line per claim; needs --transcript")
     ap.add_argument("--transcript", action="append", default=[], help="(stage-claims) a transcript file; repeatable")
     ap.add_argument("--brief-ref", type=brief_ref_arg,
@@ -5701,8 +5750,12 @@ def main(argv: list[str]) -> int:
         if bool(a.source_lines) != bool(a.transcript):
             ap.error("stage-claims: --source-lines and --transcript go together")
         from source_lines import read_lines, read_texts
+        try:
+            lines = read_lines(a.source_lines)
+        except ValueError as e:
+            ap.error(f"stage-claims: unusable --source-lines file: {e}")
         rc = stage_claims(g, open(a.brief, encoding="utf-8").read(), m, brief_ref=a.brief_ref, approve=a.approve,
-                          source_lines=read_lines(a.source_lines) if a.source_lines else None,
+                          source_lines=lines,
                           transcripts=read_texts(a.transcript))
     print(("DRY-RUN " if a.dry_run else "") + f"{a.verb}: created={stats.created()}")
     print(stats.report())

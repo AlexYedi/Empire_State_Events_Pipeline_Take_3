@@ -83,7 +83,19 @@ def tokens(s: str) -> int:
 
 
 CLAIM_COLS = ("id,claim_text,claim_type,provenance_tier,confidence,asserted_at,event_id,"
-              "document_id,status,metadata")
+              "document_id,status,metadata,quote")
+# metadata.source_check -> what a reader must know (YED-653). No key = stored before the check, or staged without it.
+SOURCE_FLAG = {"supported": [], "overstated": ["overstated: use the speaker's line"],
+               "reworded": ["reworded: use the speaker's line"], "not_found": ["not found in the transcript"],
+               "not_checkable": ["not in the transcript: from a slide or our own reading"],
+               "speaker_conflict": ["speaker in doubt"]}
+
+
+def source_flags(c: dict) -> list[str]:
+    """Pure. A room claim's transcript check; nothing for other tiers."""
+    if c.get("provenance_tier") != "first_hand":
+        return []
+    return SOURCE_FLAG.get((c.get("metadata") or {}).get("source_check"), ["wording unchecked"])
 
 
 def get(path: str):
@@ -476,9 +488,17 @@ def build_pack(seed: dict, lens: str, budget: int, include_doubtful: bool = Fals
 
     # ---- claims under the token budget ------------------------------------------------------------
     used = sum(tokens("\n".join(s)) for s in (ledger, cards, tcards, hire))
+    # entity_neighborhood returns metadata but not quote: fetch the speaker's line where the wording needs it (YED-653)
+    bare = [c["id"] for c in ranked if not c.get("quote") and "use the speaker's line" in str(source_flags(c))]
+    said = {r["id"]: r.get("quote") for i in range(0, len(bare), 80)
+            for r in get(f"/claim?id=in.({','.join(bare[i:i + 80])})&select=id,quote") or []}
+
     def render(c: dict) -> str:
+        line = c.get("quote") or said.get(c["id"])
         flag = ((" ⚠ do-not-publish" if (c.get("metadata") or {}).get("do_not_publish") else "")
                 + (" ⚠ unverified" if c.get("_doubt") else "")
+                + "".join(f" ⚠ {f}" for f in source_flags(c))
+                + (f' · said: "{line}"' if line and "use the speaker's line" in str(source_flags(c)) else "")
                 + public_tiers.private_tag(c.get("provenance_tier")))
         ev = ev_by_id.get(c.get("event_id"))
         where = f" — {ev['title'][:40]}" if ev else ""
@@ -621,19 +641,12 @@ def partition(rows: list[dict]) -> tuple[list[dict], list[dict]]:
     return room, web
 
 
-# metadata.source_check -> what a reader must know. No key = stored before YED-653, or staged without source lines.
-SOURCE_FLAG = {"supported": [], "overstated": ["overstated: use the speaker's line"],
-               "reworded": ["reworded: use the speaker's line"], "not_found": ["not found in the transcript"],
-               "not_checkable": ["our reading, not said"]}
-
-
 def claim_flags(c: dict) -> list[str]:
     """Pure. The same markers the pack renderer uses: metadata.do_not_publish and the ADR-16 private tier tag.
     visibility is not flagged: every claim is 'private' today (no reader filters on it yet, spine_client ALLOW note)."""
     out = ["do-not-publish"] if (c.get("metadata") or {}).get("do_not_publish") else []
     out += ["unverified"] if c.get("_doubt") else []
-    if c.get("provenance_tier") == "first_hand":                  # YED-653: was it checked against the transcript?
-        out += SOURCE_FLAG.get((c.get("metadata") or {}).get("source_check"), ["wording unchecked"])
+    out += source_flags(c)
     tag = public_tiers.private_tag(c.get("provenance_tier")).strip()
     return out + ([tag.strip("[]")] if tag else [])
 
@@ -958,6 +971,7 @@ def _doubtful_checks() -> list[tuple[str, bool]]:
             ("/claim?event_id=in", lambda p: [{"id": "z"}] if missed or NOT_DOUBTFUL not in p else []),
             ("/claim_entity?entity_id=in", lambda p: [{"claim_id": "z"}] if missed or NOT_DOUBTFUL not in p else []),
             ("select=id,claim_text", lambda p: pick("ef")),
+            ("select=id,quote", lambda p: [{"id": rows["a"]["id"], "quote": "maybe, in our case"}]),
         ]
 
         def fake_req(method, path, body=None, **kw):
@@ -991,6 +1005,12 @@ def _doubtful_checks() -> list[tuple[str, bool]]:
     ak_inc, _ = run(lambda: ask("acme agents", None, [], 6000, include_doubtful=True))
     down, down_a, _ = run(pack("event"), lookup_ok=False)
     ak_down, ak_down_d = run(lambda: ask("acme agents", None, [], 6000), lookup_ok=False)
+    old = rows["a"]
+    rows["a"] = {**old, "provenance_tier": "first_hand", "metadata": {"source_check": "overstated"}}
+    over, _, _ = run(pack("event"))
+    rows["a"] = {**old, "provenance_tier": "first_hand"}
+    unchecked, _, _ = run(pack("event"))
+    rows["a"] = old
     only_bad, _, rc_bad = run(pack("event"), only=bad)
     miss, _, rc_miss = run(pack("event"), only={"d"}, missed=True)
     return [
@@ -1009,6 +1029,9 @@ def _doubtful_checks() -> list[tuple[str, bool]]:
         ("doubtful: the same failure on --ask reaches the markdown banner and the audit line that --json and stderr carry",
          "CHECK FAILED (4 claims unchecked" in ak_down.splitlines()[0]
          and "CHECK FAILED (4 claims unchecked" in ak_down_d["audit"]["audit_line"] and labelled(ak_down) == set("cd12")),
+        ("source check (YED-653): the event pack marks an overstated room claim, with what was said, and an unchecked one",
+         any("Acme claim a" in ln and "⚠ overstated" in ln and 'said: "maybe, in our case"' in ln for ln in over.splitlines())
+         and any("Acme claim a" in ln and "⚠ wording unchecked" in ln for ln in unchecked.splitlines())),
         ("doubtful: a pack left empty only by this filter says so and is not a retrieval failure",
          rc_bad == 0 and "are unverified, so none is shown" in only_bad and "RETRIEVAL FAILURE" not in only_bad),
         ("doubtful: one doubtful hit does not hide a real retrieval failure (a sound claim exists but was not pulled)",
