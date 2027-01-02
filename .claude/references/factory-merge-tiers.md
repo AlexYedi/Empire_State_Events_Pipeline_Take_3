@@ -9,9 +9,10 @@ is the `factory-gate` workflow, which runs the shared core from `AlexYedi/alex-f
 | T1 | `.claude/scripts/**`, `.claude/skills/**`, `.claude/commands/**`, `.claude/references/*.md` | Alex approves and merges, with a model review as advice |
 | T2 | Everything else, and any guard, gate, PII, writer, spine, SQL or `.github` change; the policy docs (`agent-routing.md`, `factory-merge-tiers.md`, `platform-constraints.md`); and every `.claude/scripts` file a Mac mini job runs | Alex approves and merges |
 
-No tier auto-merges (YED-560, decision 3): every merge to `main` is Alex's click. GitHub enforces it on every path
-since YED-664: before, T0 and T1 paths had no owner, so the agent account could have merged a green PR there. The tiers
-now only set how deeply the gate reviews.
+No tier auto-merges (YED-560, decision 3): every merge to `main` is Alex's click. What GitHub
+enforces, on every path since YED-664, is his approval. Before, T0 and T1 paths had no owner, and the agent account merged
+#582 there with no approval. Once he has approved, an agent account could still press merge; don't. The tiers now only set
+how deeply the gate reviews.
 
 ## What blocks a merge, and what only advises (gate split, YED-516)
 
@@ -54,7 +55,7 @@ Rules for agents opening PRs:
   under `.claude/scripts`, every skill fixture test, `.claude/evals/test_*.py`, `supabase/scripts/test_*.py` and the
   `ops/mini-runner` selftests (YED-672). Run the ones you touched before pushing.
 - A new `.claude/scripts` file that a mini job (`ops/mini-runner/`) runs must be listed in T2;
-  `test_factory_tiers.py` fails otherwise. It also fails when a path has no owner in CODEOWNERS.
+  `test_factory_tiers.py` fails otherwise. It also fails when Alex isn't a path's only owner.
 
 - Keep a PR to one tier when you can. A mixed PR takes the highest tier it touches.
 - A new script, skill, reference or command is T2 even inside a T1 folder. Land it first, then iterate at T1.

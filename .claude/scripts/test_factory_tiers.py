@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Keep the factory's path policies safe (YED-560 decision 4, YED-664 item 2).
 
-Two checks over every tracked file:
+Three checks over every tracked file:
   1. CODEOWNERS gives every path to Alex. The ruleset asks for no approval beyond the code owner's, so
      an unowned path is one that any account with write access could merge. The tiers in
      .github/factory-tiers.json only set how deeply the gate reviews a path, so they may differ.
+     Exactly one owner: with two, GitHub accepts either one's approval.
   2. Every .claude/scripts file a Mac mini job runs (named in ops/mini-runner/) is T2. Those
      scripts run beside .env, so a change to one needs Alex's approval.
+  3. The guard, PII, writer, check and SQL paths in MUST_BE_T2 are T2, so an edit to the policy file can't
+     quietly drop them to the lighter review.
 
 The glob translation is copied from alex-factory's factory/risk_tier.py (pinned a86f07d) so the
 gate and this test read the same globs the same way. Run: python3 test_factory_tiers.py
@@ -25,6 +28,11 @@ HARD_T2 = [
     "**/.github/**", "**/CODEOWNERS", "**/CLAUDE.md", "**/AGENTS.md", "**/.claude/hooks/**",
     "**/.claude/settings*.json", "**/.claude/agents/**", "**/.gitignore", "**/.gitleaksignore",
     "**/.gitattributes", "**/.env*", "**/.mcp.json", "**/.husky/**", "**/.githooks/**",
+]
+MUST_BE_T2 = [
+    ".claude/scripts/*pii*", ".claude/references/pii-*", ".claude/scripts/*gate*", ".claude/scripts/lint_*",
+    ".claude/scripts/check_*", ".claude/scripts/spine_*", ".claude/scripts/*_write*.py", ".claude/scripts/notion_*",
+    ".claude/scripts/test_*.py", ".claude/evals/**", "supabase/**", "**/*.sql",
 ]
 SCRIPT_REF = re.compile(r"\.claude/scripts/([A-Za-z0-9_]+\.py)")
 
@@ -100,8 +108,12 @@ def owners_of(path, rules):
 
 
 def unowned(paths, rules, owner):
-    """Paths whose last matching CODEOWNERS line doesn't name the owner."""
-    return [p for p in paths if ("@" + owner) not in owners_of(p, rules)]
+    """Paths whose last matching CODEOWNERS line doesn't name the owner, and only the owner."""
+    return [p for p in paths if owners_of(p, rules) != ["@" + owner]]
+
+
+def below_t2(paths, policy):
+    return [p for p in paths if matches(p, MUST_BE_T2) and gate_tier(p, policy) != 2]
 
 
 def mini_scripts(root):
@@ -128,9 +140,11 @@ def selfcheck():
     # A later line with no owner takes the path away again; so does another owner.
     assert unowned(paths, codeowners_rules("* @me\n/scripts/\n"), "me") == ["scripts/x.py"]
     assert unowned(paths, codeowners_rules("* @me\n/docs/*.md @bot\n"), "me") == ["docs/a.md"]
+    assert unowned(paths, codeowners_rules("* @me @bot\n"), "me") == paths
     assert unowned(paths, codeowners_rules(""), "me") == paths
     policy = {"tiers": {"t1": ["scripts/**"], "t2": ["scripts/guard_*.py"]}}
     assert [gate_tier(p, policy) for p in ("scripts/x.py", "scripts/guard_a.py", ".github/w.yml")] == [1, 2, 2]
+    assert below_t2([".claude/scripts/pii_x.py", "a.txt"], {"tiers": {"t1": [".claude/**"]}}) == [".claude/scripts/pii_x.py"]
 
 
 def main():
@@ -144,10 +158,17 @@ def main():
     bad = unowned(paths, rules, owner)
     if bad:
         failed = True
-        print(f"FAIL: {len(bad)} of {len(paths)} paths have no @{owner} in CODEOWNERS:")
+        print(f"FAIL: {len(bad)} of {len(paths)} paths don't have @{owner} as their only owner in CODEOWNERS:")
         print("\n".join("  " + b for b in bad[:40]))
     else:
         print(f"pass: @{owner} owns all {len(paths)} tracked paths")
+
+    low = below_t2(paths, policy)
+    if low:
+        failed = True
+        print(f"FAIL: guard paths that are not T2: {', '.join(low)}")
+    else:
+        print("pass: every guard, PII, writer, check and SQL path is T2")
 
     scripts = mini_scripts(ROOT)
     loose = [s for s in scripts if gate_tier(f".claude/scripts/{s}", policy) != 2]
