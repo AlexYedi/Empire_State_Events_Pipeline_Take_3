@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Keep the factory's two path policies in step (YED-560, decision 4).
+"""Keep the factory's path policies safe (YED-560 decision 4, YED-664 item 2).
 
 Two checks over every tracked file:
-  1. CODEOWNERS and .github/factory-tiers.json agree: a path is owned by Alex exactly when the
-     gate puts it in T2. Without this, a path can be T2 for the gate but unowned for GitHub, or the
-     reverse, and nobody notices until a merge goes the wrong way.
+  1. CODEOWNERS gives every path to Alex. The ruleset asks for no approval beyond the code owner's, so
+     an unowned path is one that any account with write access could merge. The tiers in
+     .github/factory-tiers.json only set how deeply the gate reviews a path, so they may differ.
   2. Every .claude/scripts file a Mac mini job runs (named in ops/mini-runner/) is T2. Those
      scripts run beside .env, so a change to one needs Alex's approval.
 
@@ -99,15 +99,9 @@ def owners_of(path, rules):
     return found
 
 
-def disagreements(paths, policy, rules, owner):
-    """Paths where 'T2 for the gate' and 'owned by the code owner' differ."""
-    out = []
-    for p in paths:
-        t2 = gate_tier(p, policy) == 2
-        owned = ("@" + owner) in owners_of(p, rules)
-        if t2 != owned:
-            out.append(f"{p}: gate T{gate_tier(p, policy)}, CODEOWNERS {'owned' if owned else 'unowned'}")
-    return out
+def unowned(paths, rules, owner):
+    """Paths whose last matching CODEOWNERS line doesn't name the owner."""
+    return [p for p in paths if ("@" + owner) not in owners_of(p, rules)]
 
 
 def mini_scripts(root):
@@ -128,15 +122,15 @@ def tracked_files(root):
 
 
 def selfcheck():
-    """The checks above must catch a planted disagreement, or a pass means nothing."""
-    policy = {"tiers": {"t0": ["docs/*.md"], "t1": ["scripts/**"], "t2": ["scripts/guard_*.py"]}}
-    rules = codeowners_rules("* @me\n/docs/*.md\n/scripts/\n/scripts/guard_*.py @me\n")
-    good = ["docs/a.md", "scripts/x.py", "scripts/guard_a.py", "other.txt", ".github/w.yml"]
-    assert disagreements(good, policy, rules, "me") == [], disagreements(good, policy, rules, "me")
-    bad_rules = codeowners_rules("* @me\n/docs/*.md\n/scripts/\n")  # guard file left unowned
-    assert disagreements(["scripts/guard_a.py"], policy, bad_rules, "me"), "planted gap not caught"
-    assert codeowners_rules("/supabase/ @me\n")[0][0][0].match("supabase/m/1.sql")
-    assert owners_of("a/b/CLAUDE.md", codeowners_rules("**/CLAUDE.md @me\n")) == ["@me"]
+    """The checks must catch a planted gap, or a pass means nothing."""
+    paths = ["docs/a.md", "scripts/x.py", ".github/w.yml", "top.txt"]
+    assert unowned(paths, codeowners_rules("* @me\n"), "me") == []
+    # A later line with no owner takes the path away again; so does another owner.
+    assert unowned(paths, codeowners_rules("* @me\n/scripts/\n"), "me") == ["scripts/x.py"]
+    assert unowned(paths, codeowners_rules("* @me\n/docs/*.md @bot\n"), "me") == ["docs/a.md"]
+    assert unowned(paths, codeowners_rules(""), "me") == paths
+    policy = {"tiers": {"t1": ["scripts/**"], "t2": ["scripts/guard_*.py"]}}
+    assert [gate_tier(p, policy) for p in ("scripts/x.py", "scripts/guard_a.py", ".github/w.yml")] == [1, 2, 2]
 
 
 def main():
@@ -147,13 +141,13 @@ def main():
     failed = False
 
     paths = tracked_files(ROOT)
-    bad = disagreements(paths, policy, rules, owner)
+    bad = unowned(paths, rules, owner)
     if bad:
         failed = True
-        print(f"FAIL: CODEOWNERS and factory-tiers.json disagree on {len(bad)} of {len(paths)} paths:")
+        print(f"FAIL: {len(bad)} of {len(paths)} paths have no @{owner} in CODEOWNERS:")
         print("\n".join("  " + b for b in bad[:40]))
     else:
-        print(f"pass: CODEOWNERS and factory-tiers.json agree on all {len(paths)} tracked paths")
+        print(f"pass: @{owner} owns all {len(paths)} tracked paths")
 
     scripts = mini_scripts(ROOT)
     loose = [s for s in scripts if gate_tier(f".claude/scripts/{s}", policy) != 2]
