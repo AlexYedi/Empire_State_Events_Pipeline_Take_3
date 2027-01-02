@@ -427,7 +427,10 @@ def run(artifact_path: str, checkpoint: str, prelim_path: str, seats=None, swap=
                 bare = len(PROMPT.format(peer=PEERS[s], role=roles[s], lens=lenses[s], checkpoint=checkpoint,
                                          stage=STAGES["fetch"], artifact=body, context=att_text,
                                          extra=known + FETCH.format(served="", previous=prev0)).encode())
-                tb = SEAT_PROMPT_MAX[s] - bare - 2048     # fence overhead per served file
+                # Keep room for the least the repo context can be: it names every file it leaves out, so it grows
+                # with the PR (YED-691: a fixed allowance let a served file push the prompt past the cap).
+                least = len(sc.repo_context(pin, diff=True, budget=0)[0].encode()) if repo_context else 0
+                tb = SEAT_PROMPT_MAX[s] - bare - least - 2048     # 2048: fences and refit notes
             served, recs = sc.serve(reqs, so.ROOT, pin, turn_budget=tb)
             spath = os.path.join(rd, "replies", f"{s}-fetch{k}-served.md")
             open(spath, "w", encoding="utf-8").write(served)
@@ -2381,7 +2384,10 @@ def pr_selftest(check) -> None:
           fc["withheld"] == [files[0]] and set(fc["missing"]) == set(files[1:]) and not fc["complete"]
           and "INCOMPLETE" in coverage_line(fc))
     saved_cap = dict(SEAT_PROMPT_MAX)                   # F7: a capped seat gets a fitted context, recorded
-    tiny = len(open(art, encoding="utf-8").read().encode()) + 9000
+    # Measured, not guessed (YED-691): the prompt with no repo context, plus the least that context can be, plus 3000
+    # for a follow-up round. Never enough for the whole context, which holds the repo's file list.
+    full, least = (len(sc.repo_context(pin, diff=True, **kw)[0].encode()) for kw in ({}, {"budget": 0}))
+    tiny = len(blind_p.encode()) - full + least + 3000
     call_seat, so.ALT_DIR, LOG = stub, tmp, os.path.join(tmp, "log.jsonl")
     SEAT_PROMPT_MAX["gemini"] = tiny
     try:
