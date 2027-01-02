@@ -36,7 +36,8 @@ Rules this file keeps:
   * YED-520: a claim the page judge could not stand behind (retrieve.DOUBTFUL_VERDICTS) is evidence nowhere here. The
     rule is retrieve.hold_doubtful, imported, not copied. Rooms, relations and theme facts leave such claims out and
     print how many; if the verdicts cannot be read the section says "No data yet" instead of counting unchecked claims.
-    Receipts stay a record of what was used, and say how many of those uses are of claims now held as doubtful.
+    Receipts stay a record of what was used, and say how many of those uses are of claims now held as doubtful. Graph
+    health counts every claim in the graph: it is an inventory, not evidence.
 
 Usage:
   python3 .claude/scripts/market_brief.py [--week 2026-W47] [--today YYYY-MM-DD] [--root DIR]
@@ -78,7 +79,7 @@ CONFLICT_MAX = 5
 CONFLICT_TIERS = {"first_hand", "web_verified"}
 # Lanes whose producer runs with its writes switched off on purpose: 0 written is the expected result, not a failure.
 # Only honoured while the lane has never written a row and its last run did not fail. Remove the entry at activation.
-DRY_RUN_LANES = {"research_frontier": "EVENT_WRITES_LIVE is off in hf-frontier.yml"}
+DRY_RUN_LANES = {"research_frontier": "writes switched off on purpose, checked 2027-01-02"}
 LIST_MAX = 15                 # names per list before "and N more"
 SWEEP_CAP = 50                # items per manifest the brief will accept
 PRIVATE_RE = reconcile.PRIVATE_RE
@@ -196,18 +197,17 @@ def _theme_at(memberships: list[dict], ts: datetime) -> str | None:
 
 def fetch_doubtful_facts(since: date) -> dict[tuple[str, str], int]:
     """(theme_id, iso week) -> facts mi.theme_week counted from doubtful claims. The view has no verdict filter, so the
-    brief takes them back out (YED-520). Every judged claim is lane 'research', which mi.lens_of maps to the research
-    lens; another lane would need the view's own rule, so it fails closed. Delete this, and its call, when mi.fact
-    itself leaves doubtful claims out: doing both would subtract twice."""
+    brief takes them back out (YED-520). Retired claims are skipped because the view already skips
+    them. Every judged claim is lane 'research', which mi.lens_of maps to the research lens; another lane would need the
+    view's own rule, so one that reaches a theme fails closed. Delete this, and its call, when mi.fact itself leaves
+    doubtful claims out: doing both would subtract twice."""
     rows = public_tiers.assert_public(_get_all(
-        f"/claim?select=id,lane,asserted_at,provenance_tier,rank,valid_to&{public_tiers.PUBLIC_TIER_FILTER}"
+        f"/claim?select=id,lane,asserted_at,provenance_tier&{public_tiers.PUBLIC_TIER_FILTER}"
         f"&status=neq.rejected&judge_verdict=in.({','.join(retrieve.DOUBTFUL_VERDICTS)})"
         f"&asserted_at=gte.{since.isoformat()}&order=id"), "market_brief doubtful facts")
-    now = datetime.now(timezone.utc)
-    rows = [c for c in rows if c.get("rank") != "deprecated" and not (c.get("valid_to") and _utc(c["valid_to"]) <= now)]
-    if any(c.get("lane") != "research" for c in rows):
-        raise NoData("a doubtful claim outside the research lane cannot be taken out of the theme counts")
-    at = {c["id"]: _utc(c["asserted_at"]) for c in rows}
+    retired = {c["id"] for c in _get_all("/claim_current?select=id&is_retired=eq.true&order=id")} if rows else set()
+    at = {c["id"]: _utc(c["asserted_at"]) for c in rows if c["id"] not in retired}
+    other_lane = {c["id"] for c in rows if c.get("lane") != "research"}
     links = []
     for chunk in _chunks(sorted(at)):
         links += _get_all(f"/claim_entity?select=claim_id,entity_id&entity_type=eq.topic&claim_id={_in(chunk)}&order=claim_id,entity_id")
@@ -218,6 +218,8 @@ def fetch_doubtful_facts(since: date) -> dict[tuple[str, str], int]:
             members.setdefault(m["topic_id"], []).append(m)
     facts = {(tid, iso_label(at[x["claim_id"]].date()), x["claim_id"]) for x in links
              if (tid := _theme_at(members.get(x["entity_id"], []), at[x["claim_id"]]))}
+    if any(cid in other_lane for _, _, cid in facts):
+        raise NoData("a doubtful claim outside the research lane cannot be taken out of the theme counts")
     out: dict[tuple[str, str], int] = {}
     for tid, week, _ in facts:
         out[(tid, week)] = out.get((tid, week), 0) + 1
@@ -447,7 +449,10 @@ def fetch_receipts() -> dict:
     uses = [u for u in uses if u.get("claim_id") in public]
     if any(u.get("stage") not in STAGES for u in uses):
         raise NoData("a claim_usage row has no known stage")
-    sound = {c["id"] for c in _sound([{"id": i} for i in sorted({u["claim_id"] for u in uses})])[0]}
+    try:
+        sound = {c["id"] for c in _sound([{"id": i} for i in sorted({u["claim_id"] for u in uses})])[0]}
+    except NoData:
+        return {"uses": uses, "doubtful": None}          # the record of past use stands without the verdicts
     return {"uses": uses, "doubtful": sum(1 for u in uses if u["claim_id"] not in sound)}
 
 
@@ -690,7 +695,7 @@ def render(d: dict) -> str:
                 L.append(f"  - Companies: {_names(r['companies'], 8)}. The graph knows {len(known)} of "
                          f"{len(r['companies'])} by name, with {claims} claims about them (baseline: 0 of "
                          f"{len(r['companies'])}, a room the graph has never seen)."
-                         + (f" {held} more are left out: the cited page does not support them or could not be read."
+                         + (f" Left out: {held} more, because the cited page does not support them or could not be read."
                             if held else ""))
             elif not r["ref"]:
                 L.append("  - No triage manifest yet, so no topics or companies to look up.")
@@ -879,8 +884,11 @@ def render_receipts(rc, oc) -> list[str]:
         dest = sum(1 for u in uses if u.get("destination"))
         L += ["", f"{moved} of {len(uses)} uses carry a stage their consumer does not already imply (baseline 0: until a "
                   f"producer writes stage, the column repeats the consumer and adds no information). {dest} carry a "
-                  f"destination (baseline 0 before migration 0036). Uses count claims of public tiers only (ADR-16). {rc['doubtful']} uses are of claims whose "
-                  f"verdict is now doubtful: they stay in this record of past use, and new briefs leave them out.", ""]
+                  f"destination (baseline 0 before migration 0036). Uses count claims of public tiers only (ADR-16). "
+                  + ("How many are of claims now held as doubtful is unknown: their verdicts could not be read."
+                     if rc["doubtful"] is None else
+                     f"Of these uses, {rc['doubtful']} are of claims whose verdict is now doubtful: they stay in this "
+                     f"record of past use, and new briefs leave them out."), ""]
     if isinstance(oc, NoData):
         L += [_nodata_inline("Outcomes", oc), ""]
     else:
@@ -1185,7 +1193,7 @@ def selftest() -> bool:
             by_id[bad]["judge_verdict"] = verdict
             t8 = brief(prod8)
             ok(f"doubtful ({verdict}): rooms drop the flagged claim, keep the 2 sound ones, and say so",
-               "with 2 claims" in t8 and "1 more are left out" in t8)
+               "with 2 claims" in t8 and "Left out: 1 more" in t8)
             ok(f"doubtful ({verdict}): the theme count loses exactly that fact",
                "| research | 1 |" in t8 and "1 doubtful facts last week and 1 over the 12 weeks" in t8)
             ok(f"doubtful ({verdict}): only the relation with a doubtful side goes",
@@ -1193,11 +1201,11 @@ def selftest() -> bool:
         by_id["00000002-aaaa-4aaa-8aaa-000000000002"]["judge_verdict"] = "unsupported"
         t9 = brief(prod8)
         ok("doubtful: no conflict is listed from a doubtful side", " contradicts c:" not in t9)
-        ok("doubtful: receipts keep the past use and name it", "1 uses are of claims whose" in t9
+        ok("doubtful: receipts keep the past use and name it", "Of these uses, 1 are of claims whose" in t9
            and "| created | 1 | 1 | 1 |" in t9)
         by_id[bad]["status"] = "rejected"
         ok("rejected claims are not counted either, and are not called doubtful",
-           "with 2 claims" in brief(prod8) and "more are left out" not in brief(prod8))
+           "with 2 claims" in brief(prod8) and "Left out: " not in brief(prod8).split("## Themes")[0])
         by_id[bad]["status"] = "candidate"
         real_dv = retrieve.doubt_verdicts
         try:
@@ -1207,9 +1215,30 @@ def selftest() -> bool:
             retrieve.doubt_verdicts = real_dv
         ok("doubtful: unreadable verdicts fail closed, no claim count and no relation is shown",
            "Claims about them were not counted" in td and "with 2 claims" not in td and "with 3 claims" not in td
-           and td.count("judge verdicts could not be read") == 4)
+           and td.count("judge verdicts could not be read") == 3)
+        ok("doubtful: with unreadable verdicts the receipts table stays and says the doubtful count is unknown",
+           "| created | 1 | 1 | 1 |" in td and "is unknown: their verdicts could not be read" in td)
+        by_id[bad]["status"] = "rejected"
+        ok("doubtful: a rejected claim is not in the view, so it is not subtracted", "| research | 2 |" in brief(prod8))
+        by_id[bad]["status"] = "candidate"
+        prod8["claim_current"] = [{"id": bad, "is_retired": "true"}]
+        ok("doubtful: a retired claim is not in the view either, so it is not subtracted twice",
+           "| research | 2 |" in brief(prod8))
+        prod8["claim_current"] = []
+        by_id[bad]["asserted_at"] = "2025-01-01T12:00:00+00:00"
+        ok("doubtful: a claim older than the window changes no week", "| research | 2 |" in brief(prod8))
+        by_id[bad]["asserted_at"] = "2026-11-12T12:00:00+00:00"
+        cell = {"theme_id": "x", "iso_week": "2026-W46", "facts": 1}
+        ok("doubtful: only the research lens loses facts, and a cell left with none goes",
+           without_doubtful([{**cell, "lens": n} for n in LENSES], {("x", "2026-W46"): 1})
+           == ([{**cell, "lens": n} for n in LENSES if n != "research"], {"2026-W46": 1}))
+        other = {**by_id[bad], "id": "0000000f-aaaa-4aaa-8aaa-00000000000f", "lane": "A"}
+        prod8["claim"].append(other)
+        ok("doubtful: one in another lane that reaches no theme does not blank the section",
+           "| research | 1 |" in brief(prod8))
+        prod8["claim"].remove(other)
         by_id[bad]["lane"] = "A"
-        ok("doubtful: one outside the research lane fails the theme section closed",
+        ok("doubtful: one outside the research lane that reaches a theme fails the section closed",
            "outside the research lane" in brief(prod8))
         try:
             without_doubtful([{"theme_id": "x", "iso_week": "2026-W46", "lens": "research", "facts": 1}], {("x", "2026-W46"): 2})
