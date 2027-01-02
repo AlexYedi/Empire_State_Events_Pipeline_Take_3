@@ -47,7 +47,7 @@ $(cat "$OUT/$SLUG.input.json")" < /dev/null > "$OUT/$SLUG.envelope.json" 2> "$OU
   "$PY" ops/mini-runner/run_meta.py sweep "$TODAY" "$OUT/$SLUG.envelope.json"   # model and cost (YED-700)
   # Before the envelope is read: a stopped theme must not leave a raw manifest for the Monday brief to pick up.
   if [[ $RC -eq 124 ]]; then
-    echo "   TIMED OUT: stopped after $LIMIT s (a theme normally takes under 4 min; stderr in $OUT/$SLUG.stderr). Next theme continues. Look at the mini's screen for a macOS prompt waiting for a click: open vnc://alexs-mac-mini"
+    echo "   TIMED OUT: stopped after $LIMIT s (a theme normally takes under 4 min; stderr in $OUT/$SLUG.stderr). Next theme continues. Look at the mini's screen for a macOS prompt waiting for a click (from a laptop terminal: open vnc://alexs-mac-mini)."
     FAILS=$((FAILS+1)); continue
   fi
   # The envelope carries run metadata (subtype, turns, list-price estimate) and the final message in `result`.

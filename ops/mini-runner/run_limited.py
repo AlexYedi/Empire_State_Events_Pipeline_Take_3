@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Run a command with a wall-clock limit, and stop everything it started (YED-673).
 
   /usr/bin/python3 run_limited.py SECONDS command [args ...]
@@ -10,7 +10,7 @@ signal ended the command or this script. stdin, stdout and stderr pass straight 
 Start it with /usr/bin/python3, Apple's own. macOS charges file access to the program responsible for a process. Under
 Apple's Python the command answers for itself, as it does under zsh. Under any other Python, that Python answers for it: on
 2 Jan `claude`, which may read ~/Documents, was charged to the venv's Python, which may not, so a prompt opened at 05:30
-with nobody there to click it and every theme timed out (YED-713).
+with nobody there to click it and every theme timed out (YED-713). On a Mac any other Python is refused (exit 2).
 
 The command gets its own process group, so the limit also stops its children. The clock is wall time,
 not the monotonic clock, which stops while a Mac sleeps. Stdlib only.
@@ -24,6 +24,12 @@ import time
 
 GRACE = 10   # seconds between asking the group to stop and killing it
 POLL = 0.2
+APPLE_PYTHON = ("/usr/bin/", "/Library/Developer/CommandLineTools/", "/Applications/Xcode")   # what /usr/bin/python3 runs
+PYTHON = "/usr/bin/python3" if sys.platform == "darwin" else sys.executable   # the selftest starts itself with this
+
+
+def wrong_python(platform=sys.platform, executable=sys.executable):
+    return platform == "darwin" and not executable.startswith(APPLE_PYTHON)
 
 
 def stop(pgid, sig):
@@ -110,7 +116,7 @@ def gone(path, wait=3):
 
 def call(*args, **kwargs):
     started = time.time()
-    done = subprocess.run([sys.executable, __file__, *args], capture_output=True, text=True, **kwargs)
+    done = subprocess.run([PYTHON, __file__, *args], capture_output=True, text=True, **kwargs)
     return done, time.time() - started
 
 
@@ -125,7 +131,7 @@ def selftest():
             "sys.exit(r.run(1, ['sh', '-c', 'trap \"\" TERM; while :; do sleep 1; done'], grace=0.5))")],
             capture_output=True, text=True, timeout=20)
         os.remove(pid)
-        outer = subprocess.Popen([sys.executable, __file__, "60", "sh", "-c", f"echo $$ > {pid}; exec sleep 60"],
+        outer = subprocess.Popen([PYTHON, __file__, "60", "sh", "-c", f"echo $$ > {pid}; exec sleep 60"],
                                  stderr=subprocess.DEVNULL)
         until = time.time() + 5
         while time.time() < until and not (os.path.exists(pid) and open(pid).read().strip()):
@@ -139,6 +145,9 @@ def selftest():
                 for line in open(os.path.join(here, name), encoding="utf-8")
                 if "run_limited.py " in line and not line.lstrip().startswith("#")]
         checks = [
+            ("on a Mac, only Apple's Python may start a command",
+             not wrong_python("darwin", "/Library/Developer/CommandLineTools/usr/bin/python3") and not wrong_python("linux", "/opt/py")
+             and wrong_python("darwin", "/repo/.venv/bin/python") and wrong_python("darwin", "/opt/homebrew/bin/python3")),
             ("every script starts it with /usr/bin/python3",
              bool(uses) and all("/usr/bin/python3 ops/mini-runner/run_limited.py" in use for use in uses)),
             ("exit code, stdin, stdout and stderr pass through",
@@ -166,6 +175,9 @@ def main(argv):
             raise ValueError
     except (IndexError, ValueError):
         print("usage: run_limited.py SECONDS command [args ...]", file=sys.stderr)
+        return 2
+    if wrong_python():
+        print(f"run_limited: start this with /usr/bin/python3, not {sys.executable} (YED-713)", file=sys.stderr)
         return 2
     return run(seconds, argv[1:])
 

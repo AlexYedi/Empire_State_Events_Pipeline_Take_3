@@ -47,7 +47,8 @@ DIALOG_APP = "UserNotificationCenter"   # the macOS process that draws permissio
 # Window owner names need no permission of their own; window titles would.
 WINDOWS_JS = ('ObjC.import("CoreGraphics"); var l = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0)), o = []; '
               'for (var i = 0; i < l.count; i++) { var w = l.objectAtIndex(i); o.push([ObjC.unwrap(w.objectForKey('
-              '"kCGWindowOwnerPID")), ObjC.unwrap(w.objectForKey("kCGWindowOwnerName"))].join(" ")) } o.join("\\n")')
+              '"kCGWindowOwnerPID")), ObjC.unwrap(w.objectForKey("kCGWindowNumber")), ObjC.unwrap(w.objectForKey("kCGWindowOwnerName"))]'
+              '.join(" ")) } o.join("\\n")')
 SLACK_CHARS = 2800   # alert.slack_dm cuts a message at 3,000
 EARLY = timedelta(minutes=2)   # a log may be stamped just before the due minute
 KEYS = {"Hour", "Minute", "Weekday"}
@@ -117,7 +118,7 @@ def check_job(info, logs, now):
         return None
     last = f"Last run: {say(runs[-1][0])}" if runs else "No run on record"
     return (f"{job}:missed:{due.astimezone(timezone.utc):%Y%m%dT%H%MZ}",
-            f"{job} did not run at {say(due)}. {last}. To run it now: launchctl kickstart gui/$(id -u)/{label}")
+            f"{job} did not run at {say(due)}. {last}. To run it now, over ssh esep-mini: launchctl kickstart gui/$(id -u)/{label}")
 
 
 def ask(*command, seconds=60):
@@ -133,29 +134,34 @@ def minutes_open(etime):
 
 
 def prompt_text(log):
-    """What the newest permission request in tccd's log asks, or ''."""
-    asked = re.findall(r"AUTHREQ_PROMPTING: .*?service=kTCCService(\w+), subject=(?:Sub:\{)?([^}\s,]+)", log)
-    return f"{asked[-1][1]} wants access to {asked[-1][0]}" if asked else ""
+    """What the first permission request in tccd's log asks, or ''. macOS starts the dialog's process for that request;
+    later ones wait behind it."""
+    asked = re.search(r"AUTHREQ_PROMPTING: .*?service=kTCCService(\w+), subject=(?:Sub:\{([^}]+)\}|([^\s,]+))", log)
+    return f"{asked[2] or asked[3]} wants access to {asked[1]}" if asked else ""
 
 
 def check_dialog(now, run=ask):
     """(key, sentence) when a macOS dialog has been open DIALOG_MIN, else None."""
-    owners = [line.split(" ", 1) for line in run("/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOWS_JS).splitlines()]
-    pid = next((o[0] for o in owners if o[1:] == [DIALOG_APP]), None)
+    windows = [line.split(" ", 2) for line in run("/usr/bin/osascript", "-l", "JavaScript", "-e", WINDOWS_JS).splitlines()]
+    pid, window = next((w[:2] for w in windows if w[2:] == [DIALOG_APP]), (None, None))
     if not pid:
         return None
-    minutes = minutes_open(run("/bin/ps", "-o", "etime=", "-p", pid))
+    try:   # its process starts with the dialog, so the process's age is the dialog's
+        minutes = minutes_open(run("/bin/ps", "-o", "etime=", "-p", pid))
+    except subprocess.CalledProcessError:
+        return None   # answered between the two commands
     if minutes < DIALOG_MIN:
         return None
     try:
-        what = prompt_text(run("/usr/bin/log", "show", "--last", f"{min(minutes + 2, 2880)}m", "--style", "compact", "--predicate",
+        what = prompt_text(run("/usr/bin/log", "show", "--last", f"{min(minutes + 1, 2880)}m", "--style", "compact", "--predicate",
                                'process == "tccd" AND eventMessage BEGINSWITH "AUTHREQ_PROMPTING"'))
     except (OSError, subprocess.SubprocessError):
         what = ""
-    return (f"dialog:{pid}:{now.astimezone():%Y%m%d}",
+    return (f"dialog:{pid}:{window}:{now.astimezone():%Y%m%d}",
             f"A macOS dialog has been open on the mini for about {minutes} min, and jobs can wait behind it. "
-            f"{'The latest permission request: ' + what if what else 'The log does not say what it asks'}. "
-            "Answer it on the mini's screen, or from the laptop: open vnc://alexs-mac-mini")
+            f"{'It probably says: ' + what if what else 'The log does not say what it asks'}. "
+            "Answer it on the mini's screen, or from a laptop terminal: open vnc://alexs-mac-mini. Click Allow only if you "
+            "know the program; Don't Allow also closes it.")
 
 
 def say(moment):
@@ -200,7 +206,7 @@ def deliver(new, send):
     """(keys Slack accepted, what went wrong or None)."""
     accepted = []
     for batch in batches(new):
-        title = f"Mini: {len(batch)} thing{'s' if len(batch) > 1 else ''} late, stuck or waiting for a click (run commands over ssh esep-mini)"
+        title = f"Mini: {len(batch)} thing{'s' if len(batch) > 1 else ''} late, stuck or waiting for a click"
         try:
             result = send(title, "\n\n".join(f"• {text}" for _, text in batch))
         except Exception as err:
@@ -336,14 +342,20 @@ def selftest():
             def run(program, *_args):
                 if program.endswith("log") and log is None:
                     raise subprocess.TimeoutExpired("log", 60)
+                if program.endswith("ps") and etime is None:
+                    raise subprocess.CalledProcessError(1, "ps")
                 return {"osascript": windows, "ps": etime, "log": log}[Path(program).name]
             return check_dialog(utc("2027-01-02T11:15"), run)
 
-        shown = screen("180 loginwindow\n68728 UserNotificationCenter\n3461 Terminal")
-        expect("an open dialog is reported with what it asks", shown[0] == "dialog:68728:20270102"
+        shown = screen("180 7 loginwindow\n68728 912 UserNotificationCenter\n3461 5 Terminal")
+        expect("an open dialog is reported with what it asks", shown[0] == "dialog:68728:912:20270102"
                and "/u/bin/python3.12 wants access to SystemPolicyDocumentsFolder" in shown[1] and "about 45 min" in shown[1])
-        expect("no dialog, or one just opened: fine", screen("3461 Terminal") is None and screen("68728 UserNotificationCenter", "09:59") is None)
-        expect("a log that can't be read still reports the dialog", "does not say" in screen("68728 UserNotificationCenter", log=None)[1])
+        expect("no dialog, or one just opened: fine", screen("3461 5 Terminal") is None and screen("68728 912 UserNotificationCenter", "09:59") is None)
+        expect("a log that can't be read still reports the dialog", "does not say" in screen("68728 912 UserNotificationCenter", log=None)[1])
+        expect("a dialog answered while it is being read: fine", screen("68728 912 UserNotificationCenter", None) is None)
+        later = logged + "\n" + logged.replace("/u/bin/python3.12", "/Applications/Other App.app").replace("Documents", "Desktop")
+        expect("a later request is not taken for the dialog", "python3.12" in screen("68728 912 UserNotificationCenter", log=later)[1])
+        expect("a program path with spaces is kept whole", "Other App.app wants" in prompt_text(later.split("\n")[1]))
         expect("ps times", [minutes_open(t) for t in (" 00:05", "02:20:09", "04-00:47:54")] == [0, 140, 5807])
 
         def broken(_now):
