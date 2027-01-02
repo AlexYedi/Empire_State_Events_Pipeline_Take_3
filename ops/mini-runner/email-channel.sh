@@ -55,7 +55,7 @@ fi
 
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
 if [[ "$M" == (catchup|midday|closeout) ]]; then
-  # Digest runs read Alex's reactions on the last 3 days of digest messages first (✅ act / 👀 knew it / 🔇 noise).
+  # Digest runs read Alex's reactions on the last 3 days of digest messages first (item numbers, ✅ act / 👀 knew it / 🔇 noise).
   "$PY" "$EC" reactions; XRC=$?; [[ $XRC -ne 0 && $XRC -ne 10 ]] && soft reactions "reactions failed (exit $XRC)"
   # Mondays' catch-up prunes first, so the hygiene list is in that morning's digest.
   if [[ "$M" == "catchup" && "$(date +%u)" == "1" ]]; then
