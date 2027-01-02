@@ -2,7 +2,7 @@
  "checked_by": "Claude Code session (backlog pass), classified from masked shapes and a digit-masked context query; human review on the PR (Alex)",
  "checked_at": "2026-12-05",
  "method": "prod read-only shadow scan (pii_guard_watch --shadow, guarded read-only transaction), 2026-12-05T08:33Z, 47,944 rows; --local-shapes plus a read-only, digit-masked context query on the 28 new LOOSE-not-LIVE rows: year ranges and dates in claim_text; Notion page IDs, SEC EDGAR filer numbers, and news, app-store and profile URL IDs in locator/metadata. 0 real phones; LIVE 0; email 0",
- "notes": "Counts ONLY — this file never holds row content or PII (public repo). The 2026-11-04 F2 hand-check (YED-320, Alex) cleared all 61 LOOSE-not-LIVE rows on prod as dates, year ranges, decimals, an ISBN, URL path IDs and Greenhouse job IDs. The per-column counts below come from the same-day read-only prod shadow scan (pii_guard_watch --shadow, counts only, guarded read-only transaction) and total 61 rows. NET-COUNT BLIND SPOT (YED-326 review): F2 compares per-column NET counts, so (a) a new real phone plus a fixed false positive in the same column nets to zero and is invisible to F2, and (b) a column cleaned below its baseline can climb back silently — a clean scan that sits below baseline is the cue to re-baseline down with a fresh hand-check, not proof the column is watched. bare_digits_10_11 is only counted on prose columns (claim.claim_text, claim.quote, documents.title, person.bio); the watcher pins it to 0 elsewhere. Re-baseline rule: a hand-checked re-baseline updates the per-column counts and refreshed checked_by / checked_at / method in one commit; a baseline older than 90 days makes F2 REVIEW, so it cannot silently go stale.",
+ "notes": "Counts ONLY — this file never holds row content or PII (public repo). The 2026-11-04 F2 hand-check (YED-320, Alex) cleared all 61 LOOSE-not-LIVE rows on prod as dates, year ranges, decimals, an ISBN, URL path IDs and Greenhouse job IDs. The per-column counts below come from the same-day read-only prod shadow scan (pii_guard_watch --shadow, counts only, guarded read-only transaction) and total 61 rows. NET-COUNT BLIND SPOT (YED-326 review): F2 compares per-column NET counts, so (a) a new real phone plus a fixed false positive in the same column nets to zero and is invisible to F2, and (b) a column cleaned below its baseline can climb back silently — a clean scan that sits below baseline is the cue to re-baseline down with a fresh hand-check, not proof the column is watched. bare_digits_10_11 is only counted on prose columns (claim.claim_text, claim.quote, claim.freshness_reason, claim.source_quote, documents.title, person.bio); the watcher pins it to 0 elsewhere. Re-baseline rule: a hand-checked re-baseline updates the per-column counts and refreshed checked_by / checked_at / method in one commit; a baseline older than 90 days makes F2 REVIEW, so it cannot silently go stale. 2027-01-02 (YED-434): 19 entries added, every one at 0 in that day's read-only scan, so there was nothing to hand-check; doc_claims.row removed (empty table, to be dropped by migration 0037). checked_at stays 2026-12-05 because the older counts were not re-checked by hand.",
  "columns": {
   "claim.claim_text": {
    "loose_not_live": 25,
@@ -24,6 +24,26 @@
    "loose_not_live": 0,
    "bare_digits_10_11": 0
   },
+  "claim.evidence": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "claim.freshness_reason": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "claim.source_quote": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "claim.labels": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "claim.keys": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
   "documents.title": {
    "loose_not_live": 0,
    "bare_digits_10_11": 0
@@ -40,11 +60,63 @@
    "loose_not_live": 0,
    "bare_digits_10_11": 0
   },
+  "documents.labels": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "documents.keys": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
   "doc_chunks.content": {
    "loose_not_live": 7,
    "bare_digits_10_11": 0
   },
-  "doc_claims.row": {
+  "doc_chunks.locator": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "claim_verification.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "claim_label.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "judge_audit.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "claim_usage.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "feed_items.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "feed_items.urls": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "entity_alias.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "sweep_query.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "lane_run.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "artifact_outcome.row": {
+   "loose_not_live": 0,
+   "bare_digits_10_11": 0
+  },
+  "company_segment_history.row": {
    "loose_not_live": 0,
    "bare_digits_10_11": 0
   },

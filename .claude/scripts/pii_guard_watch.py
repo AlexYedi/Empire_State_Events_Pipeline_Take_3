@@ -115,25 +115,69 @@ def patterns(live_phone: str | None = None) -> dict:
 
 # --------------------------------------------------------------------------- the shadow SQL
 # (label, table, text expression, kind). kind: "full" = every count; "prose" = every count plus the
-# bare-digits recall count; "bare" = the bare-digits count only (person bio, already inside person.row).
+# bare-digits recall count; "bare" = the bare-digits count only (person bio, already inside person.row);
+# "strict" = real phones and emails only (LIVE + email, so F4). For URLs and identifiers, where LOOSE would hit
+# article numbers and raise F2 every week (YED-434).
+def _row(*uuid_cols: str) -> str:
+    """A whole row without its uuid columns: they cannot hold text, and an all-digit uuid segment hits LOOSE."""
+    return "(to_jsonb(x) - array[" + ", ".join(f"'{c}'" for c in uuid_cols) + "])::text"
+
+
+def _ids(*cols: str) -> str:
+    """Several columns as one text. The bar matters: a space would let the next column's first digits extend a phone
+    number, and the pattern's tail guard would then reject it."""
+    return "concat_ws(' | ', " + ", ".join(f"x.{c}" for c in cols) + ")"
+
+
 CORPUS = [
     ("claim.claim_text", "public.claim", "x.claim_text", "prose"),
     ("claim.quote", "public.claim", "x.quote", "prose"),
     ("claim.metadata", "public.claim", "x.metadata::text", "full"),
     ("claim.locator", "public.claim", "x.locator::text", "full"),
     ("claim.proposed_entities", "public.claim", "x.proposed_entities::text", "full"),
+    ("claim.evidence", "public.claim", "x.evidence::text", "full"),
+    ("claim.freshness_reason", "public.claim", "x.freshness_reason", "prose"),
+    ("claim.source_quote", "public.claim", "x.source_quote", "prose"),
+    ("claim.labels", "public.claim", _ids("claim_type", "embedding_model", "extractor", "extractor_model",
+     "freshness_class", "judge_model", "judge_verdict", "lane", "provenance_tier", "rank", "review_flag", "status",
+     "visibility"), "full"),
+    ("claim.keys", "public.claim", _ids("claim_key", "judge_prompt_hash", "source_key"), "strict"),
     ("documents.title", "public.documents", "x.title", "prose"),
     ("documents.author", "public.documents", "x.author", "full"),
     ("documents.external_ref", "public.documents", "x.external_ref", "full"),
     ("documents.metadata", "public.documents", "x.metadata::text", "full"),
+    ("documents.labels", "public.documents", _ids("blob_key", "embedding_model", "produced_by", "source_type",
+     "visibility"), "full"),
+    ("documents.keys", "public.documents", _ids("notion_page_id", "sha256"), "strict"),
     ("doc_chunks.content", "public.doc_chunks", "x.content", "full"),
-    ("doc_claims.row", "public.doc_claims", "to_jsonb(x)::text", "full"),
+    ("doc_chunks.locator", "public.doc_chunks", "x.locator::text", "full"),
+    # Whole rows, so a column added later is scanned without an edit here (YED-434).
+    ("claim_verification.row", "public.claim_verification", _row("id", "claim_id", "source_document_id"), "full"),
+    ("claim_label.row", "public.claim_label", _row("id", "claim_id"), "full"),
+    ("judge_audit.row", "public.judge_audit", _row("id", "confirms_audit_id"), "full"),
+    ("claim_usage.row", "public.claim_usage", _row("id", "claim_id", "document_id"), "full"),
+    ("feed_items.row", "public.feed_items", _row("item_id", "url", "feed_url"), "full"),
+    ("feed_items.urls", "public.feed_items", _ids("url", "feed_url"), "strict"),
+    ("entity_alias.row", "public.entity_alias", _row("id", "entity_id"), "full"),
+    ("sweep_query.row", "public.sweep_query", _row("query_id", "theme_id", "seed_event_id", "seed_claim_id",
+     "lane_run_id"), "full"),
+    ("lane_run.row", "public.lane_run", _row("run_id"), "full"),
+    ("artifact_outcome.row", "public.artifact_outcome", _row("document_id"), "full"),
+    ("company_segment_history.row", "public.company_segment_history", _row("segment_id", "company_id"), "full"),
     ("person.bio", "public.person", "to_jsonb(x)->>'bio'", "bare"),
     ("person.row", "public.person", "to_jsonb(x)::text", "full"),
     ("company.row", "public.company", "to_jsonb(x)::text", "full"),
     ("event.row", "public.event", "to_jsonb(x)::text", "full"),
     ("topic.row", "public.topic", "to_jsonb(x)::text", "full"),
 ]
+# Writable columns the scan leaves out, and why. The selftest fails on a writable column that is in neither list.
+NOT_TEXT = {"claim": {"asserted_at", "confidence", "created_at", "document_id", "embedding", "event_id", "freshness_conf",
+                      "id", "judged_at", "next_check_at", "reviewed_at", "source_quote_fetched_at", "valid_from", "valid_to"},
+            "documents": {"doc_date", "event_id", "id", "ingested_at", "is_current", "supersedes_id", "version", "word_count"},
+            "doc_chunks": {"chunk_index", "created_at", "document_id", "embedding", "id", "token_count"}}
+# Link tables hold uuids and CHECKed vocabularies only. doc_claims is empty and has no writer; 0037 will drop it
+# (and refuses to if it holds a row).
+TABLES_NOT_SCANNED = {"claim_entity", "document_entity", "event_entity", "claim_relation", "doc_claims"}
 COUNT_FIELDS = ["n_rows", "live", "alt1", "alt2", "alt3", "variant_b", "variant_c", "loose", "loose_not_live",
                 "bare_digits_10_11", "email", "numeric_prose"]
 
@@ -167,8 +211,18 @@ def column_conditions(pats: dict, kind: str = "full") -> dict:
     }
     if kind == "bare":
         c = {k: (v if k in ("n_rows", "bare_digits_10_11") else "false") for k, v in c.items()}
+    if kind == "strict":
+        c = {k: (v if k in ("n_rows", "live", "alt1", "alt2", "alt3", "email") else "false") for k, v in c.items()}
     assert list(c) == COUNT_FIELDS
     return c
+
+
+def _flat(expr: str) -> str:
+    """JSON text writes a line break as the two characters \\n, so a phone after one would follow the letter n and the
+    pattern's lookbehind would reject it. Turn those escapes back into spaces before matching (YED-434 review)."""
+    for esc in "nrtfb":
+        expr = f"replace({expr}, '\\{esc}', ' ')"
+    return expr
 
 
 def column_sql(table: str, expr: str, pats: dict, kind: str = "full") -> str:
@@ -176,9 +230,9 @@ def column_sql(table: str, expr: str, pats: dict, kind: str = "full") -> str:
     L = {k: _lit(pats[k]) for k in ("alt3", "email", "email_allow")}
     items = ["count(*)" if c is None else f"count(*) filter (where {c})"
              for c in column_conditions(pats, kind).values()]
-    return (f"with src as (select {expr} as t from {table} x),\n"
+    return (f"with src as (select {_flat(expr)} as t from {table} x),\n"
             f"h as (select t, substring(t from {L['alt3']}) as a3m, regexp_instr(t, {L['alt3']}) as p,\n"
-            f"  (select m from (select substring(t from {L['email']}) as m) e where not m ~* {L['email_allow']}) as em\n"
+            f"  (select min(m[1]) from regexp_matches(t, {L['email']}, 'g') m where not m[1] ~* {L['email_allow']}) as em\n"
             f"  from src where t is not null)\n"
             f"select {', '.join(items)}\n"
             f"from h z;")
@@ -236,7 +290,7 @@ def shapes_sql(table: str, expr: str, pats: dict) -> str:
         return (f"left(regexp_replace(regexp_replace(regexp_replace({m}, '[[:digit:]]', '9', 'g'), "
                 f"'[[:alpha:]]', 'a', 'g'), '[[:space:]]', ' ', 'g'), 40)")
 
-    return (f"with src as (select {expr} as t from {table} x where {expr} is not null)\n"
+    return (f"with src as (select {_flat(expr)} as t from {table} x where {expr} is not null)\n"
             f"select 'alt3', {mask('alt3')}, count(*) from src where t ~ {L['alt3']} group by 2\n"
             f"union all select 'loose_not_live', {mask('loose')}, count(*) from src "
             f"where t ~ {L['loose']} and not t ~ {L['live']} group by 2\n"
@@ -597,8 +651,61 @@ def selftest() -> bool:
     ck("numeric_prose positions on regexp_instr (the match itself), never strpos",
        all("regexp_instr(t, " in s and "strpos" not in s for s in sqls))
     ck("corpus covers the F4 bypass columns",
-       {"doc_chunks.content", "doc_claims.row", "claim.locator", "claim.proposed_entities", "documents.author",
+       {"doc_chunks.content", "claim.locator", "claim.proposed_entities", "documents.author",
         "documents.external_ref"} <= {c[0] for c in CORPUS})
+    # YED-434: 0023 added text columns nobody added here. Compare with every column the guard lets a script write.
+    texts: dict[str, str] = {}
+    for _, t, e, _ in CORPUS:
+        texts[t.split(".")[1]] = texts.get(t.split(".")[1], "") + " " + e
+
+    def unscanned(allow: dict) -> list[str]:
+        out = []
+        for t, cols in allow.items():
+            e = texts.get(t, "")
+            if t in TABLES_NOT_SCANNED or "to_jsonb(x)" in e.replace("to_jsonb(x)->>", ""):
+                continue
+            out += [f"{t}.{c}" for c in sorted(cols) if c not in NOT_TEXT.get(t, set()) and not re.search(rf"\bx\.{c}\b", e)]
+        return out
+    ck(f"every writable text column is scanned or listed as not text {unscanned(sc.ALLOW)}", not unscanned(sc.ALLOW))
+    ck("that check catches a new column and a new table",
+       unscanned({"claim": sc.ALLOW["claim"] | {"new_note"}, "new_table": {"note"}}) == ["claim.new_note", "new_table.note"])
+    left_out = {(t.split(".")[1], c) for _, t, e, _ in CORPUS if " - array[" in e
+                for c in re.findall(r"'(\w+)'", e.split(" - array[")[1])}
+    uuids = {("claim_verification", "id"), ("claim_verification", "claim_id"), ("claim_verification", "source_document_id"),
+             ("claim_label", "id"), ("claim_label", "claim_id"), ("judge_audit", "id"), ("judge_audit", "confirms_audit_id"),
+             ("claim_usage", "id"), ("claim_usage", "claim_id"), ("claim_usage", "document_id"), ("feed_items", "item_id"),
+             ("entity_alias", "id"), ("entity_alias", "entity_id"), ("sweep_query", "query_id"), ("sweep_query", "theme_id"),
+             ("sweep_query", "seed_event_id"), ("sweep_query", "seed_claim_id"), ("sweep_query", "lane_run_id"),
+             ("lane_run", "run_id"), ("artifact_outcome", "document_id"), ("company_segment_history", "segment_id"),
+             ("company_segment_history", "company_id")}        # uuid on prod, checked 2027-01-02
+    ck("whole-row scans leave out only these uuid columns and the two feed URLs",
+       left_out == uuids | {("feed_items", "url"), ("feed_items", "feed_url")})
+    ck("the two feed URLs are scanned on their own", ("feed_items.urls", "public.feed_items", _ids("url", "feed_url"), "strict")
+       in CORPUS)
+    kinds = {k: {c[0] for c in CORPUS if c[3] == k} for k in ("strict", "bare", "prose")}
+    ck("kinds are pinned: only keys and URLs skip the loose count, only person.bio is bare",
+       kinds["strict"] == {"claim.keys", "documents.keys", "feed_items.urls"} and kinds["bare"] == {"person.bio"}
+       and kinds["prose"] == {"claim.claim_text", "claim.quote", "claim.freshness_reason", "claim.source_quote", "documents.title"})
+    ck("tables spine_client does not write are scanned too",
+       {"claim_verification", "claim_label", "judge_audit"} <= set(texts))
+
+    def flat(v: str) -> str:                                     # what _flat does in SQL, on JSON text
+        t = json.dumps({"note": v})
+        for esc in "nrtfb":
+            t = t.replace("\\" + esc, " ")
+        return t
+    planted = ["call\n555-123-4567", "call\t(555) 123-4567", "ring\r\n+15551234567", "UK\n+44 20 7946 0958"]
+    ck("a phone after a line break or tab inside JSON is LIVE once flattened, and was not before",
+       all(re.search(sc.PHONE_RE, flat(v)) for v in planted) and not re.search(sc.PHONE_RE, json.dumps(planted[0])))
+    ck("every shadow query flattens JSON escapes", all(s.count("replace(") == 5 and "'\\n', ' '" in s for s in sqls))
+    ck("joined columns cannot hide a phone: a bar before the next value keeps it LIVE, a space did not",
+       bool(re.search(sc.PHONE_RE, "+44 20 7946 0958 | 5f3ac0")) and not re.search(sc.PHONE_RE, "+44 20 7946 0958 5f3ac0")
+       and all("concat_ws(' | '" in e for _, _, e, _ in CORPUS if "concat_ws" in e))
+    ck("every email in a text is checked, not only the first", all("regexp_matches(t, " in s and "'g')" in s for s in sqls))
+    strict = column_conditions(p2, "strict")
+    ck("a strict column counts real phones and emails, never LOOSE or bare digits",
+       strict["live"] == cond["live"] and strict["email"] == cond["email"]
+       and strict["loose_not_live"] == strict["bare_digits_10_11"] == "false")
     ck("shapes SQL masks digits and letters", "'[[:digit:]]', '9'" in shapes_sql("public.claim", "x.quote", p2)
        and "'[[:alpha:]]', 'a'" in shapes_sql("public.claim", "x.quote", p2))
     saved = {k: os.environ.get(k) for k in ("CI", "GITHUB_ACTIONS")}

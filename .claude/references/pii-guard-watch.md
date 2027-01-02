@@ -123,7 +123,7 @@ unless the counts or shapes say otherwise.
   separator.
 - **BARE** (the known A3 miss class, YED-183): a separator-less 10- or 11-digit number with word
   guards on both sides. It is counted only on prose columns (`claim.claim_text`, `claim.quote`,
-  `documents.title`, person `bio`), because in jsonb rows it would be every timestamp and id.
+  `claim.freshness_reason`, `claim.source_quote`, `documents.title`, person `bio`), because in jsonb rows it would be every timestamp and id.
 - **numeric_prose** / **prose_hint**: the same classifier in SQL (shadow) and in memory (telemetry),
   built from one word list in `spine_client.py`. A match counts when the next 12 chars contain a
   currency sign, `%` or a unit (`usd eur gbp k m bn b x pp bps pts percent pct ms sec gb mb tb km kg
@@ -132,6 +132,17 @@ unless the counts or shapes say otherwise.
   country code is exactly 3 digits. In SQL the match position comes from `regexp_instr` (Postgres
   15+; prod is 17).
 - **asset_code** (telemetry, F5): `spine_client.EMAIL_ASSET_CODE_RE` on the refused email.
+
+## What is scanned (YED-434)
+
+`CORPUS` covers every text column a script may write (`spine_client.ALLOW`). The selftest fails when a new writable
+column is neither scanned nor listed in `NOT_TEXT`. Newer tables are scanned as whole rows, so a new column needs no edit.
+- The newer whole-row scans leave UUID columns out: they cannot hold text, and an all-digit segment looks like a phone.
+- `strict` entries (hashes, keys, feed URLs) count real phones and emails only. Loose matches there are article numbers.
+- Line breaks inside JSON are turned back into spaces first. Before 2027-01-02 a phone right after one was invisible.
+- Every email in a text is checked. Before 2027-01-02 only the first was, so an allowed address could hide another.
+- **Not covered:** columns no script can write, such as `doc_chunks.context`; the link tables (ids and fixed words); and
+  10 or 11 digits with no separator outside the prose columns, because ids and timestamps look the same.
 
 ## Null baselines (as of 2026-11-04), per signal
 
