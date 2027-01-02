@@ -305,25 +305,35 @@ KW_STOP = frozenset(("a an and are as at be but by for from has have how in into
                      "their them they this to was we were what when where which who why will with you your not no "
                      "can do does about over than then there these those i me my").split())   # "or" is an operator
 KW_WORDS = (12, 6)                 # first try, then the retry; the last rung is dense-only (query_text null)
+# YED-573: websearch_to_tsquery needs EVERY word in one claim, so a natural question matches almost nothing. With the
+# switch on, the words are joined with `or`. OFF by default: it changes which claims rank. Alex decides the default.
+KW_OR_ENV = "RETRIEVE_KEYWORD_OR"  # "1" turns it on for one process
 
 
-def keyword_text(text: str, n: int) -> str | None:
+def keyword_or() -> bool:
+    return os.environ.get(KW_OR_ENV) == "1"
+
+
+def keyword_text(text: str, n: int, any_word: bool = False) -> str | None:
     """Pure. First n distinct content words, lowercased, no punctuation (so no websearch operators: quotes, a
-    leading '-', 'or'). None when nothing is left, which the RPC treats as no keyword branch."""
+    leading '-', 'or'). None when nothing is left, which the RPC treats as no keyword branch.
+    any_word joins them with the websearch `or` operator (YED-573)."""
     out: list[str] = []
     for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
         if len(w) > 1 and w not in KW_STOP and w not in out:
             out.append(w)
             if len(out) == n:
                 break
-    return " ".join(out) or None
+    return (" or " if any_word else " ").join(out) or None
 
 
 def hybrid(vec: str, text: str, args: dict, rpc_fn=None) -> tuple[list[dict] | None, list[tuple[str, object]]]:
     """Network (via rpc_fn). The retry ladder: keyword text at KW_WORDS[0] words, then KW_WORDS[1], then dense-only.
     Returns (rows or None if every rung failed, [(rung, status)] per attempt) so callers can print every status."""
     rpc_fn = rpc_fn or rpc
-    rungs = [(f"kw{n}", keyword_text(text, n)) for n in KW_WORDS] + [("dense-only", None)]
+    any_word = keyword_or()
+    rungs = [(f"kw{n}{'-or' if any_word else ''}", keyword_text(text, n, any_word)) for n in KW_WORDS]
+    rungs.append(("dense-only", None))
     attempts: list[tuple[str, object]] = []
     for rung, qt in rungs:
         try:
@@ -1292,11 +1302,26 @@ def selftest() -> bool:
             return (s, [{"id": "h1"}, {"id": "h2"}]) if s == 200 else (s, '{"code":"57014"}')
         return f, seen
     q88 = "shipping AI agents to production safely: governance, guardrails and evals around coding agents"
+    saved = os.environ.pop(KW_OR_ENV, None)             # the switch must not change what these fixtures mean
     f1, s1 = fake([500, 200]);            r1, a1 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f1)
     f2, s2 = fake([500, 500, 200]);       r2, a2 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f2)
     f3, _ = fake([500, 500, 500]);        r3, a3 = hybrid("[0]", q88, {"match_count": 5}, rpc_fn=f3)
     f4, _ = fake([TimeoutError("t"), 200]); r4, a4 = hybrid("[0]", q88, {}, rpc_fn=f4)
+    try:
+        f5, s5 = fake([200]); _, a5 = hybrid("[0]", q88, {}, rpc_fn=f5)
+        os.environ[KW_OR_ENV] = "1"
+        f6, s6 = fake([500, 200]); _, a6 = hybrid("[0]", q88, {}, rpc_fn=f6)
+    finally:
+        os.environ.pop(KW_OR_ENV, None)
+        if saved is not None:
+            os.environ[KW_OR_ENV] = saved
     checks += [
+        ("kw OR switch: off by default (words need all to match, rung kw12); on -> joined with or, rung says so",
+         a5 == [("kw12", 200)] and " or " not in s5[0] and a6 == [("kw12-or", 500), ("kw6-or", 200)]
+         and s6[1] == "shipping or ai or agents or production or safely or governance"),
+        ("kw OR text: a literal 'or' in the question is dropped, one word has no operator, nothing left -> None",
+         keyword_text("this or that evals", 12, True) == "evals" and keyword_text("the of", 12, True) is None
+         and keyword_text("evals or guardrails", 12, True) == "evals or guardrails"),
         ("kw text: punctuation and operators gone, stopwords dropped, deduped, capped at n words",
          keyword_text(q88, 12) == "shipping ai agents production safely governance guardrails evals around coding"
          and keyword_text('"quoted" -negated this or that', 12) == "quoted negated"
