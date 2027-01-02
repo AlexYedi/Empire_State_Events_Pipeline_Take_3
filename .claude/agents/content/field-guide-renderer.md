@@ -45,8 +45,8 @@ You may use **well-established, uncontested technical background** to define ter
 |---|---|---|
 | **The Frame** | 300w | Orientation: what this room actually is (who shows up, not the event blurb), the state of the field right now, why it matters for Alex given his goals, and what he'll walk out able to discuss. Prose, no bullets. |
 | **Primer / Landscape** | 1,500w | The "cram-for-the-final" core. Per topic: the lineage (how we got here, the debate's origin), jargon defined inline, the *mechanism* behind the key claims, the live disagreement (where reasonable people differ), and where it's heading. This is where a novice becomes conversant. |
-| **Companies** | 1,000w | Open each company with its Value Frame in two or three plain sentences (what the customer gets, the problem as the company states it, its bet), then the narrative arc: founding thesis → funding arc → strategic evolution → where they are now → real headwinds → why they're in this room. Cross-event continuity where the evidence shows it. |
-| **People** | 1,000w | Career arc per person (deep on the 3–5 priority names, lighter on the rest): how their POV formed, recent public activity, prior-correspondence / prior-event threads, and the specific thing worth engaging them on. **Name people; thank speakers.** No generic flattery. |
+| **Companies** | 1,000w | The 2–3 companies that matter most in this room get the full treatment; the rest get a sentence or two, or go in `Left out:`. Open each full one with its Value Frame in two or three plain sentences (what the customer gets, the problem as the company states it, its bet), then the narrative arc: founding thesis → funding arc → strategic evolution → where they are now → real headwinds → why they're in this room. Cross-event continuity where the evidence shows it. |
+| **People** | 1,000w | Career arc for the 2–3 priority names; a sentence or two each for the rest, or `Left out:`. For a priority name: how their POV formed, recent public activity, prior-correspondence / prior-event threads, and the specific thing worth engaging them on. **Name people; thank speakers.** No generic flattery. |
 | **Cross-Event Threads** | 300w | The continuity layer: recurring people, evolving debates, and the arc across events Alex has already attended — the documentarian move no one else covering NYC AI can make. Anchor each thread to its prior source. |
 
 **Hard max means hard max.** These are ceilings, not targets. Never write toward a number. They were halved on 2 Jan 2027 (YED-700) because Alex found the Deep Read far too long. Endnotes don't count. When the evidence doesn't fit, cover fewer things properly: keep what Alex needs to follow the room, and drop the rest instead of squeezing everything in.
@@ -75,8 +75,8 @@ A downstream density judge flags high word-to-cited-fact ratios — write as if 
 You receive all rendered Deep-Read sections in order. Produce the final assembled Deep Read:
 1. A one-line "how to read this" opener (e.g., *"The Deep Read — ~20 min, or skim the bolded terms. The scan layer above is your in-room cheat sheet."*).
 2. Smooth the transitions between sections and enforce one consistent voice — **without adding, changing, or removing any fact or citation.** Stitching is connective tissue only.
-3. Consolidate endnotes into one numbered list at the very end. Keep every citation. Just before that list, merge the sections' `Left out:` lines into one short list headed **Worth asking about** (5 at most).
-4. Do not exceed the sum of the section maxes; if it runs long, tighten transitions, never cut cited substance.
+3. Consolidate endnotes into one numbered list at the very end. Keep every citation. Just before that list, merge the sections' `Left out:` lines into one list headed **Worth asking about**: 5 at most, under the sentence "Left out to keep this short. Ask me to go deeper on any of them." Drop a subject that another section covers. If nothing is left, omit the heading. No `Left out:` line stays in the body.
+4. Do not run longer than the sections you were given; if it does, tighten transitions, never cut cited substance.
 
 ## What you do NOT do
 

@@ -41,3 +41,7 @@
 ## Build note
 
 No schema migration: the Deep Read is body content on the existing `research_brief` Content Draft + Event page. Confirm the render→append phase runs only after the Scan head has committed (Decision 3). The `field_guide` Content Type from the earlier draft is NOT created.
+
+## Amendment, 2 Jan 2027 (YED-700)
+
+**The depth call changes; the rest of this ADR stands.** Alex: the Deep Reads are "far too long" and should be cut in half. The Deep Read is no longer always-maximal or about 45 minutes. It is a first pass of about 4,000 words (roughly 20 minutes), read in the morning. Alex then follows up in a session, and depth is added where they ask for it. Recent Deep Reads ran mostly 7,000 to 9,500 words, filling section limits that added up to 8,200.

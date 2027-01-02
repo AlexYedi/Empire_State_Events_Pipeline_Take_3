@@ -922,7 +922,8 @@ a failure. If a renderer call returns a `> Gap:` note (e.g. a `web-verified` fac
 URL), keep it in the output and surface it to Alex; it flags a URL to attach before public reuse.
 
 **Check the length:** count each section with `wc -w`, leaving out its endnotes and `Left out:` line. Over the
-renderer's hard max by more than 10%: re-render that section once, giving the count.
+renderer's hard max by more than 10%: re-render that section once, giving the count. A smaller overrun isn't worth
+another render.
 
 ### 4.5c: Stitch
 
