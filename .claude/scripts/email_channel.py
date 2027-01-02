@@ -95,6 +95,7 @@ CONTEXT_VERSION = "v3"       # bump when fetch_context's shape changes: an older
 ACTIVE = (dt.time(7, 0), dt.time(19, 30))
 HEARTBEAT_GAP = dt.timedelta(hours=2)
 EXIT_SILENT = 10
+EXIT_DM = 13                          # tasks: every task is written, but a Slack DM is still waiting
 SLACK_TOKEN_PATH = os.path.join(PRIVATE, "slack-bot-token")
 SLACK_CONF_PATH = os.path.join(PRIVATE, "slack.json")
 REACTION_TAGS = {"white_check_mark": "act", "heavy_check_mark": "act", "eyes": "knew it", "mute": "noise"}
@@ -107,6 +108,7 @@ FREEMAIL = ("gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.
             "aol.com", "proton.me", "protonmail.com", "linkedin.com")
 TEXT_CAP = {"headline": 120, "summary": 420, "act": 180, "publisher": 80, "claim": 300, "name": 80}
 LANES, TIMINGS = ("hiring", "information", "noise"), ("calendar_linked", "time_sensitive", "evergreen")
+URGENT = ("time_sensitive", "calendar_linked")   # hiring mail that also sends a DM; calendar_linked = a company Alex is in process with
 EVENTS_DB = "96ac4598-85bb-4029-8aef-42e878df17ae"
 ROLES_DB = "eab1d61e-7f7b-4d34-bbab-de23ae7ecabc"
 LIVE_ROLE = ("applied", "interviewing", "offer")
@@ -205,6 +207,10 @@ def has_pii(s: str) -> bool:
     return bool(EMAIL_RE.search(s or "") or PHONE_RE.search(s or "") or URL_RE.search(s or ""))
 
 
+class NotSent(OSError):
+    """The connection could not be opened, so the server got nothing: always safe to send again."""
+
+
 _CONNS: dict[str, http.client.HTTPSConnection] = {}
 
 
@@ -212,12 +218,17 @@ def https(method: str, url: str, data: bytes | None, headers: dict, fresh: bool 
     """(status, headers, body) over one kept-open connection per host (YED-590): about 1 in 10 new connections from
     the mini stalls (platform-constraints.md). Raises OSError / http.client.HTTPException and drops the connection
     when it breaks; callers decide whether to send again. fresh=True never reuses an idle connection, which the
-    server may have closed: for a create that must not be sent twice."""
+    server may have closed: for a create or a post that must not be sent twice. NotSent = safe to send again."""
     u = urllib.parse.urlsplit(url)
     if fresh and u.netloc in _CONNS:
         _CONNS.pop(u.netloc).close()
     conn = _CONNS.get(u.netloc) or _CONNS.setdefault(u.netloc, http.client.HTTPSConnection(u.netloc, timeout=30))
     try:
+        if not conn.sock:
+            try:
+                conn.connect()
+            except OSError as e:
+                raise NotSent(f"no connection ({type(e).__name__})") from e
         conn.request(method, u.path + (f"?{u.query}" if u.query else ""), body=data, headers=headers)
         r = conn.getresponse()
         return r.status, r.headers, r.read()
@@ -1092,13 +1103,16 @@ class Slack:
         self.calls = 0
 
     def call(self, method: str, **params) -> dict:
+        """A lost reply to a post may mean Slack has it, so a post is sent again only when nothing was sent (NotSent)
+        or Slack said no (429). The caller tries again on the next run: at most one copy per run, not four."""
+        post = method == "chat.postMessage"
         data = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}).encode()
         for n in range(4):
             self.calls += 1
             try:
                 status, headers, raw = https("POST", f"https://slack.com/api/{method}", data,
                                              {"Authorization": f"Bearer {self._tok}",
-                                              "Content-Type": "application/x-www-form-urlencoded"})
+                                              "Content-Type": "application/x-www-form-urlencoded"}, fresh=post)
                 if status == 429 and n < 3:
                     time.sleep(min(30, int(headers.get("Retry-After") or 5)))
                     continue
@@ -1106,7 +1120,7 @@ class Slack:
                     raise SlackError(f"{method}: HTTP {status}")
                 body = json.loads(raw)
             except (OSError, http.client.HTTPException) as e:
-                if n < 3:
+                if n < 3 and (not post or isinstance(e, NotSent)):
                     time.sleep(2 * (n + 1))
                     continue
                 raise SlackError(f"{method}: {type(e).__name__}")
@@ -1120,12 +1134,26 @@ class Slack:
         return self.call("chat.postMessage", channel=self.dm, text=text, parse="none", link_names="false",
                          blocks=json.dumps(blocks) if blocks else None, unfurl_links="false", unfurl_media="false")["ts"]
 
+    def post_part(self, texts: list[str]) -> str:
+        """One digest message. If Slack rejects its layout, the same words go out as plain text, so one odd item
+        can't hold back every later digest."""
+        try:
+            return self.post(texts[0].split("\n")[0], part_blocks({"texts": texts}))
+        except SlackError as e:
+            if not any(x in str(e) for x in ("invalid_blocks", "msg_too_long", "msg_blocks_too_long")):
+                raise
+            return self.post(clip_lines("\n\n".join(texts), 3900))
+
     def reactions(self, ts: str) -> tuple[list[str], int]:
         """(emoji names Alex put on this message, reply count). Never reads reply text."""
         m = self.call("reactions.get", channel=self.dm, timestamp=ts, full="true").get("message") or {}
         names = [r.get("name", "") for r in m.get("reactions") or []
                  if not self.alex or self.alex in (r.get("users") or [])]
         return names, int(m.get("reply_count") or 0)
+
+
+def clip_lines(s: str, n: int) -> str:
+    return s if len(s) <= n else s[:n].rsplit("\n", 1)[0] + "\n…"
 
 
 def ping(kind: str, key: str, title: str, body: str, slack=None, link: tuple[str, str] | None = None) -> str:
@@ -1254,7 +1282,7 @@ class HubSpot:
                     raise HubSpotError(f"{method} {p.split('?')[0]}: HTTP {status}")
                 return json.loads(raw) if raw else {}
             except (OSError, http.client.HTTPException) as e:
-                if retry_ambiguous and n < 3:
+                if n < 3 and (retry_ambiguous or isinstance(e, NotSent)):
                     time.sleep(2 * (n + 1))
                     continue
                 raise HubSpotError(f"{method} {p}: {type(e).__name__}")
@@ -1402,9 +1430,11 @@ def task_props(entries: list[dict], role: dict | None, named: list[str], now: dt
             "hs_timestamp": iso(due), "hubspot_owner_id": env_value("HUBSPOT_OWNER_ID") or HUBSPOT_OWNER}
 
 
-def hiring_dms(new: list[dict], link=None) -> bool:
-    """One DM per time-sensitive hiring email (YED-593), keyed on thread + message. link(task_id) -> its HubSpot page.
-    One that Slack refuses waits in hiring-dms.json and is tried again on every run. True = none is waiting."""
+def hiring_dms(new: list[dict], link=None, now=None) -> bool:
+    """One DM per urgent hiring email (YED-593), keyed on thread + message. link(task_id) -> its HubSpot page.
+    One that Slack refuses waits in hiring-dms.json, is tried again on every run for a day, then is dropped (the task
+    stays in HubSpot). True = none is waiting."""
+    now = now or now_utc()
     waiting = load(path("hiring-dms.json"), {}) or {}
     for h in new:
         role, task = h.get("role") or {}, h.get("task_id")
@@ -1414,13 +1444,17 @@ def hiring_dms(new: list[dict], link=None) -> bool:
         except (HubSpotError, KeyError, ValueError):
             url = None
         waiting[f"hiring-{task_key(h)}-{h['id']}"] = {
-            "title": f"Hiring, time-sensitive: {who}",
+            "title": f"Hiring, time-sensitive: {who}", "since": iso(now),
             "body": h["headline"] + ("" if url else "\nThe task is in HubSpot." if task else "\nIts HubSpot task is not created yet."),
             "link": [url, "Open the task in HubSpot"] if url else None}
     left = {}
     for k, v in waiting.items():
-        if not delivered(ping("hiring", k, v["title"], v["body"], link=v["link"])):
+        if delivered(ping("hiring", k, v["title"], v["body"], link=v["link"])):
+            continue
+        if now - parse_iso(v.get("since") or iso(now)) < dt.timedelta(days=1):
             left[k] = v
+        else:
+            print("  a hiring DM was refused for a day and is dropped; its HubSpot task is not affected", file=sys.stderr)
     if dry_run():
         return True
     if waiting:
@@ -1436,7 +1470,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     now = now or now_utc()
     hq = load(path("hiring-queue.json"), []) or []
     if not hq:
-        return EXIT_SILENT if hiring_dms([]) else 9
+        return EXIT_SILENT if hiring_dms([], now=now) else EXIT_DM
     ctx = context_for(local(now).date())
     roles = ctx.get("interviews") or []
     tasks = load(path("hubspot-tasks.json"), {}) or {}
@@ -1449,7 +1483,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     except HubSpotError as e:
         if not dry_run():
             print(f"EMAIL tasks: {e}; {len(hq)} item(s) stay queued", file=sys.stderr)
-            hiring_dms([h for h in hq if h.get("timing") == "time_sensitive"])   # urgent mail reaches Alex anyway
+            hiring_dms([h for h in hq if h.get("timing") in URGENT], now=now)   # urgent mail reaches Alex anyway
             return 9
         hs = None                    # dry run without a token: preview with no searches
     if dry_run() and hs is not None:
@@ -1463,7 +1497,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
                                     for x in new if x["id"] not in known]
         role = next((r for r in (role_for(x, roles) for x in sorted(entries, key=lambda y: y["date"] or "",
                                                                    reverse=True)) if r), None)
-        now_urgent = [{**x, "role": role} for x in new if x.get("timing") == "time_sensitive"]
+        now_urgent = [{**x, "role": role} for x in new if x.get("timing") in URGENT]
         urgent += now_urgent
         try:
             if dry_run():
@@ -1529,7 +1563,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
                   file=sys.stderr)
         except (HubSpotError, KeyError) as e:
             failed.append(f"{tid[:12]}: {e}")
-    told = hiring_dms(urgent, getattr(hs, "task_url", None))
+    told = hiring_dms(urgent, getattr(hs, "task_url", None), now)
     if dry_run():
         f = path("previews", f"tasks-{now.strftime('%Y%m%dT%H%M%SZ')}.json")
         dump(previews, f)
@@ -1544,7 +1578,7 @@ def cmd_tasks(a, hs=None, now=None) -> int:
     for x in failed:
         print("  task failed:", x, file=sys.stderr)
     print(f"EMAIL tasks: {len(done)} email(s) -> HubSpot, {len(failed)} thread(s) failed (stay queued)", file=sys.stderr)
-    return 0 if not failed and told else 9
+    return 9 if failed else 0 if told else EXIT_DM
 
 
 # ---------------------------------------------------------------- Slack digest + reactions
@@ -1624,7 +1658,7 @@ def build_digest(now: dt.datetime, slot: str, ctx: dict) -> dict:
         ev = next((events[x] for x in refs if x in events), None)
         (jobs if r else week if ev else news).append((c, r, ev))
     news, over = news[:NEWS_CAP], news[NEWS_CAP:]
-    over += week[LINKED_CAP:] + jobs[LINKED_CAP:]
+    over = [c for c, _, _ in over + week[LINKED_CAP:] + jobs[LINKED_CAP:]]
     week, jobs = week[:LINKED_CAP], jobs[:LINKED_CAP]
     d = local(now).date()
     morning = slot == "catchup"
@@ -1709,8 +1743,8 @@ def drop_queued(ids) -> None:
 
 def cmd_digest(a, slack=None, now=None) -> int:
     """Send the current slot's digest if it has not gone out. Called on every run, so a failed send retries on
-    the next wake. What is built is saved before the first post (digest-progress.json), so a retry sends only the
-    parts that did not go out, with the same numbers, and mail that arrived meanwhile waits for the next slot."""
+    the next wake. Once one part is out, what was built is kept (digest-progress.json): a retry sends only the other
+    parts, with the same numbers, and mail that arrived meanwhile waits for the next slot."""
     now = now or (parse_iso(a.now) if getattr(a, "now", None) else now_utc())
     slot = a.slot or digest_slot(now)
     if not slot:
@@ -1727,7 +1761,10 @@ def cmd_digest(a, slack=None, now=None) -> int:
     stamp = local(now).strftime("%Y-%m-%d") + f"-{slot}"
     todo = load(path("digest-progress.json"))
     if todo and todo["key"] != key and not dry_run():     # an earlier slot never finished: what it sent is not sent again
-        drop_queued(x["id"] for p in todo["parts"][:todo["sent"]] for x in p["items"])
+        sent = {x["id"] for p in todo["parts"][:todo["sent"]] for x in p["items"]}
+        was = [c for c in load(path("digest-queue.json"), []) or [] if c["id"] in todo["queue_ids"]]
+        threads = {c.get("thread_id") for c in was if c["id"] in sent} - {None}   # one item stood for its whole thread
+        drop_queued(sent | {c["id"] for c in was if c.get("thread_id") in threads})
         os.remove(path("digest-progress.json"))
     if not todo or todo["key"] != key or not todo["sent"] or dry_run():
         dg = build_digest(now, slot, context_for(local(now).date()))
@@ -1747,7 +1784,7 @@ def cmd_digest(a, slack=None, now=None) -> int:
     try:
         slack = slack or Slack()
         for p in parts[todo["sent"]:]:
-            ts = slack.post(p["texts"][0].split("\n")[0], part_blocks(p))
+            ts = slack.post_part(p["texts"])
             todo["sent"] += 1
             dump(todo, path("digest-progress.json"))
             if p["items"] or slot == "catchup":           # a "nothing new" line asks for no reaction
@@ -2596,6 +2633,9 @@ def selftest() -> bool:
                 FakeSlack.ts = getattr(FakeSlack, "ts", 0) + 1
                 return f"17000.{FakeSlack.ts:04d}"
 
+            def post_part(self, texts):
+                return self.post(texts[0], part_blocks({"texts": texts}))
+
             def reactions(self, ts):
                 return self.reacts.get(ts, ([], 0))
         w = ping("urgent", "y1", "t", "b", slack=FakeSlack(fail_after=0))
@@ -2632,6 +2672,18 @@ def selftest() -> bool:
         t("digest: the next slot sends only what a broken slot did not", rc5 == 0 and len(s5.sent) == 1
           and sum(f"*H{i}*" in s5.blocks[0] for i in range(11)) == 1 and load(path("digest-queue.json")) == []
           and not os.path.exists(path("digest-progress.json")))
+        dump([item(i, calendar_refs=r) for i, r in enumerate(refs)], path("digest-queue.json"))
+        dump(load(path("digest-queue.json")) + [{**item(0, calendar_refs=refs[0]), "id": "p0b", "strength": 1}], path("digest-queue.json"))
+        save_cursor({**cursor(), "digest_sent": ""})
+        cmd_digest(da, slack=FakeSlack(fail_after=1), now=ny(12, 1).replace(day=8))
+        s6 = FakeSlack()
+        cmd_digest(da, slack=s6, now=ny(17, 1).replace(day=8))
+        t("digest: a broken slot doesn't repeat a thread through its other email", len(s6.sent) == 1 and "*H0*" not in s6.blocks[0])
+        dump([item(i, calendar_refs=[]) for i in range(NEWS_CAP + 2)], path("digest-queue.json"))
+        s7 = FakeSlack()
+        rc7 = cmd_digest(argparse.Namespace(now=None, slot=None, force=True), slack=s7, now=ny(17, 5).replace(day=8))
+        t("digest: more news than fits is sent, logged as overflow and not repeated", rc7 == 0 and len(s7.sent) == 1
+          and load(path("digest-queue.json")) == [] and sum(r.get("stage") == "digest_overflow" for r in read_jsonl(path("log", "2026-12-08.jsonl"))) == 2)
         # reactions: numbers mark items, the three emoji rate the whole digest; messages from before YED-590 still count
         dump({"ts1": {"digest": "d", "items": [{"n": 1, "id": "a", "lane": "information", "timing": "evergreen", "section": "news",
                                                  "sender_key": "one.example", "headline": "x"},
@@ -2658,6 +2710,8 @@ def selftest() -> bool:
             def __init__(self, host, timeout):
                 made.append(self)
                 self.host, self.n, self.broken, self.closed = host, 0, False, False
+
+            sock = "open"
 
             def request(self, method, p_, body=None, headers=None):
                 self.n += 1
@@ -2697,6 +2751,32 @@ def selftest() -> bool:
             t("https: a create that fails is not sent again", False)
         except HubSpotError:
             t("https: a create that fails is not sent again", len(made) == made_before + 1)
+        made_before = len(made)
+        try:
+            sl.post("x")
+            t("slack: a post whose reply is lost is not sent again in the same run", False)
+        except SlackError:
+            t("slack: a post whose reply is lost is not sent again in the same run", len(made) == made_before + 1)
+        class StallConn(FakeConn):        # two stalls while connecting, then a good connection
+            sock, left = None, 2
+
+            def connect(self):
+                if StallConn.left:
+                    StallConn.left -= 1
+                    raise TimeoutError
+        http.client.HTTPSConnection = StallConn
+        made_before = len(made)
+        t("https: a create that never connected is tried again, and sent once",
+          hs_.call("POST", "/crm/v3/objects/tasks", {}, retry_ambiguous=False)["id"] == "T"
+          and [c.n for c in made[made_before:]] == [0, 0, 1])
+        said = []
+        def picky(text, blocks=None):
+            if blocks:
+                raise SlackError("chat.postMessage: invalid_blocks")
+            said.append(text)
+            return "1.1"
+        sl.post = picky
+        t("slack: a layout it rejects goes out as plain text", sl.post_part(["head", "one"]) == "1.1" and said == ["head\n\none"])
         http.client.HTTPSConnection, time.sleep = real_conn, real_sleep
         _CONNS.clear()
         # HubSpot: write guard + task upsert with a fake API
@@ -2751,6 +2831,11 @@ def selftest() -> bool:
         dump([h1, {**h1, "id": "h1e", "thread_id": "TE1", "timing": "evergreen"}], path("hiring-queue.json"))
         cmd_tasks(argparse.Namespace(), hs=FakeHS(), now=ny(9, 30).replace(day=8))
         t("hiring DM: none for evergreen mail, none again for the same email", len(dm.sent) == 1)
+        n_dm = len(dm.sent)
+        dump([{**h1, "id": "h1c", "thread_id": "TC1", "timing": "calendar_linked", "headline": "Interview moved to 2pm"}], path("hiring-queue.json"))
+        cmd_tasks(argparse.Namespace(), hs=FakeHS(), now=ny(9, 40).replace(day=8))
+        t("hiring DM: mail from a company in process (calendar_linked) gets one too", len(dm.sent) == n_dm + 1 and "moved to 2pm" in dm.sent[-1])
+        del dm.sent[n_dm:]
         t("tasks: one task, owner Alex, linked to the one matching company and the contact whose email domain matches",
           rc == 0 and m == "POST" and p_ == "/crm/v3/objects/tasks" and body["properties"]["hubspot_owner_id"] == HUBSPOT_OWNER
           and sorted(x["to"]["id"] for x in body["associations"]) == ["C1", "P1"])
@@ -2895,8 +2980,13 @@ def selftest() -> bool:
         dm = FakeSlack()
         rc2 = cmd_tasks(argparse.Namespace(), hs=LinkHS(), now=ny(18, 30).replace(day=9))
         cmd_tasks(argparse.Namespace(), hs=LinkHS(), now=ny(19, 0).replace(day=9))
-        t("hiring DM: one Slack refused goes out on the next run, once, with its task link", (rc, rc2) == (9, EXIT_SILENT)
+        t("hiring DM: one Slack refused goes out on the next run, once, with its task link", (rc, rc2) == (EXIT_DM, EXIT_SILENT)
           and len(dm.sent) == 1 and "<https://app.example/record/0-27/T1|Open the task in HubSpot>" in dm.sent[0])
+        dump([{**h1, "id": "h13", "thread_id": "T13"}], path("hiring-queue.json"))
+        dm = FakeSlack(fail_after=0)
+        codes = [cmd_tasks(argparse.Namespace(), hs=LinkHS(), now=ny(hh, mm).replace(day=d)) for d, hh, mm in ((8, 18, 0), (9, 17, 30), (9, 18, 0), (9, 18, 30))]
+        t("hiring DM: one Slack keeps refusing is dropped after a day", codes == [EXIT_DM, EXIT_DM, EXIT_SILENT, EXIT_SILENT]
+          and load(path("hiring-dms.json")) == {})
         class DownHS(FakeHS):
             def search(self, *a_, **k_):
                 raise HubSpotError("HTTP 503")

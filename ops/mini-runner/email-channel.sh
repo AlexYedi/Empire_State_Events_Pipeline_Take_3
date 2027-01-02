@@ -51,6 +51,7 @@ fi
 
 # Hiring -> HubSpot tasks on every run (a failed write stays queued and retries here next run).
 "$PY" "$EC" tasks; TRC=$?
+if [[ $TRC -eq 13 ]]; then soft hiring-dm "a hiring DM is waiting for Slack; the HubSpot tasks are written"; TRC=0; fi
 [[ $TRC -ne 0 && $TRC -ne 10 ]] && { echo "   tasks failed (exit $TRC); hiring stays queued"; STEPS+=(tasks); TFAIL=9; }
 
 M="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' "$RUN/run.json" 2>/dev/null)"
