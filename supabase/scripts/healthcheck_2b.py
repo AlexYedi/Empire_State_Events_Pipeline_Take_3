@@ -70,9 +70,10 @@ ROLE_POSTED = "role_posted"
 # Migration 0016 owns the lane_run DDL; the fixture pins the column shape this layer expects.
 LANE_RUN_COLUMNS = ("lane", "started_at", "items_seen", "items_written", "items_refused", "credits_spent")
 # YED-465: lane_run.dry_run (0037) marks a run that built rows and wrote none on purpose. Such a run is judged on
-# items_seen, every other run on items_written. Until 0037 is applied the column does not exist, and the one lane
-# that ran dry then stands in for it. Delete DRY_RUN_BEFORE_0037 and its use once 0037 is on prod.
-DRY_RUN_BEFORE_0037 = "lane = 'research_frontier'"
+# items_seen, unless the lane has ever written for real: after that a "dry" run is a go-live setting lost, not a plan.
+# research_frontier counts as dry here as well, because its runs cannot send the flag until spine_client.ALLOW has the
+# column. Delete DRY_LANE and its use once a research_frontier run has stored dry_run = true itself.
+DRY_LANE = "lane = 'research_frontier'"
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "fixtures", "lane_run_freshness.json")
 
 # LIVE schema targets (post-swap)
@@ -302,9 +303,11 @@ def classify_coverage(items_written):
     return "ok" if zeros < 2 else "flag" if zeros == 2 else "fail"
 
 
-def coverage_series(written, seen, dry):
+def coverage_series(written, seen, dry, ever_wrote):
     """Pure (YED-465): the newest-first series rule 4 judges. Run by run: items_seen for a dry run (its
-    items_written is 0 by design), items_written for a real one. The label follows the newest run."""
+    items_written is 0 by design), items_written for a real one. The label follows the newest run.
+    A lane that has ever written for real is always judged on items_written."""
+    dry = [d and not ever_wrote for d in dry]
     return ([s if d else w for w, s, d in zip(written, seen, dry)],
             "items_seen" if dry and dry[0] else "items_written")
 
@@ -335,20 +338,21 @@ def _pg_int_array(s):
 
 
 LANE_RECENT_RUNS_SQL = """select lane, array_agg(items_written order by rn), array_agg(items_seen order by rn),
-        array_agg(({dry})::int order by rn) from (
-        select *, row_number() over (partition by lane order by started_at desc) rn
+        array_agg(({dry})::int order by rn), bool_or(ever_wrote) from (
+        select *, row_number() over (partition by lane order by started_at desc) rn,
+               bool_or(items_written > 0) over (partition by lane) ever_wrote
         from public.lane_run) t where rn <= 3 group by lane;"""
 
 
-def lane_recent_runs() -> dict[str, tuple[list[int], list[int], list[int]]]:
-    """Newest-first (items_written, items_seen, dry_run as 0/1) for each lane's last 3 lane_run rows (empty pre-0016).
+def lane_recent_runs() -> dict[str, tuple[list[int], list[int], list[int], bool]]:
+    """Newest-first (items_written, items_seen, dry_run as 0/1), and whether the lane ever wrote for real, for each lane's last 3 lane_run rows (empty pre-0016).
     rn = 1 is the newest row, so the arrays aggregate `order by rn` (ascending = newest first)."""
     if not q("select to_regclass('public.lane_run') is not null;")[0][0] == "t":
         return {}
     has_col = q("select exists (select 1 from information_schema.columns where table_schema = 'public' "
                 "and table_name = 'lane_run' and column_name = 'dry_run');")[0][0] == "t"
-    sql = LANE_RECENT_RUNS_SQL.format(dry="dry_run" if has_col else DRY_RUN_BEFORE_0037)
-    return {lane: tuple(_pg_int_array(x) for x in arrays) for lane, *arrays in q(sql)}
+    sql = LANE_RECENT_RUNS_SQL.format(dry=f"dry_run or {DRY_LANE}" if has_col else DRY_LANE)
+    return {lane: (*(_pg_int_array(x) for x in arrays), ever == "t") for lane, *arrays, ever in q(sql)}
 
 
 def lane_run_last_runs() -> dict[str, dt.date] | None:
@@ -385,8 +389,8 @@ def lane_freshness(today) -> list[str]:
     recent = lane_recent_runs()
     for lane in sorted(last_runs):
         status = classify_freshness(last_runs[lane], today)
-        written, seen, dry_runs = recent.get(lane, ([], [], []))
-        series, metric = coverage_series(written, seen, dry_runs)
+        written, seen, dry_runs, ever_wrote = recent.get(lane, ([], [], [], False))
+        series, metric = coverage_series(written, seen, dry_runs, ever_wrote)
         cov = classify_coverage(series)
         dry = " (dry run)" if metric == "items_seen" else ""
         cov_note = (f"; coverage{dry} {cov}: last {len(series)} run(s), {metric}={series}"
@@ -400,9 +404,6 @@ def lane_freshness(today) -> list[str]:
             fails.append(f"lane {lane} {metric}=0 for 3 consecutive runs")
         elif cov == "flag":
             print(f"  [WARN] lane {lane}: {metric}=0 for 2 consecutive runs (flag, non-fatal)")
-        if any(w and d for w, d in zip(written, dry_runs)):
-            print(f"  [WARN] lane {lane}: a run marked dry_run wrote rows (items_written={written}); "
-                  "its producer sets the flag wrongly")
     return fails
 
 
@@ -619,36 +620,37 @@ def _selftest() -> int:
 
     fresh = as_of - dt.timedelta(days=1)
     RF, HP = "research_frontier", "hiring_pulse"
-    f, _ = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [256, 217, 240], [1, 1, 1])})
+    f, _ = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [256, 217, 240], [1, 1, 1], False)})
     ck("3 dry runs that saw items -> coverage passes", f == [])
-    f, _ = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [0, 0, 0], [1, 1, 1])})
+    f, _ = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [0, 0, 0], [1, 1, 1], False)})
     ck("3 dry runs that SAW nothing -> fails on items_seen", f == [f"lane {RF} items_seen=0 for 3 consecutive runs"])
-    f, _ = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [256, 217, 240], [0, 0, 0])})
+    f, _ = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [256, 217, 240], [0, 0, 0], False)})
     ck("the same lane after it goes live, 3 zero-write runs -> FAILS with no code change (YED-465)",
        f == [f"lane {RF} items_written=0 for 3 consecutive runs"])
-    f, out = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [256, 217, 240], [0, 0, 1])})
+    f, out = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [256, 217, 240], [0, 0, 1], False)})
     ck("just went live, 2 zero-write runs after a dry one -> flag, not fail", f == [] and "for 2 consecutive runs" in out)
-    f, _ = run_lanes({HP: fresh}, {HP: ([0, 0, 0], [4072, 4060, 4051], [0, 0, 0])})
+    f, _ = run_lanes({HP: fresh}, {HP: ([0, 0, 0], [4072, 4060, 4051], [0, 0, 0], False)})
     ck("hiring_pulse, 3 zero-write runs though it saw roles -> FAILS (its kill switch stays visible, YED-327)",
        f == [f"lane {HP} items_written=0 for 3 consecutive runs"])
-    f, out = run_lanes({HP: fresh}, {HP: ([30, 0, 30], [4072, 4060, 4051], [0, 0, 0])})
+    f, out = run_lanes({HP: fresh}, {HP: ([30, 0, 30], [4072, 4060, 4051], [0, 0, 0], False)})
     ck("hiring_pulse writing weekly (one same-week re-run zero) -> passes", f == [] and "[WARN]" not in out)
-    f, _ = run_lanes({RF: as_of - dt.timedelta(days=FAIL_DAYS + 6)}, {RF: ([0, 0, 0], [256, 217, 240], [1, 1, 1])})
+    f, _ = run_lanes({RF: as_of - dt.timedelta(days=FAIL_DAYS + 6)}, {RF: ([0, 0, 0], [256, 217, 240], [1, 1, 1], False)})
     ck("stale dry-run lane -> staleness still fails", f == [f"lane {RF} silent >={FAIL_DAYS}d"])
-    _, out = run_lanes({RF: fresh}, {RF: ([3, 0, 0], [256, 217, 240], [1, 1, 1])})
-    ck("a run marked dry_run that wrote rows -> WARN", "its producer sets the flag wrongly" in out)
+    f, _ = run_lanes({RF: fresh}, {RF: ([0, 0, 0], [256, 217, 240], [1, 1, 1], True)})
+    ck("a lane that once wrote for real, then 3 runs marked dry -> FAILS: a lost go-live setting cannot hide (YED-465)",
+       f == [f"lane {RF} items_written=0 for 3 consecutive runs"])
     ck("lane_recent_runs aggregates newest-first (rn ascending; rn=1 is the newest row)",
        LANE_RECENT_RUNS_SQL.count("order by rn)") == 3 and "order by rn desc" not in LANE_RECENT_RUNS_SQL)
     real_q, asked = g["q"], []
-    for col, want in (("t", "array_agg((dry_run)::int"), ("f", "array_agg((lane = 'research_frontier')::int")):
+    for col, want in (("t", "array_agg((dry_run or lane = 'research_frontier')::int"), ("f", "array_agg((lane = 'research_frontier')::int")):
         g["q"] = lambda sql, col=col: asked.append(sql) or (
-            [["t"]] if "to_regclass" in sql else [[col]] if "information_schema" in sql else [[RF, "{0,0}", "{9,8}", "{1,1}"]])
+            [["t"]] if "to_regclass" in sql else [[col]] if "information_schema" in sql else [[RF, "{0,0}", "{9,8}", "{1,1}", "f"]])
         try:
             got = lane_recent_runs()
         finally:
             g["q"] = real_q
         ck(f"dry_run column {'present' if col == 't' else 'absent (before 0037)'} -> the query uses {want[11:-6]}",
-           want in asked[-1] and got == {RF: ([0, 0], [9, 8], [1, 1])})
+           want in asked[-1] and got == {RF: ([0, 0], [9, 8], [1, 1], False)})
 
     # YED-423 (2): kind isolation runs the REAL SQL string against sqlite with public +
     # topic_intelligence attached as schemas. Cluster c1 has 2 attended events today (e3 was

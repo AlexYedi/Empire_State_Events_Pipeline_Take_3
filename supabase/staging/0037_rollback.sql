@@ -1,4 +1,6 @@
 -- 0037_rollback.sql: undoes 0037. doc_claims comes back empty (it was empty), with its indexes, RLS, comment and grants.
+-- FIRST: if spine_client.ALLOW["lane_run"] already lists dry_run, revert that line. Otherwise the next research_frontier
+-- run sends a column that is gone, and its lane_run row is refused.
 -- Loses: dry_run and maturity values written since the paste. Revert the code PRs as well if the watcher should read doc_claims.
 begin;
 set local lock_timeout = '5s';
